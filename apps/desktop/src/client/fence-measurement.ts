@@ -3,7 +3,7 @@ import { classHighlighter, getStyleTags } from "@lezer/highlight";
 
 import { empty } from "./fence-protocol";
 
-export type Grammar = Pick<Parser, "parse">;
+export type Grammar = Pick<Parser, "parse"> & { readonly needsLF?: boolean };
 
 // A 2048-unit chain of additions already nests over 1000 nodes. Walk the
 // standalone grammars iteratively so depth does not consume the worker stack.

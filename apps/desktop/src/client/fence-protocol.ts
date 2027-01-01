@@ -8,7 +8,7 @@ export const FENCE_DIALECTS = {
   jsx: "jsx",
   tsx: "ts jsx",
 } as const;
-const standalone = ["json", "python", "css", "html", "yaml"] as const;
+const standalone = ["json", "python", "css", "html", "yaml", "shell"] as const;
 export type FenceLanguage =
   keyof typeof FENCE_DIALECTS | (typeof standalone)[number];
 export function isScriptDialect(

@@ -16,6 +16,7 @@ import { bindReaderFences, readerFenceText } from "./reader-fences";
 import { retainReadingCode } from "./reading-code-ownership";
 import { createReadingHeadingFolds } from "./reading-heading-folds";
 import { createReadingSearchRegistry } from "./reading-search-registry";
+import { shellGrammar } from "./shell-grammar";
 
 test("reader fence colors require no static parser and load the local worker on demand", async () => {
   // Bundle local imports, leaving packages visible even if they are transitive.
@@ -35,6 +36,7 @@ test("reader fence colors require no static parser and load the local worker on 
     "./html-fence.worker?worker&inline",
     "./json-fence.worker?worker&inline",
     "./python-fence.worker?worker&inline",
+    "./shell-fence.worker?worker&inline",
     "./yaml-fence.worker?worker&inline",
   ]);
   expect(imports.every((i) => i.kind === "dynamic-import")).toBe(true);
@@ -271,6 +273,7 @@ function harness(
                     ms: 1,
                     rows: encodeFenceSpans(texts, (i) => {
                       if (broken.has(texts[i])) throw new Error("parse");
+                      if (languages[i] === "shell") return shellGrammar;
                       if (languages[i] === "yaml")
                         return yaml.configure({ bufferLength: 0 });
                       if (languages[i] === "html") return html;
@@ -504,6 +507,46 @@ test("reader combines independent JSON and JS colors in source order and clears 
   expect(h.pending).toHaveLength(0);
   expect(numbers()).toEqual(["7", "5"]);
   expect(h.state().terminated).toBe(1);
+  h.dispose();
+  expect(h.state().terminated).toBe(2);
+});
+
+test("Shell aliases share retries and preserve offsets across mixed newlines", async () => {
+  const first = '#!/bin/sh\r\nname="茶🙂"\recho $name # 注释';
+  const second = "git status --short\necho {{input}}";
+  const values = [first, "17", second, "if true; then echo ok; fi"];
+  const h = harness(values, true, ["Sh 示例", "js", "BaSH", "shell"]);
+  h.see();
+  await Promise.resolve();
+  h.pending.shift()!();
+  expect(h.ranges("value").map((r) => r.value)).toEqual(["17"]);
+  expect(h.ranges("name")).toEqual([]);
+  h.see();
+  await Promise.resolve();
+  expect(h.requests).toEqual([["17"], [first, second, values[3]]]);
+  h.pending.shift()!();
+  expect(h.ranges("name").map((r) => r.value)).toEqual([
+    "name",
+    "echo",
+    "$name",
+    "git",
+    "echo",
+    "{{input}}",
+    "true",
+    "echo",
+  ]);
+  expect(h.ranges("keyword").map((r) => r.value)).toEqual([
+    "=",
+    "if",
+    "then",
+    "fi",
+  ]);
+  expect(h.ranges("comment").map((r) => r.value)).toEqual([
+    "#!/bin/sh",
+    "# 注释",
+  ]);
+  expect(h.ranges("string").map((r) => r.value)).toEqual(['"茶🙂"']);
+  expect(h.samples.map((s) => s.text.data)).toEqual(values);
   h.dispose();
   expect(h.state().terminated).toBe(2);
 });

@@ -10,8 +10,19 @@ import { parser as yaml } from "@lezer/yaml";
 import { createFenceModules } from "./fence-batches";
 import { FENCE_STYLES, readFenceSpans } from "./fence-protocol";
 import type { FenceWorker } from "./fence-worker-client";
+import { shellGrammar } from "./shell-grammar";
 
 for (const [language, grammar, texts] of [
+  [
+    "shell",
+    shellGrammar,
+    [
+      '#!/bin/sh\nname="中文🙂"\necho $name # 注释',
+      'if true; then echo "$(pwd)"; else echo {{input}}; fi',
+      "for n in a b; do echo ${n} | grep 'unfinished",
+      "(".repeat(2048),
+    ],
+  ],
   [
     "yaml",
     yaml.configure({ bufferLength: 0 }),
@@ -103,6 +114,56 @@ for (const [language, grammar, texts] of [
     }
   );
 }
+
+test("Shell maps keywords and multiline strings back to exact original offsets", async () => {
+  const lines = [
+    "",
+    "if true; then",
+    'echo "茶🙂',
+    '第二行"',
+    "else",
+    "echo no # 注释",
+    "fi",
+  ];
+  const texts = ["\n", "\r", "\r\n"].map((eol) => lines.join(eol));
+  texts.push(
+    '\r\nif true; then\recho "茶🙂\r\n第二行"\nelse\r\necho no # 注释\rfi'
+  );
+  const worker = new Worker(
+    new URL("./shell-fence.worker.ts", import.meta.url)
+  );
+  try {
+    const payload = await new Promise<unknown>((resolve, reject) => {
+      worker.onerror = reject;
+      worker.onmessage = (e) => resolve(e.data);
+      worker.postMessage({ id: 1, texts, languages: texts.map(() => "shell") });
+    });
+    const checked = readFenceSpans(payload, 1, texts)!;
+    expect(checked.result.blocks).toBe(4);
+    for (const [i, text] of texts.entries()) {
+      const row = checked.rows[i]!;
+      const tokens = (style: string) => {
+        const result = [];
+        for (let j = 0; j < row.length; j += 3)
+          if (FENCE_STYLES[row[j + 2]] === style)
+            result.push(text.slice(row[j], row[j + 1]));
+        return result;
+      };
+      expect(tokens("tok-keyword")).toEqual(["if", "then", "else", "fi"]);
+      expect(tokens("tok-comment")).toEqual(["# 注释"]);
+      expect(tokens("tok-string")).toEqual([
+        text.slice(text.indexOf('"'), text.lastIndexOf('"') + 1),
+      ]);
+      expect(tokens("tok-variableName tok-definition")).toEqual([
+        "true",
+        "echo",
+        "echo",
+      ]);
+    }
+  } finally {
+    worker.terminate();
+  }
+});
 
 test("YAML keeps keys after leading comments and isolates split emoji offsets", async () => {
   const worker = new Worker(new URL("./yaml-fence.worker.ts", import.meta.url));

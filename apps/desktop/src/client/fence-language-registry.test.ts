@@ -28,7 +28,15 @@ test("only exact raw alias tokens select a built-in language, with bounded looka
     expect(fenceLanguageId(info)).toBe("yaml");
   expect(fenceLanguageId("TsX 中文")).toBe("tsx");
   expect(fenceLanguageId("jSX\texample")).toBe("jsx");
+  for (const info of ["sh", "Sh 示例", "SHELL", "Bash\t中文"])
+    expect(fenceLanguageId(info)).toBe("shell");
   for (const info of [
+    "shell-session",
+    "bashx",
+    "sh/path",
+    "s&#104;",
+    "sh\u00a0title",
+    "zsh",
     "yamlx",
     "yml/path",
     "text/yaml",

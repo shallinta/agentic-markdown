@@ -17,14 +17,28 @@ export function encodeFenceSpans(
   return texts.map((text, index) => {
     try {
       const parser = typeof grammar === "function" ? grammar(index) : grammar;
+      const source = parser.needsLF ? text.replace(/\r\n?/g, "\n") : text;
+      // Only CRLF changes length. Spans arrive in order, so walk the raw
+      // text once, including CRLFs inside multiline strings.
+      let raw = 0;
+      let normalized = 0;
+      function original(offset: number) {
+        if (source.length === text.length) return offset;
+        while (normalized < offset) {
+          if (text[raw] === "\r" && text[raw + 1] === "\n") raw++;
+          raw++;
+          normalized++;
+        }
+        return raw;
+      }
       const fields: number[] = [];
       let end = 0;
-      visitFenceSpans(parser.parse(text), (from, to, style) => {
+      visitFenceSpans(parser.parse(source), (from, to, style) => {
         const id = ids.get(style);
-        if (id === undefined || !validFenceRange(text, from, to, end))
+        if (id === undefined || !validFenceRange(source, from, to, end))
           throw new Error("Unsupported fence span");
         end = to;
-        fields.push(from, to, id);
+        fields.push(original(from), original(to), id);
       });
       return new Uint16Array(fields);
     } catch {

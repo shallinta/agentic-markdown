@@ -35,6 +35,7 @@ import {
 import { headingStructureSteps } from "./heading-structure";
 import { createRawEditorState, rawText } from "./raw-buffer";
 import { createRegionFenceSample, repaintThree } from "./region-fence-sample";
+import { shellGrammar } from "./shell-grammar";
 
 test("iterative standalone JavaScript spans match Lezer, including nested styles and unfinished expressions", () => {
   for (const text of [
@@ -352,6 +353,7 @@ function workerLoader(responses: (() => void)[], requests?: string[][]) {
                   ms: 1,
                   rows: encodeFenceSpans(texts, (i) => {
                     const language = languages[i];
+                    if (language === "shell") return shellGrammar;
                     if (language === "yaml")
                       return yaml.configure({ bufferLength: 0 });
                     if (language === "html") return html;
@@ -1725,6 +1727,7 @@ for (const [tag, code, token, moduleId] of [
   ["CsS 示例", ".card { color: #39a; }", "#39a", "css"],
   ["HtM 示例", '<b lang="zh">🙂</wrong>', "wrong", "html"],
   ["YmL 示例", 'name: &demo "中文🙂"\ncopy: *demo', "*demo", "yaml"],
+  ["BaSh 示例", 'echo "茶🙂"\ngit status --short', "git", "shell"],
 ] as const)
   test(
     tag + " colors survive out-of-order delivery and clear on source switch",

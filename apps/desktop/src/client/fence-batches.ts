@@ -20,6 +20,7 @@ type Listener = (factory?: Factory, attempt?: object) => void;
 export type FenceWorkerLoader = (id: FenceModule) => Promise<Factory>;
 
 interface Flight {
+  resumed: boolean;
   // A failed module is retried serially. Include its remaining queue in
   // the match so changing a neighbour cannot silently drop a queued row.
   split: boolean;
@@ -129,7 +130,7 @@ export function createFenceModules(
     return () => waiting.delete(start);
   }
 
-  return function createView() {
+  return function createView(canResume?: () => boolean) {
     const token = {};
     const clients = new Map<FenceModule, FenceClient>();
     const pending = new Map<FenceModule, () => void>();
@@ -137,6 +138,16 @@ export function createFenceModules(
     // Only the current viewport can resume. Retain the interrupted group
     // and its split tail, never resubmit successful or failed neighbours.
     const deferred = new Map<FenceModule, () => void>();
+    function watchSpace(id: FenceModule) {
+      if (!canResume) return;
+      clients.get(id)?.onSpace?.(() => {
+        const resume = deferred.get(id);
+        if (!resume || !canResume() || deferred.get(id) !== resume) return;
+        deferred.delete(id);
+        waiting.add(id);
+        resume();
+      });
+    }
     let generation = 0;
     let retry = false;
     let waiting = new Set<FenceModule>();
@@ -180,6 +191,9 @@ export function createFenceModules(
       },
       hasDeferred() {
         return deferred.size > 0;
+      },
+      resumeAfterComposition() {
+        for (const id of deferred.keys()) watchSpace(id);
       },
       retryDeferred() {
         if (focus.active !== token || !deferred.size) return;
@@ -235,7 +249,7 @@ export function createFenceModules(
       },
       needsRetry() {
         // A failed neighbour must not restart work that is still arriving.
-        if (waiting.size) return false;
+        if (waiting.size || (canResume && deferred.size)) return false;
         return retry || deferred.size > 0;
       },
       run(
@@ -326,12 +340,13 @@ export function createFenceModules(
               flights.get(id)?.split ??
               indices.some((i) => workers.has(positions[i]));
             const queue = split ? indices.map((i) => [i]) : [indices];
-            function submit() {
+            function submit(resumed = false) {
               if (!queue.length || !valid()) return;
               const group = queue.shift()!;
               const previous = flights.get(id);
               const remaining = split ? group.concat(...queue) : group;
               const flight: Flight = previous ?? {
+                resumed,
                 document,
                 split,
                 positions: remaining.map((i) => positions[i]),
@@ -348,7 +363,8 @@ export function createFenceModules(
                 if (result === "deferred") {
                   waiting.delete(id);
                   queue.unshift(group);
-                  deferred.set(id, submit);
+                  deferred.set(id, () => submit(true));
+                  watchSpace(id);
                   return;
                 }
                 if (!queue.length) waiting.delete(id);
@@ -362,15 +378,25 @@ export function createFenceModules(
                     }
                     rows[index] = result[i];
                   });
-                  publish(rows.slice(), new Set(waiting));
+                  // Another grammar may resume in the next space notification.
+                  // A synchronous reply must not announce a completed batch.
+                  const remainingModules = new Set(waiting);
+                  if (canResume)
+                    for (const pendingId of deferred.keys())
+                      remainingModules.add(pendingId);
+                  publish(rows.slice(), remainingModules);
                 } else if (group.length === 1) recordFailure(workers, group[0]);
                 else {
                   for (const i of group) workers.set(positions[i], 0);
                   retry = true;
                 }
-                submit();
+                submit(flight.resumed);
               }
-              flight.live = valid;
+              // Composition can start after admission but before dispatch.
+              flight.live =
+                flight.resumed && canResume
+                  ? () => valid() && canResume()
+                  : valid;
               flight.receive = receive;
               // A paused job may have yielded its place before the new
               // viewport was scanned. This run is already fresh demand.

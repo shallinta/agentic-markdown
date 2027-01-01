@@ -14,6 +14,7 @@ export interface FenceJob {
 export interface FenceClient {
   start(job: FenceJob): void;
   cancel(dispose: boolean): void;
+  onSpace?(notify: () => void): void;
 }
 
 function run(
@@ -46,6 +47,27 @@ export function sharedFenceQueue(
 ) {
   const client = createFenceWorkerClient(factory);
   const queue = new Map<object, FenceJob>();
+  // One notification per lease, not another queue of Worker requests.
+  const listeners = new Map<object, () => void>();
+  let scheduled = false;
+  function notifySpace() {
+    if (scheduled || !listeners.size || queue.size >= capacity) return;
+    scheduled = true;
+    // Cancellation can happen inside a CodeMirror update. Even a synchronous
+    // Worker reply must not refresh a view until that update has finished.
+    queueMicrotask(() => {
+      scheduled = false;
+      const ready = [...listeners];
+      const active = ready.findIndex(([owner]) => owner === focus.active);
+      if (active > 0) ready.unshift(...ready.splice(active, 1));
+      for (const [owner, notify] of ready) {
+        if (queue.size >= capacity) break;
+        if (listeners.get(owner) !== notify) continue;
+        listeners.delete(owner);
+        notify();
+      }
+    });
+  }
   let running: { owner: object; job: FenceJob } | undefined;
   let leases = 0;
   let pumping = false;
@@ -82,6 +104,7 @@ export function sharedFenceQueue(
       }
     } finally {
       pumping = false;
+      notifySpace();
     }
   }
 
@@ -89,8 +112,14 @@ export function sharedFenceQueue(
     leases++;
     let disposed = false;
     return {
+      onSpace(notify) {
+        if (disposed) return;
+        listeners.set(owner, notify);
+        notifySpace();
+      },
       start(job) {
         if (disposed) return;
+        listeners.delete(owner);
         if (queue.size >= capacity) {
           const victim = focus.active === owner && queue.keys().next().value;
           if (!victim) {
@@ -107,6 +136,7 @@ export function sharedFenceQueue(
       cancel(dispose) {
         if (disposed) return;
         disposed = dispose;
+        listeners.delete(owner);
         queue.delete(owner);
         if (running?.owner === owner) {
           running = undefined;

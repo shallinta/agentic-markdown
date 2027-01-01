@@ -522,6 +522,122 @@ function focusHarness(waitingPerModule = 1) {
   return { attach, sent, replies, queue };
 }
 
+test("space repaints stationary views without focus or reissuing their other grammar", async () => {
+  for (const painted of [true, false]) {
+    const { attach, sent, replies, queue } = focusHarness();
+    const first = attach(fence("1"));
+    const second = attach(fence("2"));
+    const third = attach(fence("3") + "\n\n~~~json\n42\n~~~");
+    await Promise.resolve();
+    expect(sent).toEqual([["1"], ["42"]]);
+    if (painted) replies[1]();
+    replies[0]();
+    await Promise.resolve();
+    expect(third.plugin.decorations.size).toBe(painted ? 1 : 0);
+    replies[2]();
+    expect(sent).toEqual([["1"], ["42"], ["2"], ["3"]]);
+    replies[3]();
+    if (!painted) replies[1]();
+    expect(third.plugin.decorations.size).toBe(2);
+    expect(queue.tasks).toHaveLength(0);
+    first.destroy();
+    second.destroy();
+    third.destroy();
+  }
+});
+
+test("space goes to the focused view first and then returns to a displaced view", async () => {
+  const { attach, sent, replies, queue } = focusHarness();
+  const views = ["1", "2", "3", "4"].map((n) => attach(fence(n)));
+  await Promise.resolve();
+  replies[0]();
+  views[3].focus(true);
+  await Promise.resolve();
+  queue.tasks.shift()!();
+  replies[1]();
+  await Promise.resolve();
+  replies[2]();
+  replies[3]();
+  expect(sent.flat()).toEqual(["1", "2", "4", "3"]);
+  for (const item of views) {
+    expect(item.plugin.decorations.size).toBe(1);
+    item.destroy();
+  }
+});
+
+test("a free queue slot cannot revive cancelled or replaced views", async () => {
+  for (const stop of ["source", "destroy", "edit", "viewport", "fault"]) {
+    const { attach, sent, replies, queue } = focusHarness();
+    const first = attach(fence("1"));
+    const second = attach(fence("2"));
+    const third = attach(fence("3"));
+    await Promise.resolve();
+    second.destroy();
+    const { state } = third.view;
+    if (stop === "source")
+      third.change(state.update({ effects: switchEditorMode("source") }).state);
+    if (stop === "destroy") third.destroy();
+    if (stop === "edit")
+      third.change(
+        state.update({ changes: { from: 6, to: 7, insert: "4" } }).state
+      );
+    if (stop === "viewport") third.visible(false);
+    if (stop === "fault") state.field(editorFaultSession).fault = "parser";
+    await Promise.resolve();
+    replies[0]();
+    await Promise.resolve();
+    expect(sent.flat()).toEqual(["1"]);
+    if (stop === "edit") {
+      queue.tasks.shift()!();
+      expect(sent.flat()).toEqual(["1", "4"]);
+      replies[1]();
+      expect(third.plugin.decorations.size).toBe(1);
+    }
+    first.destroy();
+    if (stop !== "destroy") third.destroy();
+  }
+});
+
+test("composition starting after admission postpones dispatch until composition ends", async () => {
+  const { attach, sent, replies } = focusHarness();
+  const views = ["1", "2", "3"].map((n) => attach(fence(n)));
+  await Promise.resolve();
+  replies[0]();
+  await Promise.resolve();
+  views[2].view.compositionStarted = true;
+  replies[1]();
+  await Promise.resolve();
+  views[2].change(views[2].view.state, true);
+  expect(sent.flat()).toEqual(["1", "2"]);
+  views[2].view.compositionStarted = false;
+  views[2].plugin.resume();
+  await Promise.resolve();
+  replies[2]();
+  expect(sent.flat()).toEqual(["1", "2", "3"]);
+  expect(views[2].plugin.decorations.size).toBe(1);
+  for (const item of views) item.destroy();
+});
+
+test("space released by cancellation waits for composition without blocking another editor", async () => {
+  const { attach, sent, replies } = focusHarness();
+  const views = ["1", "2", "3", "4"].map((n) => attach(fence(n)));
+  await Promise.resolve();
+  views[2].view.compositionStarted = true;
+  views[1].destroy();
+  await Promise.resolve();
+  replies[0]();
+  replies[1]();
+  expect(sent.flat()).toEqual(["1", "4"]);
+  views[2].view.compositionStarted = false;
+  views[2].plugin.resume();
+  views[2].plugin.resume();
+  await Promise.resolve();
+  replies[2]();
+  expect(sent.flat()).toEqual(["1", "4", "3"]);
+  expect(views[2].plugin.decorations.size).toBe(1);
+  for (const i of [0, 2, 3]) views[i].destroy();
+});
+
 test("focus alone retries only the missing grammar, even while the other reply is pending", async () => {
   for (const painted of [true, false]) {
     const { attach, sent, replies, queue } = focusHarness();

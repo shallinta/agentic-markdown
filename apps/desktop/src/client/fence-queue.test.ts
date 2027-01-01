@@ -4,7 +4,7 @@ import { createFenceModules } from "./fence-batches";
 import type { FenceLanguage } from "./fence-protocol";
 import type { FenceWorker } from "./fence-worker-client";
 
-function fixture(waitingPerModule = 1) {
+function fixture(waitingPerModule = 1, canResume?: () => boolean) {
   let synchronous = false;
   const sent: string[][] = [];
   const replies: ((fail?: boolean) => void)[] = [];
@@ -45,7 +45,7 @@ function fixture(waitingPerModule = 1) {
       }),
     { waitingPerModule }
   );
-  const views = Array.from({ length: 5 }, () => create());
+  const views = Array.from({ length: 5 }, () => create(canResume));
   const paints: unknown[] = [];
   function submit(
     i: number,
@@ -82,6 +82,61 @@ function fixture(waitingPerModule = 1) {
     },
   };
 }
+
+test("a replacement during the space check retains its own notification", async () => {
+  let replace = true;
+  const { submit, replies, sent, close } = fixture(1, () => {
+    if (replace) {
+      replace = false;
+      submit(3, ["D"]);
+      submit(2, ["C2"]);
+    }
+    return true;
+  });
+  submit(0, ["A"]);
+  submit(1, ["B"]);
+  submit(2, ["C"]);
+  await Promise.resolve();
+  for (let i = 0; i < 4; i++) {
+    replies[i]();
+    await Promise.resolve();
+  }
+  expect(sent.flat()).toEqual(["A", "B", "D", "C2"]);
+  close();
+});
+
+test("synchronous space replies keep other deferred grammars pending until the last paint", async () => {
+  const { views, submit, sent, replies, replyImmediately, close } = fixture(
+    1,
+    () => true
+  );
+  submit(0, ["0", "s0"]);
+  submit(1, ["1", "s1"]);
+  const view = views[2];
+  const paints: unknown[] = [];
+  view.run(
+    ["2", "s2"],
+    ["json", "javascript"],
+    () => true,
+    (rows, waiting) => {
+      paints.push([rows.map(Boolean), [...waiting]]);
+      expect(view.needsRetry()).toBe(false);
+      if (!waiting.size) view.cancel();
+    },
+    { document: view, positions: [0, 10] }
+  );
+  await Promise.resolve();
+  expect(view.hasDeferred()).toBe(true);
+  while (replies.length) replies.shift()!();
+  replyImmediately();
+  await Promise.resolve();
+  expect(paints).toEqual([
+    [[true, false], ["javascript"]],
+    [[true, true], []],
+  ]);
+  expect(sent).toHaveLength(6);
+  close();
+});
 
 test("synchronous focus retry registers both grammars and releases unsent work on blur or cancel", async () => {
   for (const next of ["continue", "blur", "cancel"]) {

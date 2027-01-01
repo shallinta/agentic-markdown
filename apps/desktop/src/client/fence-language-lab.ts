@@ -214,7 +214,7 @@ function createFenceSession(
   });
   const plugin = ViewPlugin.define(
     (view) => {
-      const modules = createView?.();
+      const modules = createView?.(() => !view.compositionStarted);
       let requested: Body[] | undefined;
       // A successful empty result counts too. Keep only this viewport's
       // markers, never the text or the worker's arrays.
@@ -448,6 +448,7 @@ function createFenceSession(
             focusAfterComposition = false;
             retryOnFocus();
           }
+          if (!cancel && modules?.shared) modules.resumeAfterComposition();
         },
         update(update: ViewUpdate) {
           pending = undefined;

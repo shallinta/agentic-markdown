@@ -56,6 +56,10 @@ test("only grace enables the provisional hold within the same retention budget",
   const baseline = createMainParserLab("baseline")!;
   const retained = createMainParserLab("retain")!;
   const grace = createMainParserLab("grace")!;
+  expect(baseline.options.imageBudgetLab).toBeUndefined();
+  expect(baseline.images.mount(() => undefined).notifyGrowth).toBeUndefined();
+  expect(retained.options.imageBudgetLab).toBe(retained.images);
+  expect(grace.options.imageBudgetLab).toBe(grace.images);
   expect(baseline.label).toBe("切走暂停");
   expect(retained.label).toBe("保留解析");
   expect(grace.label).toBe("有限暂留");

@@ -269,7 +269,7 @@ export function createDocumentController(
   // background write contract without registering any visible split views.
   const retainInLab = Number.isSafeInteger(labBytes) &&
     labBytes > 0 && labBytes <= MARKDOWN_DERIVED_TOTAL_BUDGET;
-  const images = retainInLab && activeDocumentInputOnly ? options.imageBudgetLab : undefined;
+  const images = retainInLab ? options.imageBudgetLab : undefined;
   let state: DocumentViewState = {
     entries: [],
     tabs: [],
@@ -970,8 +970,11 @@ export function createDocumentController(
   let hasRetainedParser = false;
   let stopImageChecks: (() => void) | undefined;
   function checkImagePressure() {
-    if (hasRetainedParser && images && images.remainingLiveBytes() < labBytes)
-      trimRetainedParsers();
+    if (!hasRetainedParser || !images || images.remainingLiveBytes() >= labBytes) return;
+    // An incomplete active tree has no final cost yet. Keep the original
+    // deadline and charge the latest image costs on publication or expiry.
+    if (gracePending && trimTimer !== undefined) checkPublishedParser();
+    else trimRetainedParsers();
   }
   let trimPending = false;
   let gracePending = false;

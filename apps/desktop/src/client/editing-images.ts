@@ -47,6 +47,7 @@ interface Binding {
     (ImageSummaryIdentity & { handle: string; assetEpoch: string }) | null;
   transport: ImageTransport;
   sharedBudget?: ReturnType<typeof createSharedEditingImageBudget>;
+  imageGrowth?: () => void;
   failed: (retry: () => void) => void;
 }
 const bindings = new WeakMap<EditorView, Binding>();
@@ -513,11 +514,17 @@ export class EditingImages {
         this.pool.invalidate();
       else {
         this.pool?.dispose();
-        this.pool = binding.sharedBudget
-          ? binding.sharedBudget.attach(source.handle, binding.transport, () =>
-              this.renewalPaths()
-            )
-          : createEditingImagePool(source.handle, binding.transport);
+        if (binding.sharedBudget) {
+          this.pool = binding.sharedBudget.attach(
+            source.handle,
+            binding.transport,
+            () => this.renewalPaths()
+          );
+        } else {
+          const pool = createEditingImagePool(source.handle, binding.transport);
+          if (binding.imageGrowth) pool.onGrowth(binding.imageGrowth);
+          this.pool = pool;
+        }
       }
       this.poolKey = key;
       this.poolHandle = source.handle;

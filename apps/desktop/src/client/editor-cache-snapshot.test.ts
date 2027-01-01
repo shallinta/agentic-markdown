@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 
 import {
   MAX_IMAGE_BYTES,
+  MAX_IMAGE_CACHE_BYTES,
   type LocalImageRequest,
 } from "../shared/local-images";
 
@@ -55,15 +56,34 @@ test("main view registration is lazy and cleanup belongs to one mount", () => {
   const read = () => ({ retained: ++reads, presentation: 0, inflight: 0 });
   const first = images.mount(read);
   const second = images.mount(read);
-  first();
+  first.release();
   expect(reads).toBe(0);
   expect(sampleEditorCaches(noTrees, images).accountedBytes).toBe(1);
   const last = images.mount(noop);
   expect(sampleEditorCaches(noTrees, images)).toEqual(empty);
-  last();
+  last.release();
   expect(sampleEditorCaches(noTrees, images)).toEqual(empty);
-  second();
+  second.release();
   expect(reads).toBe(1);
+});
+
+test("only the current view forwards image growth and only live costs reduce capacity", () => {
+  const images = createMainImageSample(true);
+  const samples: number[] = [];
+  const stop = images.onGrowth(() => samples.push(images.remainingLiveBytes()));
+  const read = () => ({ retained: 32, presentation: 48, inflight: 512 });
+  const old = images.mount(read);
+  const live = images.mount(read);
+  old.notifyGrowth!();
+  old.release();
+  expect(samples).toEqual([]);
+  live.notifyGrowth!();
+  expect(samples).toEqual([MAX_IMAGE_CACHE_BYTES - 80]);
+  stop();
+  live.notifyGrowth!();
+  live.release();
+  expect(images.remainingLiveBytes()).toBe(MAX_IMAGE_CACHE_BYTES);
+  expect(samples).toHaveLength(1);
 });
 
 test("main sample follows pool replacement and ignores late images", async () => {
@@ -81,7 +101,7 @@ test("main sample follows pool replacement and ignores late images", async () =>
     Promise.resolve(success(request))
   );
   let current = old;
-  const unmount = images.mount(() => current.diagnostics());
+  const mounted = images.mount(() => current.diagnostics());
   try {
     old.acquire("a.png", noop);
     expect(sample()).toEqual({ ...empty, inflightLimitBytes });
@@ -101,7 +121,7 @@ test("main sample follows pool replacement and ignores late images", async () =>
       protectedBytes: 80,
       accountedBytes: 80,
     });
-    unmount();
+    mounted.release();
     expect(sample()).toEqual(empty);
   } finally {
     old.dispose();

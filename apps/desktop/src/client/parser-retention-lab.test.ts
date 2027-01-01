@@ -38,6 +38,7 @@ import {
   parserCostChanged,
   trimLabParsers,
 } from "./parser-retention-lab";
+import { createMainParserLab } from "./parser-reuse-sample";
 import { createRawEditorState, rawText } from "./raw-buffer";
 import { createSharedEditingImageBudget } from "./shared-editing-image-budget";
 
@@ -50,7 +51,10 @@ function setup(
   parserGraceLab = false,
   second = body,
   third = body,
-  imageBudgetLab?: ReturnType<typeof createSharedEditingImageBudget>
+  imageBudgetLab?: Pick<
+    ReturnType<typeof createSharedEditingImageBudget>,
+    "remainingLiveBytes" | "onGrowth"
+  >
 ) {
   const docs = [first, second, third].map((text, i) => ({
     documentId: crypto.randomUUID(),
@@ -784,6 +788,20 @@ test("tree plus index fits exactly, one byte less pauses until needed", async ()
   }
 });
 
+// Four Base64 characters cost eight bytes. One decoded pixel and one
+// display together cost eight more. Only image metadata is simulated.
+const imageLeaving = (bytes: number) => (request: { requestId: string }) =>
+  Promise.resolve({
+    protocolVersion: 1,
+    requestId: request.requestId,
+    ok: true,
+    mime: "image/png",
+    data: "AAAA",
+    width: (MAX_IMAGE_CACHE_BYTES - bytes - 8) / 8,
+    height: 1,
+    identity: "b".repeat(64),
+  });
+
 function splitBudget() {
   const pool = createSharedEditingImageBudget();
   const controller = setup(
@@ -796,23 +814,127 @@ function splitBudget() {
     body,
     pool
   );
-  // Four Base64 characters cost eight bytes. One decoded pixel and one
-  // display together cost eight more. Only image metadata is simulated.
-  const leaving = (bytes: number) =>
-    pool.attach("image", (request) =>
-      Promise.resolve({
-        protocolVersion: 1,
-        requestId: request.requestId,
-        ok: true,
-        mime: "image/png",
-        data: "AAAA",
-        width: (MAX_IMAGE_CACHE_BYTES - bytes - 8) / 8,
-        height: 1,
-        identity: "b".repeat(64),
-      })
-    );
+  const leaving = (bytes: number) => pool.attach("image", imageLeaving(bytes));
   return { ...controller, pool, leaving };
 }
+
+test("image growth during grace waits for publication and uses the latest costs", async () => {
+  for (const scenario of ["fits", "full", "released while blocked"]) {
+    const { images, options } = createMainParserLab("grace")!;
+    const t = setup(
+      limit,
+      body,
+      false,
+      undefined,
+      true,
+      blue,
+      body,
+      options.imageBudgetLab
+    );
+    const { a, b, c, state } = t;
+    const pool = createEditingImagePool(
+      "image",
+      imageLeaving(scenario === "fits" ? 900_000 : 0)
+    );
+    const view = images.mount(pool.diagnostics);
+    pool.onGrowth(view.notifyGrowth!);
+    try {
+      await c.select();
+      const saved = state(a);
+      await c.select();
+      expect(syntaxTree(state(b)).length).toBeLessThan(blue.length);
+      if (scenario === "released while blocked") c.setEditorInputBlocked(true);
+      const lease = pool.acquire("a.png", () => undefined)!;
+      await Bun.sleep(0);
+      expect(lease.getSnapshot().status).toBe("ready");
+      if (scenario === "released while blocked") {
+        lease.release();
+        c.setEditorInputBlocked(false);
+      }
+      expect(state(a).facet(language)).not.toBeNull();
+      publishComplete(t, b);
+      await Promise.resolve();
+      expect(cost(saved) + cost(state(b))).toBeLessThan(900_000);
+      expect(!!state(a).facet(language)).toBe(scenario !== "full");
+    } finally {
+      view.release();
+      pool.dispose();
+      c.dispose();
+    }
+  }
+});
+
+test("private image pools trim ordinary tabs after reload and preserve undo", async () => {
+  for (const mode of ["retain", "grace"]) {
+    const { images, options } = createMainParserLab(mode)!;
+    const { a, b, d, c, state } = setup(
+      options.parserRetentionLabBytes,
+      body,
+      false,
+      options.parserDecisions,
+      options.parserGraceLab,
+      body,
+      body,
+      options.imageBudgetLab
+    );
+    const bytes = cost(createRawEditorState(body));
+    let pool = createEditingImagePool("before", imageLeaving(bytes * 2));
+    const view = images.mount(() =>
+      c.getSnapshot().snapshot?.documentId === d
+        ? pool.diagnostics()
+        : undefined
+    );
+    pool.onGrowth(view.notifyGrowth!);
+    try {
+      await c.select();
+      await c.select();
+      expect(
+        c.updateEditor(
+          b,
+          state(b).update({
+            changes: { from: 2, to: 3, insert: "草" },
+            userEvent: "input.type",
+          })
+        )
+      ).toBe(true);
+      await c.select();
+      const active = state(d);
+      const draft = state(b);
+      expect(cost(active) + cost(draft)).toBe(bytes * 2);
+      const revision = c.getEditor(b)!.revision;
+      expect(state(a).facet(language)).not.toBeNull();
+      pool.acquire("a.png", () => undefined);
+      await Bun.sleep(0);
+      expect(images.remainingLiveBytes()).toBe(bytes * 2);
+      expect(state(a).facet(language)).toBeNull();
+      expect(state(b)).toBe(draft);
+      pool.dispose();
+      pool = createEditingImagePool("after", imageLeaving(0));
+      pool.onGrowth(view.notifyGrowth!);
+      c.setEditorInputBlocked(true);
+      const lease = pool.acquire("a.png", () => undefined)!;
+      await Bun.sleep(0);
+      expect(images.remainingLiveBytes()).toBe(0);
+      expect(state(b)).toBe(draft);
+      c.setEditorInputBlocked(false);
+      expect(state(b).facet(language)).toBeNull();
+      expect(state(b).doc).toBe(draft.doc);
+      expect(state(b).selection).toBe(draft.selection);
+      expect(c.getEditor(b)!.revision).toBe(revision);
+      expect(state(d)).toBe(active);
+      lease.release();
+      await Bun.sleep(0);
+      expect(state(b).facet(language)).toBeNull();
+      c.activateTab(b);
+      expect(c.runHistory("undo")).toBe(true);
+      expect(state(b).field(rawText)).toBe(body);
+    } finally {
+      view.release();
+      pool.dispose();
+      c.dispose();
+    }
+  }
+});
 
 test("image growth charges active and recent parses first, without a tab switch", async () => {
   const { a, b, d, c, state, pool, leaving } = splitBudget();

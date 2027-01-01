@@ -362,10 +362,23 @@ export function MemoryEditor({
     };
     view.contentDOM.addEventListener("keydown", headingKey, true);
     const imageToast = `images-${documentId}`;
+    // A reload can replace the plugin without remounting MemoryEditor.
+    const imageSample = mainImageSample?.mount(() => {
+      if (
+        !currentView() ||
+        controller.getEditor(documentId)?.state !== view.state ||
+        view.state.field(editorFaultSession) !== registeredSession ||
+        registeredSession.fault ||
+        controller.getMode(documentId) !== "editing" ||
+        controller.isSafeSource(documentId)
+      ) return;
+      return view.plugin(editingImagePlugin)?.imageDiagnostics();
+    });
     const removeImages = registerEditingImages(
       view,
       {
         sharedBudget: sharedImageBudget,
+        imageGrowth: imageSample?.notifyGrowth,
         current: () => {
           const snapshot = controller.getSnapshot(),
             current = controller.getEditor(documentId);
@@ -410,18 +423,6 @@ export function MemoryEditor({
       },
       controller.subscribe
     );
-    // A reload can replace the plugin without remounting MemoryEditor.
-    const stopImageSample = mainImageSample?.mount(() => {
-      if (
-        !currentView() ||
-        controller.getEditor(documentId)?.state !== view.state ||
-        view.state.field(editorFaultSession) !== registeredSession ||
-        registeredSession.fault ||
-        controller.getMode(documentId) !== "editing" ||
-        controller.isSafeSource(documentId)
-      ) return;
-      return view.plugin(editingImagePlugin)?.imageDiagnostics();
-    });
     const removeCallout = registerCalloutView(
       view,
       () => {
@@ -957,7 +958,7 @@ export function MemoryEditor({
       releaseQuickFocus();
       removeEmojiCompletion();
       removeCallout();
-      stopImageSample?.();
+      imageSample?.release();
       removeImages();
       toast.dismiss(imageToast);
       toast.dismiss(calloutToast);

@@ -1,3 +1,5 @@
+import { MAX_IMAGE_CACHE_BYTES } from "../shared/local-images";
+
 import type { EditingImagePool } from "./editing-image-pool";
 import type { measureMarkdownTrees } from "./markdown-tree-inventory";
 
@@ -7,17 +9,38 @@ type ImageCosts = Pick<
 >;
 
 // One main view at a time. Never fall back to an earlier view after unmount.
-export function createMainImageSample() {
+export function createMainImageSample(trackGrowth = false) {
   let current: { read(): ImageCosts | undefined } | undefined;
+  const listeners = new Set<() => void>();
   return {
     mount(read: () => ImageCosts | undefined) {
       const owner = { read };
       current = owner;
-      return () => {
-        if (current === owner) current = undefined;
+      return {
+        // Each private pool coalesces growth and drops listeners on disposal.
+        // A delayed notification from a departing view must not end a new hold.
+        notifyGrowth: trackGrowth
+          ? () => {
+              if (current === owner)
+                for (const listener of listeners) listener();
+            }
+          : undefined,
+        release() {
+          if (current === owner) current = undefined;
+        },
       };
     },
     diagnostics: () => current?.read(),
+    remainingLiveBytes() {
+      const costs = current?.read();
+      return costs
+        ? MAX_IMAGE_CACHE_BYTES - costs.retained - costs.presentation
+        : MAX_IMAGE_CACHE_BYTES;
+    },
+    onGrowth: (listener: () => void) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
   };
 }
 export type MainImageSample = ReturnType<typeof createMainImageSample>;

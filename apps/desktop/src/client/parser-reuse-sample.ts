@@ -16,12 +16,14 @@ export function createMainParserLab(mode: unknown) {
   if (mode !== "baseline" && mode !== "retain" && mode !== "grace")
     return undefined;
   const retain = mode !== "baseline";
+  const images = createMainImageSample(retain);
   return {
     label: mode === "grace" ? "有限暂留" : retain ? "保留解析" : "切走暂停",
     sample: createParserReuseSample(),
-    images: createMainImageSample(),
+    images,
     timing: createTabSwitchTiming(),
     options: {
+      imageBudgetLab: retain ? images : undefined,
       parserGraceLab: mode === "grace",
       parserDecisions: retain ? createParserDecisions() : undefined,
       parserRetentionLabBytes: retain ? MARKDOWN_DERIVED_TOTAL_BUDGET : 0,

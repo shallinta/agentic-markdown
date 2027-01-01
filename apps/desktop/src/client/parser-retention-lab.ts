@@ -17,7 +17,8 @@ import {
 import { measureMarkdownTrees } from "./markdown-tree-inventory";
 
 // Controller experiment only. Limit synchronous accounting to short, complete
-// parses. A larger or unfinished protected view leaves no speculative capacity.
+// parses. The optional grace experiment permits one departing parser while
+// the active tree is incomplete. No speculative capacity for excluded views.
 const labUnits = 16 * 1024;
 type Estimates = WeakMap<Tree | HeadingStructure, number>;
 
@@ -88,6 +89,7 @@ interface Decision {
   total: number;
   kept: number;
   overBudget: number;
+  provisional: boolean;
 }
 
 function describe(s: CostStats) {
@@ -106,6 +108,7 @@ function formatDecision({
   total,
   kept,
   overBudget,
+  provisional,
 }: Decision) {
   const label = {
     active: "激活",
@@ -113,7 +116,7 @@ function formatDecision({
     idle: "延后",
     other: "其他",
   }[trigger];
-  return `${label} 保护 ${describe(pinned)} 后台核算 ${background.checked}/${total} ${describe(background)} 超额${overBudget} 保留${kept}`;
+  return `${label} 保护 ${describe(pinned)} 后台核算 ${background.checked}/${total} ${describe(background)} 超额${overBudget} ${provisional ? "暂留" : "保留"}${kept}`;
 }
 
 // Store scalar data only. The ordinary experiment has one protected editor.
@@ -128,8 +131,21 @@ export function createParserDecisions() {
       return {
         pinned,
         background,
-        record(total: number, kept: number, overBudget: number) {
-          recent.push({ trigger, pinned, background, total, kept, overBudget });
+        record(
+          total: number,
+          kept: number,
+          overBudget: number,
+          provisional: boolean
+        ) {
+          recent.push({
+            trigger,
+            pinned,
+            background,
+            total,
+            kept,
+            overBudget,
+            provisional,
+          });
           if (recent.length > 12) recent.shift();
         },
       };
@@ -157,21 +173,31 @@ export function trimLabParsers(
   budget: number,
   pause: (id: string) => void,
   estimates?: Estimates,
-  trace?: ReturnType<ParserDecisions["begin"]>
+  trace?: ReturnType<ParserDecisions["begin"]>,
+  grace?: { departing: string; schedule: () => void }
 ) {
   const candidates = new Set<string>();
+  const pinned = trace?.pinned ?? (grace ? costStats() : undefined);
   let remaining = budget;
   for (const [id, { state }] of editors) {
     if (protectedView(id, state)) {
-      const bytes = cost(state, estimates, trace?.pinned);
-      if (trace) trace.pinned.bytes += bytes;
+      const bytes = cost(state, estimates, pinned);
+      if (pinned) pinned.bytes += bytes;
       remaining -= bytes;
     } else if (state.facet(language)) candidates.add(id);
   }
   const total = candidates.size;
   let overBudget = 0;
   let retained = false;
+  // Never borrow for an excluded or additional protected view. Only inspect
+  // the departing editor, even if another background parser would fit.
+  const provisional =
+    grace && pinned?.checked === 1 && pinned.incomplete === 1
+      ? grace
+      : undefined;
+  if (provisional) remaining = Math.floor(budget / 2);
   for (const id of recent) {
+    if (provisional && id !== provisional.departing) continue;
     if (!candidates.has(id) || remaining <= 0) continue;
     const bytes = cost(editors.get(id)!.state, estimates, trace?.background);
     if (trace) trace.background.bytes += bytes;
@@ -182,6 +208,12 @@ export function trimLabParsers(
     } else if (trace && Number.isFinite(bytes)) overBudget++;
   }
   for (const id of candidates) pause(id);
-  trace?.record(total, total - candidates.size, overBudget);
+  trace?.record(
+    total,
+    total - candidates.size,
+    overBudget,
+    !!provisional && retained
+  );
+  if (provisional && retained) provisional.schedule();
   return retained;
 }

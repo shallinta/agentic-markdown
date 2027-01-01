@@ -43,9 +43,12 @@ function setup(
   bytes?: number,
   first = body,
   guard = true,
-  parserDecisions?: ReturnType<typeof createParserDecisions>
+  parserDecisions?: ReturnType<typeof createParserDecisions>,
+  parserGraceLab = false,
+  second = body,
+  third = body
 ) {
-  const docs = [first, body, body].map((text, i) => ({
+  const docs = [first, second, third].map((text, i) => ({
     documentId: crypto.randomUUID(),
     handle: crypto.randomUUID(),
     fileName: i + ".md",
@@ -77,6 +80,7 @@ function setup(
       activeDocumentInputOnly: guard,
       parserRetentionLabBytes: bytes,
       parserDecisions,
+      parserGraceLab,
     }
   );
   const [a, b, d] = docs.map((x) => x.documentId);
@@ -428,6 +432,201 @@ test("ordinary activation traces are bounded, detached from samples and disabled
       }
       rows.length = 0;
       expect(decisions.read()).toHaveLength(budget ? 12 : 0);
+    } finally {
+      c.dispose();
+    }
+  }
+});
+
+function fixture(name: string, count = 300) {
+  return Array.from(
+    { length: count },
+    (_, i) => `# ${name} ${i + 1}\n\n本地示例 **段落** ${i + 1}\n`
+  ).join("\n");
+}
+const green = fixture("green");
+const blue = fixture("blue");
+function publishComplete({ c, state }: ReturnType<typeof setup>, id: string) {
+  const s = state(id);
+  expect(ensureSyntaxTree(s, s.doc.length, 1000)).not.toBeNull();
+  expect(c.updateEditor(id, s.update({}))).toBe(true);
+  expect(syntaxTree(state(id)).length).toBe(s.doc.length);
+  expect(
+    c.updateEditor(id, state(id).update({ effects: index(state(id)) }))
+  ).toBe(true);
+  expect(state(id).field(headingStructureState)).not.toBeNull();
+}
+
+test("single-view grace reuses the actual indexed 300-heading pair only after a bounded recheck", async () => {
+  for (const count of [300, 48])
+    for (const enabled of [false, true]) {
+      const decisions = createParserDecisions();
+      const t = setup(
+        limit,
+        fixture("green", count),
+        false,
+        decisions,
+        enabled,
+        fixture("blue", count)
+      );
+      const { a, b, c, state } = t;
+      try {
+        await c.select();
+        publishComplete(t, a);
+        const tree = syntaxTree(state(a)),
+          structure = state(a).field(headingStructureState);
+        await c.select();
+        const keep = enabled || count === 48;
+        expect(!!state(a).facet(language)).toBe(keep);
+        expect(decisions.read().some((row) => row.includes("暂留1"))).toBe(
+          enabled && count === 300
+        );
+        publishComplete(t, b);
+        await Bun.sleep(300);
+        if (enabled && count === 300)
+          expect(
+            decisions
+              .read()
+              .some((row) => row.startsWith("延后") && row.endsWith("保留1"))
+          ).toBe(true);
+        c.activateTab(a);
+        expect(syntaxTree(state(a)) === tree).toBe(keep);
+        expect(state(a).field(headingStructureState) === structure).toBe(keep);
+        expect(!!state(b).facet(language)).toBe(keep);
+      } finally {
+        c.dispose();
+      }
+    }
+});
+
+test("incomplete target times out despite subsequent edits and preserves the departing draft", async () => {
+  const t = setup(limit, body, false, undefined, true, blue);
+  const { a, b, c, state } = t;
+  try {
+    await c.select();
+    expect(
+      c.updateEditor(
+        a,
+        state(a).update({
+          changes: { from: 0, insert: "草稿" },
+          userEvent: "input.type",
+        })
+      )
+    ).toBe(true);
+    await c.select();
+    expect(state(a).facet(language)).not.toBeNull();
+    await Bun.sleep(145);
+    expect(
+      c.updateEditor(
+        b,
+        state(b).update({ changes: { from: 0, insert: "修改" } })
+      )
+    ).toBe(true);
+    expect(syntaxTree(state(b)).length).toBeLessThan(state(b).doc.length);
+    await Bun.sleep(135);
+    expect(state(a).facet(language)).toBeNull();
+    expect(state(a).field(rawText)).toBe("草稿" + body);
+    c.activateTab(a);
+    expect(c.runHistory("undo")).toBe(true);
+    expect(state(a).field(rawText)).toBe(body);
+    expect(state(b).field(rawText)).toBe("修改" + blue);
+  } finally {
+    c.dispose();
+  }
+});
+
+test("temporary admission caps one departing parser at half budget and rechecks the full cost", async () => {
+  const half = cost(createRawEditorState(body));
+  for (const bytes of [2 * half, 2 * half - 1]) {
+    const t = setup(bytes, body, false, undefined, true, blue);
+    const { a, b, c, state } = t;
+    try {
+      await c.select();
+      await c.select();
+      expect(!!state(a).facet(language)).toBe(bytes === 2 * half);
+      publishComplete(t, b);
+      await Bun.sleep(300);
+      expect(state(a).facet(language)).toBeNull();
+      expect(state(b).field(headingStructureState)).not.toBeNull();
+    } finally {
+      c.dispose();
+    }
+  }
+});
+
+test("only the departing tab can wait, and a new activation cancels the previous expiry", async () => {
+  const decisions = createParserDecisions();
+  const t = setup(limit, body, false, decisions, true, body, green);
+  const { a, b, c, d, state } = t;
+  try {
+    await c.select();
+    await c.select();
+    await c.select();
+    expect(state(a).facet(language)).toBeNull();
+    expect(state(b).facet(language)).not.toBeNull();
+    expect(state(d).facet(language)).not.toBeNull();
+    c.activateTab(b);
+    expect(state(d).facet(language)).toBeNull();
+    const before = decisions.read();
+    await Bun.sleep(270);
+    expect(decisions.read()).toEqual(before);
+    expect(state(b).facet(language)).not.toBeNull();
+  } finally {
+    c.dispose();
+  }
+});
+
+test("protected operation delays expiry without renewing grace, disposal cancels pending work", async () => {
+  for (const dispose of [true, false]) {
+    const decisions = createParserDecisions();
+    const { a, c, state } = setup(limit, body, false, decisions, true, blue);
+    await c.select();
+    await c.select();
+    const saved = state(a);
+    expect(saved.facet(language)).not.toBeNull();
+    const before = decisions.read();
+    if (dispose) c.dispose();
+    else c.setEditorInputBlocked(true);
+    try {
+      await Bun.sleep(300);
+      expect(decisions.read()).toEqual(before);
+      if (!dispose) {
+        expect(state(a)).toBe(saved);
+        c.setEditorInputBlocked(false);
+        expect(state(a).facet(language)).toBeNull();
+      }
+    } finally {
+      if (!dispose) c.dispose();
+    }
+  }
+});
+
+test("single-view grace never admits faulted or oversized candidates, excluded targets or split views", async () => {
+  for (const branch of [
+    "fault",
+    "large",
+    "split",
+    "incomplete",
+    "background",
+  ]) {
+    const { a, c, state } = setup(
+      limit,
+      branch === "incomplete" ? green : body,
+      branch === "split",
+      undefined,
+      true,
+      branch === "large"
+        ? "段落\n\n".repeat(4200)
+        : branch === "background"
+          ? "x".repeat(10000)
+          : blue
+    );
+    try {
+      await c.select();
+      if (branch === "fault")
+        state(a).field(editorFaultSession).fault = "parser";
+      await c.select();
+      expect(state(a).facet(language)).toBeNull();
     } finally {
       c.dispose();
     }

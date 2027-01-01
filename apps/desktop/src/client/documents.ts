@@ -254,7 +254,12 @@ export function createDocumentController(
     Promise.resolve(false),
   capabilityTimeoutMs = 5000,
   onTiming?: (phase: "stateCreateMs", ms: number) => void,
-  options: { activeDocumentInputOnly?: boolean; parserRetentionLabBytes?: number; parserDecisions?: ParserDecisions } = {}
+  options: {
+    activeDocumentInputOnly?: boolean;
+    parserRetentionLabBytes?: number;
+    parserDecisions?: ParserDecisions;
+    parserGraceLab?: boolean;
+  } = {}
 ) {
   const activeDocumentInputOnly = options.activeDocumentInputOnly === true;
   const labBytes = options.parserRetentionLabBytes ?? 0;
@@ -961,33 +966,46 @@ export function createDocumentController(
   const parserEstimates = retainInLab ? new WeakMap<object, number>() : undefined;
   let hasRetainedParser = false;
   let trimPending = false;
+  let gracePending = false;
   let trimTimer: ReturnType<typeof setTimeout> | undefined;
   function cancelParserTrim() {
     clearTimeout(trimTimer);
     trimTimer = undefined;
     trimPending = false;
+    gracePending = false;
   }
   function canTrimParsers() {
     return !metadataDisposed && !state.busy && !state.frozen && !trashGate && !editorInputBlocked;
   }
-  function scheduleParserTrim() {
+  function scheduleParserTrim(grace = false) {
+    // Unlike idle accounting, provisional retention must not be extended
+    // by later parse progress, edits or index publication.
+    if (gracePending) return;
     clearTimeout(trimTimer);
     trimPending = true;
+    gracePending = grace;
     trimTimer = setTimeout(() => trimRetainedParsers("idle"), 200);
   }
-  function trimRetainedParsers(trigger: TrimTrigger = "other") {
+  function scheduleGraceCheck() {
+    scheduleParserTrim(true);
+  }
+  function trimRetainedParsers(trigger: TrimTrigger = "other", departing?: string) {
+    const wasProvisional = gracePending;
     cancelParserTrim();
     // Even a synchronous trim from view registration could invalidate an
     // exact-state receipt. Resume after the protected operation publishes.
     if (!canTrimParsers()) {
       trimPending = !metadataDisposed;
+      gracePending = trimPending && wasProvisional;
       return;
     }
     hasRetainedParser = trimLabParsers(
       editors, recentTabIds,
       (id, editor) => state.snapshot?.documentId === id || hasVisibleView(id, editor),
       labBytes, id => setViewResources(id, "pause"), parserEstimates,
-      options.parserDecisions?.begin(trigger)
+      options.parserDecisions?.begin(trigger),
+      options.parserGraceLab && !activeDocumentInputOnly && departing && trigger === "active"
+        ? { departing, schedule: scheduleGraceCheck } : undefined
     );
   }
   let recentTabSwitch: { order: readonly string[]; index: number; generation: number } | undefined;
@@ -1059,9 +1077,11 @@ export function createDocumentController(
     adopt?.();
     syncRecentTabOrder(previousTabs, previousId);
     if (retainInLab && (previousId !== nextId || previousTabs !== next.tabs))
-      trimRetainedParsers(previousId !== nextId ? "active" : "tabs");
-    else if (trimPending && trimTimer === undefined && canTrimParsers())
-      scheduleParserTrim();
+      trimRetainedParsers(previousId !== nextId ? "active" : "tabs", previousId);
+    else if (trimPending && trimTimer === undefined && canTrimParsers()) {
+      if (gracePending) trimRetainedParsers("idle");
+      else scheduleParserTrim();
+    }
     if (previousTabs !== next.tabs) prunePinnedTabs(next.tabs);
     notifyClose?.();
     if (previousTabs !== next.tabs && state.tabs === next.tabs) observation.sync(next.tabs);

@@ -12,7 +12,11 @@ import {
   switchEditorMode,
 } from "./editor-mode";
 import { boundedFenceRows, fenceColors } from "./fence-colors";
-import { createFenceLanguageLab, needsJavaScript } from "./fence-language-lab";
+import {
+  createEditingFenceHighlighting,
+  createFenceLanguageLab,
+  needsJavaScript,
+} from "./fence-language-lab";
 import { measure, visitJavaScriptSpans } from "./fence-measurement";
 import { encodeFenceSpans } from "./fence-spans";
 import type { FenceWorker } from "./fence-worker-client";
@@ -108,7 +112,7 @@ test("source, isolated, paused and failed sessions do not request a grammar", ()
 });
 
 function mount(
-  lab: ReturnType<typeof createFenceLanguageLab>,
+  lab: Pick<ReturnType<typeof createFenceLanguageLab>, "plugin">,
   view = editor()
 ) {
   // Exercise the real plugin lifecycle without a browser DOM.
@@ -306,6 +310,80 @@ test("verified rows map from LF offsets, including BOM, emoji, a failed neighbou
   ).toBe(4096);
 });
 
+function workerLoader(responses: (() => void)[]) {
+  return () =>
+    Promise.resolve(() => {
+      const worker: FenceWorker = {
+        onmessage: null,
+        onmessageerror: null,
+        onerror: null,
+        terminate() {
+          worker.onmessage = null;
+        },
+        postMessage({ id, texts }) {
+          const deliver = worker.onmessage!;
+          responses.push(() =>
+            deliver(
+              new MessageEvent("message", {
+                data: { id, ms: 1, rows: encodeFenceSpans(texts, parser) },
+              })
+            )
+          );
+        },
+      };
+      return worker;
+    });
+}
+
+test("ordinary highlighting loads only for visible eligible bodies and rejects late colors in source", async () => {
+  const queue = controlled();
+  const responses: (() => void)[] = [];
+  let loads = 0;
+  const [plugin] = createEditingFenceHighlighting(() => {
+    loads++;
+    return workerLoader(responses)();
+  }, queue.defer);
+  for (const text of [
+    "~~~javascriptX\n42\n~~~",
+    "~~~js\n42",
+    "> ~~~js\n> 42\n> ~~~",
+    " ~~~js\n42\n ~~~",
+    fence("1".repeat(2049)),
+  ])
+    mount({ plugin }, editor(text)).destroy();
+
+  const text = "~~~JavaScript\t标题\n2+3\n" + "1+".repeat(129) + "\n4+5\n~~~";
+  const view = {
+    ...editor(text),
+    update(transactions: unknown[]) {
+      expect(transactions).toEqual([]);
+    },
+  };
+  const steps = headingStructureSteps(view.state);
+  let next = steps.next();
+  while (!next.done) next = steps.next();
+  const state = view.state.update({
+    effects: headingStructureReady.of(next.value),
+  }).state;
+  view.state = codeToggleTransaction(state, next.value.code[0])!.state;
+  const active = mount({ plugin }, view);
+  expect(loads).toBe(0);
+  active.change(state);
+  await Promise.resolve();
+  queue.tasks.shift()!();
+  responses.shift()!();
+  expect(active.plugin.decorations.size).toBe(6);
+  active.change(state, true);
+  queue.tasks.shift()!();
+  active.change(state.update({ effects: switchEditorMode("source") }).state);
+  responses.shift()!();
+  expect(active.plugin.decorations.size).toBe(0);
+  expect(view.state.doc.toString()).toBe(text);
+  active.destroy();
+  mount({ plugin }, editor()).destroy();
+  expect(loads).toBe(1);
+});
+
 function colorHarness(
   color: true | "reuse" | "bounded" | "lines",
   text?: string
@@ -313,28 +391,7 @@ function colorHarness(
   const queue = controlled();
   const responses: (() => void)[] = [];
   const lab = createFenceLanguageLab(
-    () =>
-      Promise.resolve(() => {
-        const worker: FenceWorker = {
-          onmessage: null,
-          onmessageerror: null,
-          onerror: null,
-          terminate() {
-            worker.onmessage = null;
-          },
-          postMessage({ id, texts }) {
-            const deliver = worker.onmessage!;
-            responses.push(() =>
-              deliver(
-                new MessageEvent("message", {
-                  data: { id, ms: 1, rows: encodeFenceSpans(texts, parser) },
-                })
-              )
-            );
-          },
-        };
-        return worker;
-      }),
+    workerLoader(responses),
     queue.defer,
     color
   );

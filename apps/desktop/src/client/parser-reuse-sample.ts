@@ -66,7 +66,7 @@ export function createMainParserLab(
     timing: createTabSwitchTiming(),
     options: {
       sourceHighlightLab: highlights,
-      fenceLanguageLab: color
+      fenceHighlighting: color
         ? [fences.plugin, fenceColorTheme()]
         : fences.plugin,
       imageBudgetLab: retain ? images : undefined,

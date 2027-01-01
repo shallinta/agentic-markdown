@@ -1,5 +1,9 @@
 # 迁出能力承接登记
 
+## F-048f 普通主窗 JavaScript 围栏高亮（2027-01-01）
+
+OBL-014、OBL-022 仍由 F-024 等原承接项跟踪。alpha.435 普通主窗接入本地按需语法，保留逐行密度保护，已代验。阅读消费者、多模块调度及配额仍开放。见 [F-048f 迭代](iterations/F-048f-editing-javascript-fences.md)。
+
 ## F-024i 本地围栏语言注册表（2027-01-01）
 
 OBL-014、OBL-022 仍在实现中。alpha.434 实验窗口已验别名、按需加载、同窗复用与故障隔离。普通窗口和阅读消费者、多模块调度及配额仍开放。见 [F-024i 迭代](iterations/F-024i-fence-language-registry.md)。

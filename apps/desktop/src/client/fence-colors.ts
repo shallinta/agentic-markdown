@@ -3,7 +3,7 @@ import { Decoration, EditorView } from "@codemirror/view";
 
 import { FENCE_STYLES, type FenceRows } from "./fence-spans";
 
-// Lab only. Count spans intersecting line content, including a comment
+// Count spans intersecting line content, including a comment
 // continued from a previous line. LF itself has no visible content.
 const LINE_MARK_LIMIT = 256;
 export function boundedFenceRows(

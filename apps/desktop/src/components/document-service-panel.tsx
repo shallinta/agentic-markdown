@@ -22,6 +22,7 @@ import {
 import {
   createDocumentController,
 } from "@/client/documents";
+import { createEditingFenceHighlighting } from "@/client/fence-language-lab";
 import { createFolderRemoval } from "@/client/folder-removal";
 import { isExternalTextTarget } from "@/client/history-target";
 import {
@@ -103,7 +104,8 @@ export function useDocumentWorkspace(beforeDiscard?: () => Promise<void>) {
   ));
   const [controller] = useState(() => {
     const transport = createNativeDocumentTransport();
-    return createDocumentController(transport, discardGuard.ask, undefined, undefined, parserLab?.options);
+    return createDocumentController(transport, discardGuard.ask, undefined, undefined,
+      parserLab?.options ?? { fenceHighlighting: createEditingFenceHighlighting() });
   });
   const [folders] = useState(() =>
     createFolderWorkspace((request) => {

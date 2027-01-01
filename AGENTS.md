@@ -1,5 +1,9 @@
 # AGENTS.md
 
+## F-048f alpha.435 普通主窗 JavaScript 高亮（2027-01-01）
+
+普通 WK 已验别名、未知语言、源码切换、折叠展开、撤销、密集行和缺少后台分包时的编辑。下一片 F-048g 核对独立阅读窗的代码正文与安全文本节点映射，接续静态高亮。见 [F-048f 迭代](docs/iterations/F-048f-editing-javascript-fences.md)。
+
 ## F-024i alpha.434 本地围栏语言注册表（2027-01-01）
 
 实验窗口已验未知语言零加载、两种别名复用和资源缺失后仍可编辑。普通窗口保持原状。下一片 F-048f 接入普通主窗编辑模式的 JavaScript 围栏高亮，保留现有性能保护。见 [F-024i 迭代](docs/iterations/F-024i-fence-language-registry.md)。

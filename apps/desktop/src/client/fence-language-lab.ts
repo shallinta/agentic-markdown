@@ -13,7 +13,7 @@ import {
 import { asyncMarkdownSession } from "./async-markdown";
 import { editorFaultSession } from "./editor-fault";
 import { getEditorMode, isSafeSource } from "./editor-mode-state";
-import { boundedFenceRows, fenceColors } from "./fence-colors";
+import { boundedFenceRows, fenceColors, fenceColorTheme } from "./fence-colors";
 import {
   createFenceLanguageRegistry,
   FENCE_INFO_PREFIX,
@@ -153,6 +153,33 @@ export function createFenceLanguageLab(
   defer = schedule,
   color: boolean | "reuse" | "bounded" | "lines" = false
 ) {
+  return createFenceSession(load, defer, color, true);
+}
+
+// One registry per ordinary window. No source highlighting, cache retention
+// experiments or view-update timing probes accompany this extension.
+export function createEditingFenceHighlighting(
+  load: "worker" | FenceLoader = "worker",
+  defer = schedule
+) {
+  const { plugin } = createFenceSession(load, defer, "lines", false);
+  return [plugin, fenceColorTheme()] as const;
+}
+
+function createFenceSession(
+  load: "direct" | "worker" | FenceLoader,
+  defer: typeof schedule,
+  color: boolean | "reuse" | "bounded" | "lines",
+  observe: boolean
+) {
+  function demand(view: VisibleEditor, keep?: Body[]) {
+    // The loading experiments also count recognized but unsupported fences.
+    // Only acquire a real editor worker for a complete, mappable batch.
+    if (observe) return scanVisible(view, keep);
+    const bodies = keep ?? [];
+    scanVisible(view, bodies);
+    return bodies.length > 0;
+  }
   const active = new Set<{
     queue(): void;
     result: Measurement;
@@ -212,19 +239,24 @@ export function createFenceLanguageLab(
                 current === generation &&
                 !view.state.field(editorFaultSession, false)?.fault
               ) {
-                slot.result = result;
-                slot.bytes =
-                  rows?.reduce((n, row) => n + (row?.byteLength ?? 0), 0) ?? 0;
+                if (observe) {
+                  slot.result = result;
+                  slot.bytes =
+                    rows?.reduce((n, row) => n + (row?.byteLength ?? 0), 0) ??
+                    0;
+                }
                 if (!color || !rows || (!result.spans && !decorations.size))
                   return;
                 if (view.compositionStarted) {
                   delayed = true;
                   return;
                 }
-                const start = performance.now();
+                const start = observe ? performance.now() : 0;
                 pending = undefined;
-                const head = view.state.selection.main.head;
-                slot.headOffset = head - view.state.doc.lineAt(head).from;
+                if (observe) {
+                  const head = view.state.selection.main.head;
+                  slot.headOffset = head - view.state.doc.lineAt(head).from;
+                }
                 const batch =
                   color === "bounded" || color === "lines"
                     ? boundedFenceRows(texts, rows, color)
@@ -235,7 +267,7 @@ export function createFenceLanguageLab(
                 slot.marks = decorations.size;
                 // Refresh the view-local marks without a document transaction.
                 if (previous || slot.marks) view.update([]);
-                if (generation === current)
+                if (observe && generation === current)
                   slot.updateMs = performance.now() - start;
               }
             }
@@ -251,11 +283,13 @@ export function createFenceLanguageLab(
         cancel?.();
         cancel = undefined;
         slot.client?.cancel(!next);
-        slot.result = empty();
-        slot.bytes = 0;
-        slot.limited = 0;
-        slot.headOffset = undefined;
-        slot.updateMs = 0;
+        if (observe) {
+          slot.result = empty();
+          slot.bytes = 0;
+          slot.limited = 0;
+          slot.headOffset = undefined;
+          slot.updateMs = 0;
+        }
         // A pure viewport change cannot change token offsets. Only retain
         // whole bodies that fit the NEW batch, including its aggregate cap.
         decorations =
@@ -277,7 +311,7 @@ export function createFenceLanguageLab(
         }
         if (registry.engine("javascript")) slot.queue();
       }
-      request(needsJavaScript(view));
+      request(demand(view));
       return {
         get decorations() {
           return decorations;
@@ -294,6 +328,7 @@ export function createFenceLanguageLab(
         update(update: ViewUpdate) {
           pending = undefined;
           if (
+            observe &&
             color &&
             decorations.size &&
             (update.docChanged || update.viewportChanged)
@@ -315,7 +350,7 @@ export function createFenceLanguageLab(
             typeof color === "string" && !invalid && decorations.size
               ? ([] as Body[])
               : undefined;
-          request(scanVisible(update.view, keep), keep);
+          request(demand(update.view, keep), keep);
         },
         docViewUpdate() {
           if (!pending) return;

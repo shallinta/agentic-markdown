@@ -260,16 +260,16 @@ export function createDocumentController(
     activeDocumentInputOnly?: boolean;
     parserRetentionLabBytes?: number;
     sourceHighlightLab?: SourceHighlightSample;
-    fenceLanguageLab?: Extension;
+    fenceHighlighting?: Extension;
     imageBudgetLab?: Pick<ReturnType<typeof createSharedEditingImageBudget>, "remainingLiveBytes" | "onGrowth">;
     parserDecisions?: ParserDecisions;
     parserGraceLab?: boolean | "multi";
   } = {}
 ) {
   const activeDocumentInputOnly = options.activeDocumentInputOnly === true;
-  const highlightProbe = [
+  const highlightExtensions = [
     options.sourceHighlightLab ? sourceHighlightLab.of(options.sourceHighlightLab) : [],
-    options.fenceLanguageLab ?? [],
+    options.fenceHighlighting ?? [],
   ];
   const labBytes = options.parserRetentionLabBytes ?? 0;
   // Retention is opt-in. A single view can keep the ordinary controller's
@@ -1160,7 +1160,7 @@ export function createDocumentController(
   const pristinePrimaryTabRecovery = () => generation === recoveryGeneration && !state.busy && emptyForRecovery();
 
   function prepareRecoveredEditor(snapshot: DocumentSnapshot, mode: RecoveredPrimaryTab["mode"], parserPaused = false) {
-    const initial = createRawEditorState(snapshot.text, highlightProbe, false, { parserPaused });
+    const initial = createRawEditorState(snapshot.text, highlightExtensions, false, { parserPaused });
     return initial.update({ effects: mode === "source"
       ? switchEditorMode("source", sourceWrapping)
       : sourceWrappingEffect(initial, sourceWrapping) }).state;
@@ -1374,7 +1374,7 @@ export function createDocumentController(
         const stateStart = onTiming ? performance.now() : 0;
         const nextEditor = recovery?.editor ?? createRawEditorState(
           active.text,
-          highlightProbe,
+          highlightExtensions,
           !!previousFault?.fault
         );
         if (previousFault?.fault)

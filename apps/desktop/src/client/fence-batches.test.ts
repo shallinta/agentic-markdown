@@ -269,3 +269,169 @@ test("unattributed failures isolate same-module neighbours and retry counts acro
     view.cancel();
   }
 });
+
+function trackedView() {
+  const sent: string[][] = [],
+    stopped: string[] = [];
+  const replies: (() => void)[] = [],
+    errors: (() => void)[] = [];
+  const view = createFenceModules((module) =>
+    Promise.resolve((): FenceWorker => ({
+      onmessage: null,
+      onerror: null,
+      onmessageerror: null,
+      terminate() {
+        stopped.push(module);
+      },
+      postMessage({ id, texts }) {
+        const reply = this.onmessage!,
+          fail = this.onerror!;
+        sent.push(texts);
+        errors.push(() => fail({} as ErrorEvent));
+        replies.push(() =>
+          reply(
+            new MessageEvent("message", {
+              data: {
+                id,
+                ms: 1,
+                rows: texts.map((t) => new Uint16Array([0, t.length, 0])),
+              },
+            })
+          )
+        );
+      },
+    }))
+  )();
+  return { sent, stopped, replies, errors, view };
+}
+
+test("a fixed module keeps its original request and delivers only to the latest batch", async () => {
+  const { view, sent, stopped, replies } = trackedView();
+  const document = {};
+  const events: unknown[] = [];
+  for (let i = 0; i < 4; i++) {
+    view.run(
+      ["11", String(21 + i)],
+      ["json", "javascript"],
+      () => true,
+      (rows, waiting) => events.push([i, rows.map(Boolean), [...waiting]]),
+      { document, positions: [0, i + 1] }
+    );
+    await Promise.resolve();
+  }
+  expect(sent).toEqual([["11"], ["21"], ["22"], ["23"], ["24"]]);
+  expect(stopped).toEqual(["javascript", "javascript", "javascript"]);
+  for (const reply of replies.reverse()) reply();
+  expect(events).toEqual([
+    [3, [false, true], ["json"]],
+    [3, [true, true], []],
+  ]);
+  view.cancel();
+  expect(stopped).toHaveLength(5);
+});
+
+test("equal lengths cannot conceal changed document, body, dialect, order or source positions", async () => {
+  for (const change of [
+    "document",
+    "text",
+    "language",
+    "order",
+    "position",
+    "completion",
+    "cancel",
+    "budget",
+  ]) {
+    const { view, sent, stopped, replies } = trackedView();
+    const document = {};
+    const events: string[] = [];
+    view.run(
+      ["11", "11"],
+      ["javascript", "javascript"],
+      () => true,
+      () => events.push("old"),
+      { document, positions: [1, 2] }
+    );
+    await Promise.resolve();
+    if (change === "cancel") view.cancel();
+    view.run(
+      [
+        change === "text"
+          ? "22"
+          : change === "budget"
+            ? "1".repeat(2049)
+            : "11",
+        "11",
+      ],
+      [change === "language" ? "typescript" : "javascript", "javascript"],
+      () => true,
+      () => events.push("new"),
+      {
+        document: change === "document" ? {} : document,
+        positions:
+          change === "position" ? [1, 3] : change === "order" ? [2, 1] : [1, 2],
+        completed: [change === "completion", false],
+      }
+    );
+    expect(stopped).toEqual(["javascript"]);
+    expect(sent.length).toBe(change === "budget" ? 1 : 2);
+    for (const reply of replies) reply();
+    expect(events).toEqual(change === "budget" ? [] : ["new"]);
+    view.cancel();
+  }
+});
+
+test("a parked failure counts once after handoff and stops on the third attempt", async () => {
+  const { view, errors, sent } = trackedView();
+  const document = {};
+  const run = () =>
+    view.run(
+      ["11"],
+      ["json"],
+      () => true,
+      () => {
+        throw Error("unexpected paint");
+      },
+      { document, positions: [3] }
+    );
+  for (let i = 0; i < 5; i++) {
+    run();
+    await Promise.resolve();
+    view.pause(document, [{ from: 3, to: 5, language: "json" }]);
+    errors[i]?.();
+    run();
+    errors[i]?.();
+    expect(view.needsRetry()).toBe(i < 2);
+  }
+  expect(sent).toHaveLength(3);
+  view.cancel();
+});
+
+test("serial retries keep the remaining queue when the adjacent grammar changes", async () => {
+  const { view, sent, replies, errors } = trackedView();
+  const document = {};
+  const events: unknown[] = [];
+  const run = (n: number) =>
+    view.run(
+      ["11", "22", String(n)],
+      ["javascript", "typescript", "json"],
+      () => true,
+      (rows, waiting) => events.push([n, rows.map(Boolean), [...waiting]]),
+      { document, positions: [1, 2, n] }
+    );
+  run(30);
+  await Promise.resolve();
+  errors[0]();
+  run(31);
+  run(32);
+  expect(sent).toEqual([["11", "22"], ["30"], ["11"], ["31"], ["32"]]);
+  replies[2]();
+  expect(sent[5]).toEqual(["22"]);
+  replies[4]();
+  replies[5]();
+  expect(events).toEqual([
+    [32, [true, false, false], ["javascript", "json"]],
+    [32, [true, false, true], ["javascript"]],
+    [32, [true, true, true], []],
+  ]);
+  view.cancel();
+});

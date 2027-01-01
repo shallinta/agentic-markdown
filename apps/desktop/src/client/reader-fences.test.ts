@@ -805,3 +805,30 @@ test("reader keeps a stable mixed batch and drops both workers on leaving", asyn
   expect(h.state()).toEqual({ loads: 2, terminated: 4, disconnected: true });
   expect(h.highlights.size).toBe(0);
 });
+
+test("reader reassigns in-flight JSON to its new index across a neighbouring fold", async () => {
+  for (const first of [true, false]) {
+    const h = harness(["11", "22", "33", "44"], false, [
+      "js",
+      "json",
+      "json",
+      "ts",
+    ]);
+    h.see();
+    await Promise.resolve();
+    h.samples[0].pre.hidden = true;
+    h.toggle();
+    expect(h.requests).toEqual([["11", "44"], ["22", "33"], ["44"]]);
+    expect(h.state().terminated).toBe(1);
+    h.pending.shift()!();
+    expect(h.highlights.size).toBe(0);
+    const values = () => h.ranges("value").map((r) => r.value);
+    if (first) h.pending.shift()!();
+    else h.pending.pop()!();
+    expect(values()).toEqual(first ? ["22", "33"] : ["44"]);
+    h.pending.shift()!();
+    expect(values()).toEqual(["22", "33", "44"]);
+    h.dispose();
+    expect(h.state().terminated).toBe(3);
+  }
+});

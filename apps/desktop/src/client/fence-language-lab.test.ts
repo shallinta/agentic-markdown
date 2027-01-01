@@ -1471,3 +1471,154 @@ test("a failed JSON load never restarts a pending JS import or parse on scroll",
   expect(mounted.plugin.decorations.size).toBe(2);
   mounted.destroy();
 });
+
+test("editor retains just the unchanged grammar across the scroll delay", async () => {
+  for (const early of [true, false]) {
+    const queue = controlled();
+    const replies: (() => void)[] = [];
+    const requests: string[][] = [];
+    const [plugin] = createEditingFenceHighlighting(
+      workerLoader(replies, requests),
+      queue.defer
+    );
+    const text = [fence("11"), "~~~json\n22\n~~~", fence("33")].join("\n\n");
+    const view = {
+      ...editor(text),
+      visibleRanges: [{ from: 0, to: text.indexOf("33") }],
+      update() {
+        return;
+      },
+    };
+    const m = mount({ plugin }, view);
+    queue.tasks.shift()!();
+    await Promise.resolve();
+    const colors = () => {
+      const values: string[] = [];
+      m.plugin.decorations.between(0, text.length, (from, to) => {
+        values.push(text.slice(from, to));
+      });
+      return values;
+    };
+    view.visibleRanges = [{ from: text.indexOf("22"), to: text.length }];
+    m.change(view.state, true);
+    replies.shift()!();
+    const jsonReply = replies.shift()!;
+    if (early) jsonReply();
+    expect(colors()).toEqual([]);
+    queue.tasks.shift()!();
+    expect(requests).toEqual([["11"], ["22"], ["33"]]);
+    expect(colors()).toEqual(early ? ["22"] : []);
+    replies.shift()!();
+    if (!early) jsonReply();
+    expect(colors()).toEqual(["22", "33"]);
+    m.destroy();
+  }
+});
+
+test("editor discards a parked response on edit, source mode, leaving or destroy", async () => {
+  for (const reason of ["edit", "source", "leave", "destroy"]) {
+    const queue = controlled();
+    const replies: (() => void)[] = [];
+    const requests: string[][] = [];
+    const [plugin] = createEditingFenceHighlighting(
+      workerLoader(replies, requests),
+      queue.defer
+    );
+    const text = "~~~json\n22\n~~~\n\n" + fence("33");
+    const view = {
+      ...editor(text),
+      visibleRanges: [{ from: 0, to: text.indexOf("33") }],
+      update() {
+        return;
+      },
+    };
+    const m = mount({ plugin }, view);
+    queue.tasks.shift()!();
+    await Promise.resolve();
+    view.visibleRanges = [{ from: 0, to: text.length }];
+    m.change(view.state, true);
+    replies.shift()!();
+    if (reason === "edit")
+      m.change(
+        view.state.update({
+          changes: { from: text.indexOf("33"), insert: "4" },
+        }).state
+      );
+    if (reason === "source")
+      m.change(
+        view.state.update({ effects: switchEditorMode("source") }).state
+      );
+    if (reason === "leave") m.visible(false);
+    if (reason === "destroy") m.destroy();
+    for (const run of queue.tasks.splice(0)) run();
+    await Promise.resolve();
+    expect(m.plugin.decorations.size).toBe(0);
+    expect(requests.filter(([t]) => t === "22")).toHaveLength(
+      reason === "edit" ? 2 : 1
+    );
+    if (reason !== "destroy") m.destroy();
+    for (const respond of replies) respond();
+    expect(m.plugin.decorations.size).toBe(0);
+  }
+});
+
+test("a stopped row cannot cause the editor to restart a healthy pending sibling", async () => {
+  const queue = controlled();
+  const sent: string[][] = [];
+  const replies: (() => void)[] = [];
+  const [plugin] = createEditingFenceHighlighting(
+    () =>
+      Promise.resolve((): FenceWorker => ({
+        onmessage: null,
+        onerror: null,
+        onmessageerror: null,
+        terminate() {
+          return;
+        },
+        postMessage({ id, texts }) {
+          const reply = this.onmessage!;
+          sent.push(texts);
+          replies.push(() =>
+            reply(
+              new MessageEvent("message", {
+                data: {
+                  id,
+                  ms: 1,
+                  rows: texts.map((t) =>
+                    t === "11" ? null : new Uint16Array([0, 2, 0])
+                  ),
+                },
+              })
+            )
+          );
+        },
+      })),
+    queue.defer
+  );
+  const text = [fence("11"), "~~~ts\n22\n~~~", "~~~json\n33\n~~~"].join("\n\n");
+  const view = {
+    ...editor(text),
+    visibleRanges: [{ from: 0, to: text.indexOf("22") }],
+    update() {
+      return;
+    },
+  };
+  const m = mount({ plugin }, view);
+  for (let i = 0; i < 3; i++) {
+    if (i) m.change(view.state, true);
+    queue.tasks.shift()!();
+    await Promise.resolve();
+    replies.shift()!();
+  }
+  for (let i = 0; i < 7; i++) {
+    view.visibleRanges[0].to = i % 2 ? text.length : text.indexOf("33");
+    m.change(view.state, true);
+    queue.tasks.shift()!();
+    await Promise.resolve();
+  }
+  expect(sent.filter((batch) => batch.includes("11"))).toHaveLength(3);
+  expect(sent.filter((batch) => batch.includes("22"))).toHaveLength(1);
+  for (const reply of replies) reply();
+  expect(m.plugin.decorations.size).toBe(1);
+  m.destroy();
+});

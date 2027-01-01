@@ -373,7 +373,9 @@ function createFenceSession(
         generation++;
         cancel?.();
         cancel = undefined;
-        modules?.cancel(bodies?.map((body) => body.language));
+        if (modules && scroll && bodies && next)
+          modules.pause(view.state.doc, bodies);
+        else modules?.cancel(bodies?.map((body) => body.language));
         slot.client?.cancel(!next);
         if (observe) {
           slot.result = empty();

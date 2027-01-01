@@ -10,6 +10,23 @@ import { retainReadingCode } from "./reading-code-ownership";
 import { createReadingHeadingFolds } from "./reading-heading-folds";
 import { createReadingSearchRegistry } from "./reading-search-registry";
 
+test("reader fence colors require no static parser and load the local worker on demand", async () => {
+  // Bundle local imports, leaving packages visible even if they are transitive.
+  const build = await Bun.build({
+    entrypoints: [import.meta.dir + "/reader-fences.ts"],
+    target: "browser",
+    packages: "external",
+    external: ["*?worker&inline"],
+  });
+  expect(build.success).toBe(true);
+  const imports = new Bun.Transpiler({ loader: "js" }).scanImports(
+    await build.outputs[0].text()
+  );
+  expect(imports).toEqual([
+    { kind: "dynamic-import", path: "./fence-parser.worker?worker&inline" },
+  ]);
+});
+
 const fence = (value: string) => "~~~js\n" + value + "\n~~~";
 test("canonical root fences preserve BOM, emoji, line endings and require exact raw aliases and closure", () => {
   for (const eol of ["\n", "\r\n", "\r"]) {

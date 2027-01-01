@@ -1,9 +1,10 @@
 import {
+  readFenceSpans,
   validTexts,
+  type FenceRows,
   type FenceRequest,
   type Measurement,
-} from "./fence-measurement";
-import { readFenceSpans, type FenceRows } from "./fence-spans";
+} from "./fence-protocol";
 
 export interface FenceWorker {
   onmessage: ((event: MessageEvent<unknown>) => void) | null;

@@ -20,13 +20,13 @@ import {
   fenceLanguageId,
   type FenceLoader,
 } from "./fence-language-registry";
+import { measure } from "./fence-measurement";
 import {
   empty,
   FENCE_LIMIT,
-  measure,
+  type FenceRows,
   type Measurement,
-} from "./fence-measurement";
-import type { FenceRows } from "./fence-spans";
+} from "./fence-protocol";
 import { createFenceWorkerClient } from "./fence-worker-client";
 
 type VisibleEditor = Pick<EditorView, "state" | "visibleRanges">;

@@ -1,5 +1,9 @@
 # AGENTS.md
 
+## F-024j alpha.437 阅读窗高亮依赖（2027-01-01）
+
+阅读窗静态脚本较 alpha.436 减少 27,912 字节。普通 WK 已核对编辑和阅读的颜色、折叠查找与退出。下一片 F-048h 验证复用当前本地语法包高亮 TypeScript，先核对同一批不同语言的解析归属和样式。见 [F-024j 迭代](docs/iterations/F-024j-reader-fence-protocol.md)。
+
 ## F-048g alpha.436 独立阅读窗口 JavaScript 高亮（2027-01-01）
 
 普通 WK 已验纸页和墨夜、查找展开、折叠复制、未知语言、密集行和缺少语法模块时的原文回退。阅读窗静态脚本增加 35,805 字节。下一片 F-024j 拆分传输校验与解析依赖，核对包体并回归两个窗口。见 [F-048g 迭代](docs/iterations/F-048g-reader-javascript-fences.md)。

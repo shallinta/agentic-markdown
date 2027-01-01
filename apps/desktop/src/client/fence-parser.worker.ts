@@ -1,6 +1,6 @@
 import { parser } from "@lezer/javascript";
 
-import type { FenceRequest } from "./fence-measurement";
+import type { FenceRequest } from "./fence-protocol";
 import { encodeFenceSpans } from "./fence-spans";
 
 self.onmessage = ({ data }: MessageEvent<FenceRequest>) => {

@@ -4,7 +4,7 @@ import {
   type FenceRequest,
   type Measurement,
   validTexts,
-} from "./fence-measurement";
+} from "./fence-protocol";
 import {
   createFenceWorkerClient,
   type FenceWorker,

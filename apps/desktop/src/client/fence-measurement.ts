@@ -1,34 +1,9 @@
 import type { Parser, Tree } from "@lezer/common";
 import { classHighlighter, getStyleTags } from "@lezer/highlight";
 
-export const FENCE_LIMIT = { blocks: 4, single: 2048, total: 4096 };
-export type Grammar = Pick<Parser, "parse">;
-export const empty = () => ({ blocks: 0, units: 0, spans: 0, failures: 0 });
-export type Measurement = ReturnType<typeof empty>;
-export interface FenceRequest {
-  id: number;
-  texts: string[];
-}
+import { empty } from "./fence-protocol";
 
-export function validTexts(texts: unknown): texts is string[] {
-  if (
-    !Array.isArray(texts) ||
-    !texts.length ||
-    texts.length > FENCE_LIMIT.blocks
-  )
-    return false;
-  let units = 0;
-  for (const text of texts) {
-    if (
-      typeof text !== "string" ||
-      !text.length ||
-      text.length > FENCE_LIMIT.single
-    )
-      return false;
-    units += text.length;
-  }
-  return units <= FENCE_LIMIT.total;
-}
+export type Grammar = Pick<Parser, "parse">;
 
 // A 2048-unit chain of additions already nests over 1000 nodes. Walk the
 // standalone JS grammar iteratively so depth does not consume the worker stack.

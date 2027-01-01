@@ -12,6 +12,8 @@
 
 [独立阅读窗口](iterations/F-048g-reader-javascript-fences.md)（alpha.436，已代验）。短小的顶层 `js` 和 `javascript` 围栏进入视野后自动着色。切换「纸页」「墨夜」会同步调整代码颜色。查找命中优先显示，点「复制」仍可取得整段代码原文。没有对应语法时按普通代码显示。
 
+[F-024j](iterations/F-024j-reader-fence-protocol.md)（alpha.437，已代验）进一步减少阅读窗打开时加载的脚本。阅读普通文章时，高亮功能无需加载语法解析器。
+
 ## 编辑 JavaScript 代码（F-048f）
 
 [普通主窗口](iterations/F-048f-editing-javascript-fences.md)（alpha.435，已代验）。在编辑模式下，给顶层代码围栏标上 `js` 或 `javascript`，补全结束标记。代码滚入视野后，关键字、变量定义、数字和注释等会显示不同颜色。大小写均可，语言名后可以用空格或制表符加说明。切到源码模式可查看纯文本。

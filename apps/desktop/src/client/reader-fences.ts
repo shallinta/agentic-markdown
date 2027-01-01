@@ -1,8 +1,7 @@
 import type { parseReadingMarkdown } from "./canonical-parser";
 import { fenceLanguageId, javascriptFence } from "./fence-language";
-import { FENCE_LIMIT } from "./fence-measurement";
 import { boundedFenceRows, fenceTokens } from "./fence-presentation";
-import { FENCE_STYLES, type FenceRows } from "./fence-spans";
+import { FENCE_LIMIT, FENCE_STYLES, type FenceRows } from "./fence-protocol";
 import {
   createFenceWorkerClient,
   type FenceWorker,

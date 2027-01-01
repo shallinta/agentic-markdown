@@ -1,4 +1,4 @@
-import type { FenceRows } from "./fence-spans";
+import type { FenceRows } from "./fence-protocol";
 
 export const fenceTokens = {
   keyword: ["keyword", "operator", "meta"],

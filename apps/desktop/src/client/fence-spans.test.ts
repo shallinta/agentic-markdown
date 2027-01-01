@@ -3,7 +3,8 @@ import { expect, test } from "bun:test";
 import { classHighlighter, highlightTree } from "@lezer/highlight";
 import { parser } from "@lezer/javascript";
 
-import { encodeFenceSpans, FENCE_STYLES, readFenceSpans } from "./fence-spans";
+import { FENCE_STYLES, readFenceSpans } from "./fence-protocol";
+import { encodeFenceSpans } from "./fence-spans";
 
 test("local offsets and style ids round-trip across the Worker boundary", async () => {
   const worker = new Worker(

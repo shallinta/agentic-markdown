@@ -2,7 +2,7 @@ import { RangeSetBuilder } from "@codemirror/state";
 import { Decoration, EditorView } from "@codemirror/view";
 
 import { fenceTokens } from "./fence-presentation";
-import { FENCE_STYLES, type FenceRows } from "./fence-spans";
+import { FENCE_STYLES, type FenceRows } from "./fence-protocol";
 
 export { boundedFenceRows } from "./fence-presentation";
 

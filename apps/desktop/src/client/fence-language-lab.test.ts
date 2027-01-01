@@ -286,7 +286,10 @@ test("verified rows map from LF offsets, including BOM, emoji, a failed neighbou
   ).toBe(4096);
 });
 
-function colorHarness(color: true | "reuse" | "bounded", text?: string) {
+function colorHarness(
+  color: true | "reuse" | "bounded" | "lines",
+  text?: string
+) {
   const queue = controlled();
   const responses: (() => void)[] = [];
   const lab = createFenceLanguageLab(
@@ -346,6 +349,72 @@ test("density counts spans intersecting each LF line, including multiline commen
   expect(result.rows).toEqual([rows[0], null, rows[2], null]);
 });
 
+test("line fallback clips both crossing comments and preserves offsets, style and input", () => {
+  const top = "/* 中文🙂";
+  const middle = "*/" + "1+".repeat(128) + "/*";
+  const bottom = "尾部 */";
+  const text = [top, middle, bottom].join("\n");
+  const rows = encodeFenceSpans([text], parser);
+  const original = rows[0]!.slice();
+  const { rows: filtered, limited } = boundedFenceRows([text], rows, "lines");
+  expect(limited).toBe(1);
+  expect(rows[0]).toEqual(original);
+  expect(filtered[0]).toEqual(
+    Uint16Array.of(
+      0,
+      top.length,
+      original[2],
+      text.length - bottom.length,
+      text.length,
+      original[original.length - 1]
+    )
+  );
+  expect(boundedFenceRows([text], rows).rows).toEqual([null]);
+});
+
+test("line fallback skips consecutive, first and last dense lines, leaving exactly 256 marks", () => {
+  const edge = "1+".repeat(128);
+  const dense = edge + "1";
+  const text = [dense, dense, "", edge, dense].join("\n");
+  const rows = encodeFenceSpans([text, edge], parser);
+  const result = boundedFenceRows([text, edge, ""], [...rows, null], "lines");
+  expect(result.limited).toBe(3);
+  expect(result.rows[0]!.length).toBe(256 * 3);
+  const start = 2 * dense.length + 3;
+  for (let i = 0; i < 256; i++) {
+    expect(result.rows[0]![3 * i]).toBe(start + i);
+    expect(result.rows[0]![3 * i + 1]).toBe(start + i + 1);
+  }
+  expect(result.rows[1]).toBe(rows[1]);
+  expect(result.rows[2]).toBeNull();
+});
+
+test("line fallback is invalidated on edit, stale results cannot drop restored colors", async () => {
+  const text = fence("2+3\n" + "1+".repeat(128) + "1\n4+5");
+  const { lab, queue, responses, mounted, view } = colorHarness("lines", text);
+  await Promise.resolve();
+  queue.tasks.shift()!();
+  responses.shift()!();
+  expect(lab.background()).toMatchObject({
+    limited: 1,
+    limitedUnit: "行",
+    marks: 6,
+    bytes: 263 * 6,
+  });
+  mounted.change(view.state, true);
+  expect(mounted.plugin.decorations.size).toBe(6);
+  queue.tasks.shift()!();
+  const from = text.indexOf("1\n4");
+  mounted.change(view.state.update({ changes: { from, to: from + 1 } }).state);
+  expect(lab.background()).toMatchObject({ limited: 0, marks: 0 });
+  queue.tasks.shift()!();
+  responses.pop()!();
+  expect(mounted.plugin.decorations.size).toBe(262);
+  responses.shift()!();
+  expect(lab.background()).toMatchObject({ limited: 0, marks: 262 });
+  mounted.destroy();
+});
+
 test("bounded coloring declines a whole dense fence while keeping adjacent marks and raw counts", async () => {
   const first = fence("1+".repeat(128) + "1");
   const text = first + "\n\n" + fence("3+4");
@@ -395,10 +464,10 @@ test("an all-dense batch leaves the empty view alone", async () => {
   mounted.destroy();
 });
 
-test("only the reuse and bounded experiments keep eligible colors across a pure scroll", async () => {
+test("all reuse variants keep eligible colors across a pure scroll", async () => {
   const first = fence("1+2");
   const text = first + "\n\n" + fence("3+4");
-  for (const color of [true, "reuse", "bounded"] as const) {
+  for (const color of [true, "reuse", "bounded", "lines"] as const) {
     const { lab, queue, responses, mounted, view } = colorHarness(color, text);
     view.visibleRanges = [{ from: 6, to: 8 }];
     await Promise.resolve();

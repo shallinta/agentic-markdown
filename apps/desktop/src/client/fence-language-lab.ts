@@ -171,7 +171,7 @@ interface Redraw {
 export function createFenceLanguageLab(
   load: () => Promise<Engine> = javascriptLoader(),
   defer = schedule,
-  color: boolean | "reuse" | "bounded" = false
+  color: boolean | "reuse" | "bounded" | "lines" = false
 ) {
   const active = new Set<{
     queue(): void;
@@ -262,8 +262,8 @@ export function createFenceLanguageLab(
                 const head = view.state.selection.main.head;
                 slot.headOffset = head - view.state.doc.lineAt(head).from;
                 const batch =
-                  color === "bounded"
-                    ? boundedFenceRows(texts, rows)
+                  color === "bounded" || color === "lines"
+                    ? boundedFenceRows(texts, rows, color)
                     : { rows, limited: 0 };
                 slot.limited = batch.limited;
                 const previous = decorations.size;
@@ -348,9 +348,7 @@ export function createFenceLanguageLab(
             update.state.field(editorFaultSession, false)?.fault;
           if (!invalid && !update.viewportChanged) return;
           const keep =
-            (color === "reuse" || color === "bounded") &&
-            !invalid &&
-            decorations.size
+            typeof color === "string" && !invalid && decorations.size
               ? ([] as Body[])
               : undefined;
           request(scanVisible(update.view, keep), keep);
@@ -399,6 +397,7 @@ export function createFenceLanguageLab(
         ms: 0,
         bytes: 0,
         color: !!color,
+        limitedUnit: color === "lines" ? "行" : "块",
         limited: 0,
         headOffset: single?.headOffset,
         redraw:

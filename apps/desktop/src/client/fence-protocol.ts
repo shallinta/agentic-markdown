@@ -16,6 +16,7 @@ const standalone = [
   "yaml",
   "shell",
   "go",
+  "java",
 ] as const;
 export type FenceLanguage =
   keyof typeof FENCE_DIALECTS | (typeof standalone)[number];

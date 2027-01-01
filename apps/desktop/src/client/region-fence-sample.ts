@@ -15,6 +15,7 @@ export const fenceModuleLabels = {
   yaml: "YAML",
   shell: "Shell",
   go: "Go",
+  java: "Java",
 } satisfies Record<FenceModule, string>;
 
 export const fenceModules = Object.keys(fenceModuleLabels) as FenceModule[];

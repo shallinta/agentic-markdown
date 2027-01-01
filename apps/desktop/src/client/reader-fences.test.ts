@@ -13,6 +13,7 @@ import { FENCE_LIMIT } from "./fence-protocol";
 import { encodeFenceSpans } from "./fence-spans";
 import type { FenceWorker } from "./fence-worker-client";
 import { goGrammar } from "./go-grammar";
+import { javaGrammar } from "./java-grammar";
 import { bindReaderFences, readerFenceText } from "./reader-fences";
 import { retainReadingCode } from "./reading-code-ownership";
 import { createReadingHeadingFolds } from "./reading-heading-folds";
@@ -36,6 +37,7 @@ test("reader fence colors require no static parser and load the local worker on 
     "./fence-parser.worker?worker&inline",
     "./go-fence.worker?worker&inline",
     "./html-fence.worker?worker&inline",
+    "./java-fence.worker?worker&inline",
     "./json-fence.worker?worker&inline",
     "./python-fence.worker?worker&inline",
     "./shell-fence.worker?worker&inline",
@@ -277,6 +279,7 @@ function harness(
                       if (broken.has(texts[i])) throw new Error("parse");
                       if (languages[i] === "shell") return shellGrammar;
                       if (languages[i] === "go") return goGrammar;
+                      if (languages[i] === "java") return javaGrammar;
                       if (languages[i] === "yaml")
                         return yaml.configure({ bufferLength: 0 });
                       if (languages[i] === "html") return html;
@@ -510,6 +513,25 @@ test("reader combines independent JSON and JS colors in source order and clears 
   expect(h.pending).toHaveLength(0);
   expect(numbers()).toEqual(["7", "5"]);
   expect(h.state().terminated).toBe(1);
+  h.dispose();
+  expect(h.state().terminated).toBe(2);
+});
+
+test("Java retries separately from JavaScript and preserves mixed line endings", async () => {
+  const source = 'class 茶 {\r\n// 中文🙂\rint n = 42;\nString s = "茶";\r\n}';
+  const h = harness([source, "17"], true, ["JaVa 示例", "JavaScript"]);
+  h.see();
+  await Promise.resolve();
+  h.pending.shift()!();
+  expect(h.ranges("value").map((r) => r.value)).toEqual(["17"]);
+  h.see();
+  await Promise.resolve();
+  expect(h.requests).toEqual([["17"], [source]]);
+  h.pending.shift()!();
+  expect(h.ranges("comment").map((r) => r.value)).toEqual(["// 中文🙂"]);
+  expect(h.ranges("string").map((r) => r.value)).toEqual(['"茶"']);
+  expect(h.ranges("value").map((r) => r.value)).toEqual(["42", "17"]);
+  expect(h.samples[0].text.data).toBe(source);
   h.dispose();
   expect(h.state().terminated).toBe(2);
 });

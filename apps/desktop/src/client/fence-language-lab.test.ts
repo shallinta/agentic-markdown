@@ -34,6 +34,7 @@ import {
   headingStructureReady,
 } from "./heading-folding";
 import { headingStructureSteps } from "./heading-structure";
+import { javaGrammar } from "./java-grammar";
 import { createRawEditorState, rawText } from "./raw-buffer";
 import { createRegionFenceSample, repaintThree } from "./region-fence-sample";
 import { shellGrammar } from "./shell-grammar";
@@ -356,6 +357,7 @@ function workerLoader(responses: (() => void)[], requests?: string[][]) {
                     const language = languages[i];
                     if (language === "shell") return shellGrammar;
                     if (language === "go") return goGrammar;
+                    if (language === "java") return javaGrammar;
                     if (language === "yaml")
                       return yaml.configure({ bufferLength: 0 });
                     if (language === "html") return html;
@@ -1731,6 +1733,7 @@ for (const [tag, code, token, moduleId] of [
   ["YmL 示例", 'name: &demo "中文🙂"\ncopy: *demo', "*demo", "yaml"],
   ["BaSh 示例", 'echo "茶🙂"\ngit status --short', "git", "shell"],
   ["GoLang 示例", '// 说明\nfunc 你好() { println("茶🙂") }', "你好", "go"],
+  ["JaVa 示例", 'class 茶 { String s = "你好🙂"; }', "茶", "java"],
 ] as const)
   test(
     tag + " colors survive out-of-order delivery and clear on source switch",

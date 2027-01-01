@@ -4,6 +4,7 @@ import { parser as css } from "@lezer/css";
 import { parser as go } from "@lezer/go";
 import { classHighlighter, highlightTree } from "@lezer/highlight";
 import { parser as html } from "@lezer/html";
+import { parser as java } from "@lezer/java";
 import { parser } from "@lezer/json";
 import { parser as python } from "@lezer/python";
 import { parser as yaml } from "@lezer/yaml";
@@ -14,6 +15,16 @@ import type { FenceWorker } from "./fence-worker-client";
 import { shellGrammar } from "./shell-grammar";
 
 for (const [language, grammar, texts] of [
+  [
+    "java",
+    java,
+    [
+      'class 茶 { public static void main(String[] args) { System.out.println("茶🙂"); } }',
+      "interface Box<T> { @Deprecated T get(); } // ok",
+      "class A { char c = '茶'; /* 注释 */ void f() { if (c != 0",
+      "class A { int n=" + "1+".repeat(1015) + "1}",
+    ],
+  ],
   [
     "go",
     go,
@@ -125,6 +136,45 @@ for (const [language, grammar, texts] of [
     }
   );
 }
+
+test("Java comments and text blocks map back to original line endings", async () => {
+  const lines = [
+    "class 茶 {",
+    "// 中文🙂",
+    'String s = """',
+    "茶",
+    '""";',
+    "int n = 42; }",
+  ];
+  const texts = ["\n", "\r", "\r\n"].map((eol) => lines.join(eol));
+  texts.push(
+    'class 茶 {\r\n// 中文🙂\rString s = """\n茶\r\n""";\rint n = 42; }'
+  );
+  const worker = new Worker(new URL("./java-fence.worker.ts", import.meta.url));
+  try {
+    const payload = await new Promise<unknown>((resolve, reject) => {
+      worker.onerror = reject;
+      worker.onmessage = (e) => resolve(e.data);
+      worker.postMessage({ id: 1, texts, languages: texts.map(() => "java") });
+    });
+    const checked = readFenceSpans(payload, 1, texts)!;
+    expect(checked.result.blocks).toBe(4);
+    for (const [i, text] of texts.entries()) {
+      const row = checked.rows[i]!;
+      const spans = new Map<string, string>();
+      for (let j = 0; j < row.length; j += 3)
+        spans.set(text.slice(row[j], row[j + 1]), FENCE_STYLES[row[j + 2]]);
+      expect(spans.get("// 中文🙂")).toBe("tok-comment");
+      expect(
+        spans.get(text.slice(text.indexOf('"'), text.lastIndexOf('"') + 1))
+      ).toBe("tok-string");
+      expect(spans.get("int")).toBe("tok-typeName");
+      expect(spans.get("42")).toBe("tok-number");
+    }
+  } finally {
+    worker.terminate();
+  }
+});
 
 test("Go line comments and raw strings retain their exact source ranges", async () => {
   const lines = ["// 茶🙂", "var s = `第一行", "第二行`", "const n = 42"];

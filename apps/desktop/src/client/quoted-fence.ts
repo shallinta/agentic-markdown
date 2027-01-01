@@ -4,10 +4,25 @@ import type { SyntaxNode } from "@lezer/common";
 import { FENCE_LIMIT } from "./fence-protocol";
 import type { MappedFence } from "./mapped-fence";
 
-// Three leading spaces, a quote mark, one optional space and up to three
-// spaces of fence indentation. Keep the scan bounded even for long lines.
-const markPrefix = /^ {0,3}>( {0,4})$/;
-const maxPrefix = 8;
+// Keep the same worst-case source scan as a 9-digit indented list fence.
+const maxPrefix = 20;
+
+// Read exactly the enclosing depth. A further ">" is part of the code.
+// Between marks allow one optional separator plus three indent spaces.
+function quoteEnd(
+  prefix: string,
+  depth: number,
+  check?: (offset: number) => boolean
+) {
+  let at = 0;
+  for (let level = 0; level < depth; level++) {
+    const limit = at + (level ? 4 : 3);
+    while (at < limit && prefix[at] === " ") at++;
+    if (prefix[at] !== ">" || (check && !check(at))) return;
+    at++;
+  }
+  return at;
+}
 
 // Only direct, explicit blockquotes. Check the actual parser nodes as well
 // as the original line boundaries. A partial tree can end with CodeText.
@@ -15,36 +30,37 @@ export function quotedFence(
   doc: Text,
   fence: SyntaxNode
 ): MappedFence | undefined {
-  const parent = fence.parent;
-  if (
-    fence.name !== "FencedCode" ||
-    parent?.name !== "Blockquote" ||
-    parent.parent?.name !== "Document"
-  )
-    return;
+  if (fence.name !== "FencedCode") return;
+  let parent = fence.parent;
+  let depth = 0;
+  while (parent?.name === "Blockquote") {
+    if (++depth > maxPrefix) return;
+    parent = parent.parent;
+  }
+  if (!depth || parent?.name !== "Document") return;
+  const width = Math.min(maxPrefix, 3 + depth * 5);
   const open = doc.lineAt(fence.from);
   const close = fence.lastChild;
   if (
-    fence.from - open.from > maxPrefix ||
+    fence.from - open.from > width ||
     close?.name !== "CodeMark" ||
     close.from <= open.to
   )
     return;
-  const opener = markPrefix.exec(doc.sliceString(open.from, fence.from));
-  if (!opener) return;
-  const indent = Math.max(0, opener[1].length - 1);
+  const opener = doc.sliceString(open.from, fence.from);
+  const openingEnd = quoteEnd(opener, depth);
+  if (!openingEnd || !/^ {0,4}$/.test(opener.slice(openingEnd))) return;
+  const indent = Math.max(0, opener.length - openingEnd - 1);
   const from = open.to + 1;
   const end = doc.lineAt(close.from);
   const to = end.from - 1;
-  // Even at full capacity the source offsets fit in Uint16.
+  // At most one prefix per LF plus the initial line's prefix.
   if (
     to <= from ||
-    to - from > (maxPrefix + 1) * FENCE_LIMIT.single + maxPrefix ||
-    close.from - end.from > maxPrefix
+    to - from > (width + 1) * FENCE_LIMIT.single + width ||
+    close.from - end.from > width
   )
     return;
-  const closer = markPrefix.exec(doc.sliceString(end.from, close.from));
-  if (!closer) return;
   const cursor = fence.cursor();
   const advance = (name: string) =>
     cursor.nextSibling() && cursor.name === name;
@@ -56,29 +72,26 @@ export function quotedFence(
     return;
   const lines: number[] = [];
   let units = 0;
-  for (let at = from; at <= to;) {
-    if (
-      !advance("QuoteMark") ||
-      cursor.from < at ||
-      cursor.from > at + 3 ||
-      cursor.to !== cursor.from + 1
-    )
-      return;
+  let at = from;
+  const checkMark = (offset: number) =>
+    advance("QuoteMark") &&
+    cursor.from === at + offset &&
+    cursor.to === cursor.from + 1;
+  while (at <= to) {
     const line = doc.lineAt(at);
-    const afterMark = cursor.to;
-    if (
-      afterMark > line.to ||
-      !/^ {0,3}>$/.test(doc.sliceString(at, afterMark))
-    )
-      return;
+    const head = doc.sliceString(at, Math.min(line.to, at + width + 1));
+    const marks = quoteEnd(head, depth, checkMark);
+    if (!marks || marks > width) return;
     // Lezer skips only one optional space. Strip up to the opener's
     // additional indentation for highlighting, leaving literal ">" intact.
-    const prefix = doc.sliceString(
-      afterMark,
-      Math.min(line.to, afterMark + 1 + indent)
-    );
+    const prefix = head.slice(marks, marks + 1 + indent);
     const content = prefix.search(/[^ ]/);
     if (content >= 0 && prefix[content] === "\t") return;
+    const afterMark = at + marks;
+    // The extra lookahead distinguishes a full-width prefix followed
+    // by code from a prefix which needs another space removed.
+    const code = afterMark + (content < 0 ? prefix.length : content);
+    if (code - at > width) return;
     const start = afterMark + (prefix.startsWith(" ") ? 1 : 0);
     const next = Math.min(line.to + 1, to);
     // A final blank row has no CodeText. The preceding LF belongs to
@@ -88,20 +101,26 @@ export function quotedFence(
       (!advance("CodeText") || cursor.from !== start || cursor.to !== next)
     )
       return;
-    const code = afterMark + (content < 0 ? prefix.length : content);
     units += next - code;
     if (units > FENCE_LIMIT.single) return;
     lines.push(code - from, line.to - from);
     at = line.to + 1;
   }
+  const closer = doc.sliceString(end.from, close.from);
+  const closingEnd = quoteEnd(closer, depth, checkMark);
   if (
     !units ||
-    !advance("QuoteMark") ||
-    cursor.to !== close.from - closer[1].length ||
-    cursor.from !== cursor.to - 1 ||
+    !closingEnd ||
+    !/^ {0,4}$/.test(closer.slice(closingEnd)) ||
     !advance("CodeMark") ||
     cursor.from !== close.from
   )
     return;
-  return { from, to, units, lines: Uint16Array.from(lines) };
+  return {
+    from,
+    to,
+    units,
+    lines:
+      to - from > 0xffff ? Uint32Array.from(lines) : Uint16Array.from(lines),
+  };
 }

@@ -1050,6 +1050,11 @@ test("focus retry waits for composition end and expires on blur, source switch o
 for (const [kind, block, marker] of [
   ["quoted", "> ~~~js\n> /* 茶🙂\n>\n> > */\n> 12\n> ~~~", "> > */"],
   [
+    "nested quote with literal greater-than",
+    "> > ~~~js\n>>/* 茶🙂\n> >\n>>> */\n > > 12\n>>~~~",
+    ">>> */",
+  ],
+  [
     "indented quote with varying marker columns",
     "   >    ~~~js\n >/* 茶🙂\n>   \n  >    > */\n   >  12\n >~~~",
     "  >    > */",
@@ -1151,7 +1156,7 @@ test("ordinary highlighting loads only for visible eligible bodies and rejects l
   for (const text of [
     "~~~javascriptX\n42\n~~~",
     "~~~js\n42",
-    "> > ~~~js\n> > 42\n> > ~~~",
+    "> > ~~~js\n>     > 42\n> > ~~~",
     "    ~~~js\n    42\n    ~~~",
     "  ~~~js\n42\n    ~~~",
     "- - ~~~js\n    42\n    ~~~",

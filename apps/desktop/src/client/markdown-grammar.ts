@@ -42,10 +42,33 @@ const doubleStrike: MarkdownConfig = {
   ),
 };
 
+// Lezer 1.7.2 retries HardBreak at every space after a failed lookahead.
+// Only the start of a space run can match: a successful match consumes
+// the entire run and LF, and a failed one rules out all its suffixes.
+const linearHardBreak: MarkdownConfig = {
+  parseInline: [
+    {
+      name: "HardBreak",
+      parse(cx, next, from) {
+        let lf = from + 1;
+        if (next === 32) {
+          if (from > cx.offset && cx.char(from - 1) === 32) return -1;
+          while (cx.char(lf) === 32) lf++;
+          if (lf === from + 1) return -1;
+        } else if (next !== 92) return -1;
+        return cx.char(lf) === 10
+          ? cx.addElement(cx.elt("HardBreak", from, lf + 1))
+          : -1;
+      },
+    },
+  ],
+};
+
 const base = commonmarkLanguage.parser;
 if (!(base instanceof MarkdownParser))
   throw new Error("Fixed Markdown parser unavailable");
 export const markdownGrammar = base.configure([
+  linearHardBreak,
   doubleStrike,
   Table,
   FrontmatterExtension.lezer,

@@ -1,5 +1,9 @@
 # 迁出能力承接登记
 
+## F-018k 连续空格与硬换行（2027-01-01）
+
+alpha.416 修复 FINAL-ISSUE-002，普通 WK 已验长文编辑与源码切换。OBL-003 的传输、内存及完整大文档保护继续跟踪。见 [F-018k 迭代](iterations/F-018k-linear-hard-break.md)。
+
 ## F-039ak 完整解析发布后复查（2027-01-01）
 
 OBL-024 保持开放。有限暂留实验已验真实双文档树和索引复用、压力回收及撤销。正式统一配额和实际堆回收待续。F-018k 先跟进已复现的长空白耗时，再由 F-039al 承接图片与解析总量约束。见 [F-039ak 迭代](iterations/F-039ak-parser-publication-check.md)。
@@ -936,7 +940,9 @@ F-061a 窗口内排序实施不关闭F-029/OBL-033/040：完整根集合恢复�
 
 最终收敛必须重建可重复反馈或明确补充捕获方案，验证组合结束/取消、模式切换、保存与正常退出；不得仅用重启正常或测试绿关闭。本项与最终离线人工分开，不要求断网；未授予强制结束用户使用中的实例。临时诊断清理后保留文档与可恢复实现记录；发布完成审查必须逐项检查本项，当前状态：待最终集中处理。
 
-## FINAL-ISSUE-002：长空白用例间歇超时（开放，2026-10-16）
+## FINAL-ISSUE-002：长空白用例间歇超时（2026-10-16 登记，2027-01-01 已修复）
+
+alpha.416 消除了硬换行判断对同一串空格的重复扫描。空格数从 50,000 增至 100,000 时，字符读取次数由 150,003 增至 300,003。原五文件组合两次通过，全量该用例由 18,284.97 ms 降至 15.80 ms，未调整测试或时限。与原规则的节点及偏移对照通过。结论只覆盖本用例的空格扫描，旧版在不同测试组合间的耗时波动原因仍未知。见 [F-018k 迭代](iterations/F-018k-linear-hard-break.md)。
 
 alpha.415 全量仅此项超时（18,284.97 ms），单跑两次通过，五文件组合连续两次超时。隔离计时显示两次构建语法树占了绝大部分时间，仅在隔离副本移除 HardBreak 后从 17,944.26 ms 降到 15.29 ms。未改正式语法或时限。F-018k 继续处理。见 [F-039ak 迭代](iterations/F-039ak-parser-publication-check.md)。
 
@@ -1186,7 +1192,7 @@ OBL-065 的当前编辑/源码/安全源码保存链路已有 [F-013b 受托窗�
 | --- | --- | --- | --- | --- | --- | --- |
 | OBL-001 | F-003 / G-01～G-04、Q-28 | F-012 | buffer/disk revision 分离、身份与基线 hash；增量 Patch 传输，失配拒绝与权威重同步 | 已验收 | [F-012b](./iterations/F-012b-incremental-save-channel.md) | 2026-09-25 用户确认 alpha.17 验收通过，见迭代第 7 节；关闭显式保存消费者范围，不代表每键同步。未来解析消费者的版本生命周期仍由 F-012 后续切片承接，四项延期与父功能未完成边界保留。 |
 | OBL-002 | F-003 / G-01、G-02、G-04 | F-015 | write 服务接入与运行时载荷、权限、版本复核；稳定错误 | 已验收 | [F-015a](./iterations/F-015a-manual-save.md) | 2026-09-22 用户明确确认 F-015a 验收通过；见迭代第 7 节。 |
-| OBL-003 | F-003 / Q-27、Q-28 | F-018 | 实测 1/10/50MB RPC 延迟、CPU、复制与内存，比较全量/二进制/chunk/patch；样本规模非性能门槛。F-018a 上行与 F-018b 全文下行实验已验收；F-018c 承接超长行自有装饰局部保护。严格单向、实际复制、逐行换行/token 及完整大文档保护余项仍开放，不以不可用指标冒充完成 | 实现中 | [F-018a](./iterations/F-018a-large-document-probe.md)、[F-018b](./iterations/F-018b-downlink-transfer-probe.md)、[F-018c](./iterations/F-018c-long-line-local-protection.md)、[F-018d](./iterations/F-018d-long-line-view-probe.md)、[F-018e](./iterations/F-018e-transport-observability.md)、[F-018f](./iterations/F-018f-long-line-rendering-protection.md)、[F-018g](./iterations/F-018g-dense-line-performance.md)、[F-018h](./iterations/F-018h-responsive-dense-line-editing.md)、[F-018i](./iterations/F-018i-large-document-open-interaction.md)、[F-018j](./iterations/F-018j-responsive-multiline-editing.md) | 2026-09-27 用户总体验收本批切片范围通过；先前历史验收保持，完整余项仍开放，不关闭整项，证据见对应唯一迭代当前结论。 F-018d 真实 EditorView 长行交互与 F-018e 传输观测alpha.32 已于 2026-09-27 授权 Agent 代验通过（本片范围）；不以研究补证关闭完整责任。 F-018f 用户已确认保持软换行并授权开始源码 token 保护，alpha.33 于 2026-09-28 本片范围获用户总体验收通过，完整余项仍开放。 2026-09-28 F-018g alpha.34 诊断能力与有限归因证据于 2026-09-28 用户授权 Agent 代验通过；未交付生产优化、完整性能仍未解决，不关闭完整责任。 [F-018h](./iterations/F-018h-responsive-dense-line-editing.md) 局部承接输入响应优化：alpha.38 于 2026-09-28 用户总体验收本片范围通过；Text identity/requestId 非保存 revision，完整余项保持开放。 2026-09-28 F-018i alpha.43 真实磁盘观测与BOM正确性修复于2026-09-28用户总体验收本片范围通过；无提速结论，完整余项开放。 2026-09-28 F-018j alpha.47于2026-09-28用户总体验收本片范围通过；仅多行大文档解析路径选择，完整余项开放。 |
+| OBL-003 | F-003 / Q-27、Q-28 | F-018 | 实测 1/10/50MB RPC 延迟、CPU、复制与内存，比较全量/二进制/chunk/patch；样本规模非性能门槛。F-018a 上行与 F-018b 全文下行实验已验收；F-018c 承接超长行自有装饰局部保护。严格单向、实际复制、逐行换行/token 及完整大文档保护余项仍开放，不以不可用指标冒充完成 | 实现中 | [F-018a](./iterations/F-018a-large-document-probe.md)、[F-018b](./iterations/F-018b-downlink-transfer-probe.md)、[F-018c](./iterations/F-018c-long-line-local-protection.md)、[F-018d](./iterations/F-018d-long-line-view-probe.md)、[F-018e](./iterations/F-018e-transport-observability.md)、[F-018f](./iterations/F-018f-long-line-rendering-protection.md)、[F-018g](./iterations/F-018g-dense-line-performance.md)、[F-018h](./iterations/F-018h-responsive-dense-line-editing.md)、[F-018i](./iterations/F-018i-large-document-open-interaction.md)、[F-018j](./iterations/F-018j-responsive-multiline-editing.md)、[F-018k](./iterations/F-018k-linear-hard-break.md) | 2026-09-27 用户总体验收本批切片范围通过；先前历史验收保持，完整余项仍开放，不关闭整项，证据见对应唯一迭代当前结论。 F-018d 真实 EditorView 长行交互与 F-018e 传输观测alpha.32 已于 2026-09-27 授权 Agent 代验通过（本片范围）；不以研究补证关闭完整责任。 F-018f 用户已确认保持软换行并授权开始源码 token 保护，alpha.33 于 2026-09-28 本片范围获用户总体验收通过，完整余项仍开放。 2026-09-28 F-018g alpha.34 诊断能力与有限归因证据于 2026-09-28 用户授权 Agent 代验通过；未交付生产优化、完整性能仍未解决，不关闭完整责任。 [F-018h](./iterations/F-018h-responsive-dense-line-editing.md) 局部承接输入响应优化：alpha.38 于 2026-09-28 用户总体验收本片范围通过；Text identity/requestId 非保存 revision，完整余项保持开放。 2026-09-28 F-018i alpha.43 真实磁盘观测与BOM正确性修复于2026-09-28用户总体验收本片范围通过；无提速结论，完整余项开放。 2026-09-28 F-018j alpha.47于2026-09-28用户总体验收本片范围通过；仅多行大文档解析路径选择，完整余项开放。 2027-01-01 F-018k alpha.416 已验连续空格扫描和实窗长文编辑，传输、内存及完整大文档保护余项开放。 |
 | OBL-004 | F-003 / G-01、G-02 | F-025 | scan 受控服务、请求大小和授权校验 | 实现中 | [F-025a](./iterations/F-025a-safe-folder-workspace.md) | 2026-10-04 alpha.73 非离线本片受托 Agent 代验通过，非用户亲验；完整义务仍实现中；本片局部承接，完整责任及后续消费者开放，F-025a-offline-final留最终人工，不断网。 |
 | OBL-005 | F-003 / G-01、G-02、G-04 | F-027 | watch 受控服务与 identity/revision/hash 防陈旧提交 | 实现中 | [F-027a](./iterations/F-027a-open-document-external-changes.md)、[F-027b](./iterations/F-027b-controlled-directory-reconciliation.md)、[F-027c](./iterations/F-027c-directory-candidate-acceptance.md)、[F-027d](./iterations/F-027d-atomic-folder-rescan.md)、[F-027e](./iterations/F-027e-descriptor-directory-watch.md) | F-027a/b非离线局部已代验；F-027c内部安全接受/CASalpha.94非离线局部已受托代验通过，已提交推送d801710；F-027d可见安全重扫/原子分页alpha.96非离线局部已受托代验通过，已提交推送a635538，无自动watch。完整义务及各片offline-final开放，首次权限红未归因观察保留。 F-027e alpha.97 安全目录自动观察非离线本片经最终独立复核与主线确认受托代验通过，非用户亲验、Git待执行；仅局部承接，F-027e-offline-final开放。 |
 | OBL-006 | F-003 / G-01、G-02 | F-064 | search/index 受控服务、运行时校验和稳定错误 | 待承接 | — | — |

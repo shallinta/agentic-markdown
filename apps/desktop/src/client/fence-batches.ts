@@ -233,7 +233,7 @@ export function createFenceModules(
           to: number;
           language: FenceLanguage;
           painted?: boolean;
-          quote?: { units: number };
+          mapping?: { units: number };
         }[]
       ) {
         const failed = failures.get(document);
@@ -253,7 +253,7 @@ export function createFenceModules(
                 (b, i) =>
                   b.from === flight.positions[i] &&
                   b.language === flight.languages[i] &&
-                  (b.quote?.units ?? b.to - b.from) === flight.texts[i].length
+                  (b.mapping?.units ?? b.to - b.from) === flight.texts[i].length
               )
             );
           }

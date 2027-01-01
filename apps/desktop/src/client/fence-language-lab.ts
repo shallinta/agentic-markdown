@@ -34,12 +34,9 @@ import {
 } from "./fence-protocol";
 import { fenceSelection } from "./fence-selection";
 import { createFenceWorkerClient } from "./fence-worker-client";
-import {
-  quotedFence,
-  quotedSpans,
-  quotedText,
-  type QuotedFence,
-} from "./quoted-fence";
+import { listFence } from "./list-fence";
+import { mappedSpans, mappedText, type MappedFence } from "./mapped-fence";
+import { quotedFence } from "./quoted-fence";
 
 type VisibleEditor = Pick<EditorView, "state" | "visibleRanges">;
 const containers = new Set([
@@ -56,7 +53,7 @@ interface Body {
   from: number;
   to: number;
   painted?: boolean;
-  quote?: QuotedFence;
+  mapping?: MappedFence;
 }
 
 function sameBody(a: Body, b: Body) {
@@ -77,7 +74,7 @@ function scanVisible(
   const tree = syntaxTree(state);
   const folds = foldedRanges(state);
   let demand = false;
-  let lastQuote = -1;
+  let lastContainer = -1;
   const selection = bodies && fenceSelection(bodies);
   const complete = state
     .field(asyncMarkdownSession, false)
@@ -98,10 +95,16 @@ function scanVisible(
         if (node.name !== "CodeText") return containers.has(node.name);
         const fence = node.node.parent;
         if (fence?.name !== "FencedCode") return;
-        if (fence.from === lastQuote) return;
-        const quoted = fence.parent?.name === "Blockquote";
-        if (quoted && bodies) {
-          lastQuote = fence.from;
+        if (fence.from === lastContainer) return;
+        const parent = fence.parent?.name;
+        const container =
+          parent === "Blockquote"
+            ? quotedFence
+            : parent === "ListItem"
+              ? listFence
+              : undefined;
+        if (container && bodies) {
+          lastContainer = fence.from;
           if (!includeDialects) return;
         }
         const info = fence.firstChild?.nextSibling;
@@ -126,14 +129,14 @@ function scanVisible(
           }
         });
         if (hidden) return;
-        if (quoted && selection) {
+        if (container && selection) {
           if (!complete && !syntaxTreeAvailable(state, fence.to)) return;
-          const quote = quotedFence(state.doc, fence);
-          if (quote) {
+          const mapping = container(state.doc, fence);
+          if (mapping) {
             demand = true;
             selection.add(
-              { from: quote.from, to: quote.to, language, quote },
-              quote.units
+              { from: mapping.from, to: mapping.to, language, mapping },
+              mapping.units
             );
           }
           return;
@@ -156,7 +159,7 @@ function scanVisible(
         const allowedPrefix = lineStart === 0 ? /^\uFEFF? {0,3}$/ : /^ {1,3}$/;
         if (
           length > FENCE_LIMIT.single ||
-          fence.parent?.name !== "Document" ||
+          parent !== "Document" ||
           (prefixLength !== 0 &&
             (prefixLength > 4 ||
               !allowedPrefix.test(state.sliceDoc(lineStart, fence.from)))) ||
@@ -311,9 +314,9 @@ function createFenceSession(
               slot.client?.cancel(true);
               return;
             }
-            const texts = bodies.map(({ from, to, quote }) =>
-              quote
-                ? quotedText(view.state.doc, quote)
+            const texts = bodies.map(({ from, to, mapping }) =>
+              mapping
+                ? mappedText(view.state.doc, mapping)
                 : view.state.sliceDoc(from, to)
             );
             function publish(
@@ -356,8 +359,8 @@ function createFenceSession(
                 decorations = fenceColors(
                   bodies,
                   batch.rows.map((row, i) => {
-                    const quote = bodies[i].quote;
-                    return quote && row ? quotedSpans(quote, row) : row;
+                    const mapping = bodies[i].mapping;
+                    return mapping && row ? mappedSpans(mapping, row) : row;
                   }),
                   waiting && previous
                     ? (i) =>

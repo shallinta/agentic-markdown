@@ -1,0 +1,103 @@
+import { expect, test } from "bun:test";
+
+import { ensureSyntaxTree } from "@codemirror/language";
+import type { SyntaxNode } from "@lezer/common";
+import { parser } from "@lezer/javascript";
+
+import { parseReadingMarkdown } from "./canonical-parser";
+import { encodeFenceSpans } from "./fence-spans";
+import { listFence } from "./list-fence";
+import { mappedSpans, mappedText } from "./mapped-fence";
+import { createRawEditorState } from "./raw-buffer";
+
+function project(source: string) {
+  const state = createRawEditorState(source);
+  const { doc } = state;
+  const tree = ensureSyntaxTree(state, doc.length, 300)!;
+  let node: SyntaxNode | undefined;
+  tree.iterate({
+    enter(n) {
+      if (n.name === "FencedCode") node ??= n.node;
+    },
+  });
+  expect(node).toBeDefined();
+  const body = listFence(doc, node!);
+  if (body) return { doc, body, text: mappedText(doc, body) };
+}
+
+test("top-level list continuations match reading code, including partially indented blank lines", () => {
+  for (const marker of ["-", "+", "*", "1)", "10.", "123456789."]) {
+    const pad = " ".repeat(marker.length + 1);
+    for (const blank of ["", " ", pad, pad + "  "]) {
+      const source = [
+        marker + " ~~~js 示例",
+        pad + "/* 中文🙂",
+        blank,
+        pad + "  x */",
+        pad + "42",
+        pad + "~~~",
+      ].join("\r\n");
+      const { doc, body, text } = project(source)!;
+      const list = parseReadingMarkdown(source).children[0];
+      const code = list.type === "list" && list.children[0].children[0];
+      expect(
+        code && code.type === "code" && code.value.replace(/\r\n/g, "\n")
+      ).toBe(text);
+      expect(body.units).toBe(text.length);
+      const row = mappedSpans(body, encodeFenceSpans([text], parser)[0]!);
+      const parts = [];
+      for (let j = 0; j < row.length; j += 3)
+        parts.push(doc.sliceString(body.from + row[j], body.from + row[j + 1]));
+      expect(parts).toEqual([
+        "/* 中文🙂",
+        ...(blank.length > pad.length ? ["  "] : []),
+        "  x */",
+        "42",
+      ]);
+    }
+  }
+});
+
+test("blank rows preserve leading, consecutive and trailing newlines, including at the size limit", () => {
+  for (const rows of [
+    ["", "  x", ""],
+    ["  a", "", "", "  b"],
+    ["  ", "", "  a", "  "],
+    ["  a", "", ""],
+  ]) {
+    expect(project(["- ~~~js", ...rows, "  ~~~"].join("\n"))?.text).toBe(
+      rows.map((s) => s.trim()).join("\n")
+    );
+  }
+  const pad = " ".repeat(11);
+  const source =
+    "123456789. ~~~js\n" +
+    (pad + "\n").repeat(4094) +
+    pad +
+    "42\n" +
+    pad +
+    "~~~";
+  const { body, text } = project(source)!;
+  expect(text).toBe("\n".repeat(4094) + "42");
+  expect(mappedSpans(body, new Uint16Array([4094, 4096, 1]))).toEqual(
+    new Uint16Array([4094 * 12 + 11, 4094 * 12 + 13, 1])
+  );
+  expect(project(source.replace("42", "420"))).toBeUndefined();
+});
+
+test("skip incomplete, nested, misaligned and ambiguous list prefixes", () => {
+  for (const source of [
+    "- ~~~js\n  x",
+    "- ~~~js\n  x\n  ~~",
+    "- ~~~js\n  x\n   ~~~",
+    "- ~~~js\n x\n  ~~~",
+    "- ~~~js\n\tx\n  ~~~",
+    "-  ~~~js\n   x\n   ~~~",
+    "- first\n\n  ~~~js\n  x\n  ~~~",
+    "- - ~~~js\n    x\n    ~~~",
+    "> - ~~~js\n>   x\n>   ~~~",
+    "- ~~~js\n  \n  ~~~",
+    "- ~~~js\n  " + "x".repeat(4097) + "\n  ~~~",
+  ])
+    expect(project(source)).toBeUndefined();
+});

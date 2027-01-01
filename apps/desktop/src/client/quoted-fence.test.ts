@@ -6,7 +6,8 @@ import { parser } from "@lezer/javascript";
 
 import { parseReadingMarkdown } from "./canonical-parser";
 import { encodeFenceSpans } from "./fence-spans";
-import { quotedFence, quotedSpans, quotedText } from "./quoted-fence";
+import { mappedSpans, mappedText } from "./mapped-fence";
+import { quotedFence } from "./quoted-fence";
 import { createRawEditorState } from "./raw-buffer";
 
 function project(source: string) {
@@ -22,7 +23,7 @@ function project(source: string) {
   expect(fence).toBeDefined();
   const body = quotedFence(doc, fence!);
   if (!body) return;
-  return { body, text: quotedText(doc, body), doc };
+  return { body, text: mappedText(doc, body), doc };
 }
 
 test("explicit single quotes preserve the canonical code, empty lines and literal > in LF coordinates", () => {
@@ -53,7 +54,7 @@ test("split mapped multiline tokens never touch the prefix or newline, even afte
   const source =
     "p".repeat(66000) + "\n\n> ~~~js\n> /* 中文🙂\n>\n> > x */\n> 42\n> ~~~";
   const { doc, body, text } = project(source)!;
-  const row = quotedSpans(body, encodeFenceSpans([text], parser)[0]!);
+  const row = mappedSpans(body, encodeFenceSpans([text], parser)[0]!);
   const pieces = [];
   for (let j = 0; j < row.length; j += 3)
     pieces.push(doc.sliceString(body.from + row[j], body.from + row[j + 1]));

@@ -1047,44 +1047,53 @@ test("focus retry waits for composition end and expires on blur, source switch o
   }
 });
 
-test("quoted code sends one complete body, splits comments and ignores late replies in source", async () => {
-  const queue = controlled(),
-    replies: (() => void)[] = [],
-    sent: string[][] = [];
-  const [plugin] = createEditingFenceHighlighting(
-    workerLoader(replies, sent),
-    queue.defer
-  );
-  const text = "> ~~~js\n> /* 茶🙂\n>\n> > */\n> 12\n> ~~~\n\n" + fence("34");
-  const view = { ...editor(text), update: () => undefined };
-  const split = text.indexOf("> > */");
-  view.visibleRanges = [
-    { from: split, to: split + 4 },
-    { from: split + 6, to: text.length },
-  ];
-  const mounted = mount({ plugin }, view);
-  queue.tasks.shift()!();
-  await Promise.resolve();
-  expect(sent).toEqual([["/* 茶🙂\n\n> */\n12", "34"]]);
-  replies.shift()!();
-  const marks: string[] = [];
-  mounted.plugin.decorations.between(0, text.length, (from, to) => {
-    marks.push(text.slice(from, to));
+for (const [kind, block, marker] of [
+  ["quoted", "> ~~~js\n> /* 茶🙂\n>\n> > */\n> 12\n> ~~~", "> > */"],
+  [
+    "list",
+    "- first\n- ~~~js\n  /* 茶🙂\n\n  > */\n  12\n  ~~~\n- last",
+    "  > */",
+  ],
+] as const) {
+  test(`${kind} code sends one complete body, splits comments and ignores late replies in source`, async () => {
+    const queue = controlled(),
+      replies: (() => void)[] = [],
+      sent: string[][] = [];
+    const [plugin] = createEditingFenceHighlighting(
+      workerLoader(replies, sent),
+      queue.defer
+    );
+    const text = block + "\n\n" + fence("34");
+    const view = { ...editor(text), update: () => undefined };
+    const split = text.indexOf(marker);
+    view.visibleRanges = [
+      { from: split, to: split + 4 },
+      { from: split + 6, to: text.length },
+    ];
+    const mounted = mount({ plugin }, view);
+    queue.tasks.shift()!();
+    await Promise.resolve();
+    expect(sent).toEqual([["/* 茶🙂\n\n> */\n12", "34"]]);
+    replies.shift()!();
+    const marks: string[] = [];
+    mounted.plugin.decorations.between(0, text.length, (from, to) => {
+      marks.push(text.slice(from, to));
+    });
+    expect(marks).toEqual(["/* 茶🙂", "> */", "12", "34"]);
+    mounted.change(
+      view.state.update({ changes: { from: text.indexOf("12"), insert: "3" } })
+        .state
+    );
+    queue.tasks.shift()!();
+    await Promise.resolve();
+    mounted.change(
+      view.state.update({ effects: switchEditorMode("source") }).state
+    );
+    replies.shift()!();
+    expect(mounted.plugin.decorations.size).toBe(0);
+    mounted.destroy();
   });
-  expect(marks).toEqual(["/* 茶🙂", "> */", "12", "34"]);
-  mounted.change(
-    view.state.update({ changes: { from: text.indexOf("12"), insert: "3" } })
-      .state
-  );
-  queue.tasks.shift()!();
-  await Promise.resolve();
-  mounted.change(
-    view.state.update({ effects: switchEditorMode("source") }).state
-  );
-  replies.shift()!();
-  expect(mounted.plugin.decorations.size).toBe(0);
-  mounted.destroy();
-});
+}
 
 test("ordinary highlighting loads only for visible eligible bodies and rejects late colors in source", async () => {
   const queue = controlled();
@@ -1100,7 +1109,7 @@ test("ordinary highlighting loads only for visible eligible bodies and rejects l
     "> > ~~~js\n> > 42\n> > ~~~",
     "    ~~~js\n    42\n    ~~~",
     "  ~~~js\n42\n    ~~~",
-    "- ~~~js\n  42\n  ~~~",
+    "- - ~~~js\n    42\n    ~~~",
     "   " + fence("   " + "1".repeat(4094)),
     fence("1".repeat(4097)),
   ])

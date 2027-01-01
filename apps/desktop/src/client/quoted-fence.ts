@@ -2,21 +2,14 @@ import type { Text } from "@codemirror/state";
 import type { SyntaxNode } from "@lezer/common";
 
 import { FENCE_LIMIT } from "./fence-protocol";
-
-export interface QuotedFence {
-  from: number;
-  to: number;
-  units: number;
-  // Pairs of source offsets relative to from. Exclude prefixes and LF.
-  lines: Uint16Array;
-}
+import type { MappedFence } from "./mapped-fence";
 
 // Only direct, unindented blockquotes. Check the actual parser nodes as well
 // as the original line boundaries. A partial tree can end with CodeText.
 export function quotedFence(
   doc: Text,
   fence: SyntaxNode
-): QuotedFence | undefined {
+): MappedFence | undefined {
   const parent = fence.parent;
   if (
     fence.name !== "FencedCode" ||
@@ -84,34 +77,4 @@ export function quotedFence(
   )
     return;
   return { from, to, units, lines: Uint16Array.from(lines) };
-}
-
-export function quotedText(doc: Text, body: QuotedFence) {
-  const raw = doc.sliceString(body.from, body.to);
-  const values: string[] = [];
-  for (let i = 0; i < body.lines.length; i += 2)
-    values.push(raw.slice(body.lines[i], body.lines[i + 1]));
-  return values.join("\n");
-}
-
-// Input rows have already passed the wire and dense-line checks. A single
-// multiline token may produce several marks, never one over a quote prefix.
-export function quotedSpans({ lines }: QuotedFence, row: Uint16Array) {
-  const fields: number[] = [];
-  let at = 0,
-    token = 0;
-  for (let i = 0; i < lines.length && token < row.length; i += 2) {
-    const start = lines[i];
-    const end = at + lines[i + 1] - start;
-    while (token < row.length && row[token] < end) {
-      const left = Math.max(at, row[token]);
-      const right = Math.min(end, row[token + 1]);
-      if (left < right)
-        fields.push(start + left - at, start + right - at, row[token + 2]);
-      if (row[token + 1] > end) break;
-      token += 3;
-    }
-    at = end + 1;
-  }
-  return Uint16Array.from(fields);
 }

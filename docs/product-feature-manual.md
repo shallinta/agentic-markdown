@@ -72,6 +72,8 @@
 
 [切到源码或关闭末篇后查看图片请求](iterations/F-039at-main-image-inflight.md)（F-039at，alpha.422，主窗实验，已代验）。在主窗解析实验中点击「采样缓存」。图片不再显示时，图片保留量和展示量归零。若之前的读取还在等待回复，「在途上限」仍会单独显示该请求的传输估算上限。请求结束后再次采样，这一项也归零。上限不计入合计，无法据此推算实际内存。
 
+[围栏着色](iterations/F-024e-visible-fence-colors.md)（F-024e，alpha.430，主窗实验，已代验）。以 `AGENTIC_MARKDOWN_MAIN_PARSER_LAB=fence-color` 启动测试包，可在编辑模式查看合格 JavaScript 围栏的语法颜色。点击「采样缓存」查看标记数和本次同步更新耗时。源码和普通窗口保持原样。
+
 [围栏区间传输](iterations/F-024d-fence-span-transport.md)（F-024d，alpha.429，主窗实验，已代验）。在下方后台实验中点击「采样缓存」，查看本次校验通过的区间数组字节数。每个区间 6 字节，单视图最多 24,576 字节，不含消息头和运行时开销。切源码或滚离后重新采样，当前结果清空。普通窗口未启用着色。
 
 [围栏后台解析](iterations/F-024c-fence-worker.md)（F-024c，alpha.428，主窗实验，已代验）。用 `AGENTIC_MARKDOWN_MAIN_PARSER_LAB=fence-worker` 启动测试包，打开含 JavaScript 围栏的文档，停下滚动后点击「采样缓存」。除下方解析统计外，还能看到当前后台实例、在途、完成和失败的视图数，以及 Worker 内部解析用时。切走或修改后需重新采样。尚未在普通窗口着色。

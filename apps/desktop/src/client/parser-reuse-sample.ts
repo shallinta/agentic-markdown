@@ -7,6 +7,7 @@ import type { EditorState } from "@codemirror/state";
 
 import { createMainImageSample } from "./editor-cache-snapshot";
 import { editorFaultSession, type EditorFaultSession } from "./editor-fault";
+import { fenceColorTheme } from "./fence-colors";
 import { createFenceLanguageLab, loadFenceWorker } from "./fence-language-lab";
 import { headingStructureState } from "./heading-structure";
 import { MARKDOWN_DERIVED_TOTAL_BUDGET } from "./markdown-cache-cost";
@@ -23,14 +24,19 @@ export function createMainParserLab(
     mode !== "retain" &&
     mode !== "grace" &&
     mode !== "fence-worker" &&
+    mode !== "fence-color" &&
     mode !== "grace-multi"
   )
     return undefined;
   const retain = mode !== "baseline";
   const images = createMainImageSample(retain, readInflight);
   const highlights = createSourceHighlightSample();
+  const color = mode === "fence-color";
+  const background = mode === "fence-worker" || color;
   const fences = createFenceLanguageLab(
-    mode === "fence-worker" ? loadFenceWorker : undefined
+    background ? loadFenceWorker : undefined,
+    undefined,
+    color
   );
   return {
     label: {
@@ -38,6 +44,7 @@ export function createMainParserLab(
       retain: "保留解析",
       grace: "有限暂留",
       "fence-worker": "围栏后台解析",
+      "fence-color": "围栏着色实验",
       "grace-multi": "多篇暂留",
     }[mode],
     sample: createParserReuseSample(),
@@ -46,12 +53,14 @@ export function createMainParserLab(
     timing: createTabSwitchTiming(),
     options: {
       sourceHighlightLab: highlights,
-      fenceLanguageLab: fences.plugin,
+      fenceLanguageLab: color
+        ? [fences.plugin, fenceColorTheme()]
+        : fences.plugin,
       imageBudgetLab: retain ? images : undefined,
       parserGraceLab:
         mode === "grace-multi"
           ? ("multi" as const)
-          : mode === "grace" || mode === "fence-worker",
+          : mode === "grace" || background,
       parserDecisions: retain ? createParserDecisions() : undefined,
       parserRetentionLabBytes: retain ? MARKDOWN_DERIVED_TOTAL_BUDGET : 0,
     },

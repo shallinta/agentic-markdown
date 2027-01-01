@@ -6,11 +6,17 @@ import {
   syntaxTree,
   syntaxTreeAvailable,
 } from "@codemirror/language";
-import { ViewPlugin, type EditorView } from "@codemirror/view";
+import {
+  Decoration,
+  ViewPlugin,
+  type EditorView,
+  type ViewUpdate,
+} from "@codemirror/view";
 
 import { asyncMarkdownSession } from "./async-markdown";
 import { editorFaultSession } from "./editor-fault";
 import { getEditorMode, isSafeSource } from "./editor-mode-state";
+import { fenceColors } from "./fence-colors";
 import {
   empty,
   FENCE_LIMIT,
@@ -18,6 +24,7 @@ import {
   type Grammar,
   type Measurement,
 } from "./fence-measurement";
+import type { FenceRows } from "./fence-spans";
 import {
   createFenceWorkerClient,
   type FenceWorker,
@@ -157,12 +164,15 @@ function schedule(run: () => void) {
 
 export function createFenceLanguageLab(
   load: () => Promise<Engine> = javascriptLoader(),
-  defer = schedule
+  defer = schedule,
+  color = false
 ) {
   const active = new Set<{
     queue(): void;
     result: Measurement;
     bytes: number;
+    marks: number;
+    updateMs: number;
     client?: ReturnType<typeof createFenceWorkerClient>;
   }>();
   let parser: Engine | undefined;
@@ -185,82 +195,116 @@ export function createFenceLanguageLab(
     status = "可用";
     for (const slot of active) slot.queue();
   }
-  const plugin = ViewPlugin.define((view) => {
-    let generation = 0;
-    let cancel: (() => void) | undefined;
-    const slot = {
-      result: empty(),
-      bytes: 0,
-      client: undefined as
-        ReturnType<typeof createFenceWorkerClient> | undefined,
-      queue() {
-        const current = generation;
-        cancel = defer(() => {
-          if (current !== generation || !parser) return;
-          cancel = undefined;
-          const bodies: Body[] = [];
-          scanVisible(view, bodies);
-          if (!bodies.length) {
-            slot.client?.cancel(true);
-            return;
-          }
-          const texts = bodies.map(({ from, to }) =>
-            view.state.sliceDoc(from, to)
-          );
-          function publish(result: Measurement, bytes = 0) {
-            if (
-              current === generation &&
-              !view.state.field(editorFaultSession, false)?.fault
-            ) {
-              slot.result = result;
-              slot.bytes = bytes;
+  const plugin = ViewPlugin.define(
+    (view) => {
+      let generation = 0;
+      let decorations = Decoration.none;
+      let delayed = false;
+      let cancel: (() => void) | undefined;
+      const slot = {
+        result: empty(),
+        bytes: 0,
+        marks: 0,
+        updateMs: 0,
+        client: undefined as
+          ReturnType<typeof createFenceWorkerClient> | undefined,
+        queue() {
+          const current = generation;
+          cancel = defer(() => {
+            if (current !== generation || !parser) return;
+            cancel = undefined;
+            const bodies: Body[] = [];
+            scanVisible(view, bodies);
+            if (!bodies.length) {
+              slot.client?.cancel(true);
+              return;
             }
-          }
-          if (typeof parser === "function") {
-            slot.client ??= createFenceWorkerClient(parser);
-            slot.client.run(texts, (result, rows) =>
-              publish(
-                result,
-                rows.reduce((n, row) => n + (row?.byteLength ?? 0), 0)
-              )
+            const texts = bodies.map(({ from, to }) =>
+              view.state.sliceDoc(from, to)
             );
-          } else publish(measure(texts, parser));
-        });
-      },
-    };
-    function request(next: boolean) {
-      generation++;
-      cancel?.();
-      cancel = undefined;
-      slot.client?.cancel(!next);
-      slot.result = empty();
-      slot.bytes = 0;
-      if (!next) {
-        active.delete(slot);
-        return;
+            function publish(result: Measurement, rows?: FenceRows) {
+              if (
+                current === generation &&
+                !view.state.field(editorFaultSession, false)?.fault
+              ) {
+                slot.result = result;
+                slot.bytes =
+                  rows?.reduce((n, row) => n + (row?.byteLength ?? 0), 0) ?? 0;
+                if (!color || !rows || !result.spans) return;
+                if (view.compositionStarted) {
+                  delayed = true;
+                  return;
+                }
+                const start = performance.now();
+                decorations = fenceColors(bodies, rows);
+                slot.marks = decorations.size;
+                // Refresh the view-local marks without a document transaction.
+                view.update([]);
+                if (generation === current)
+                  slot.updateMs = performance.now() - start;
+              }
+            }
+            if (typeof parser === "function") {
+              slot.client ??= createFenceWorkerClient(parser);
+              slot.client.run(texts, publish);
+            } else publish(measure(texts, parser));
+          });
+        },
+      };
+      function request(next: boolean) {
+        generation++;
+        cancel?.();
+        cancel = undefined;
+        slot.client?.cancel(!next);
+        slot.result = empty();
+        slot.bytes = 0;
+        slot.marks = slot.updateMs = 0;
+        decorations = Decoration.none;
+        delayed = false;
+        if (!next) {
+          active.delete(slot);
+          return;
+        }
+        if (!active.has(slot)) {
+          active.add(slot);
+          void acquire();
+        }
+        if (parser) slot.queue();
       }
-      if (!active.has(slot)) {
-        active.add(slot);
-        void acquire();
-      }
-      if (parser) slot.queue();
-    }
-    request(needsJavaScript(view));
-    return {
-      update(update) {
-        if (
-          update.viewportChanged ||
-          update.docChanged ||
-          foldedRanges(update.startState) !== foldedRanges(update.state) ||
-          update.transactions.some((tr) => tr.reconfigured) ||
-          syntaxTree(update.startState) !== syntaxTree(update.state) ||
-          update.state.field(editorFaultSession, false)?.fault
-        )
-          request(needsJavaScript(update.view));
-      },
-      destroy: () => request(false),
-    };
-  });
+      request(needsJavaScript(view));
+      return {
+        get decorations() {
+          return decorations;
+        },
+        resume() {
+          if (delayed) request(needsJavaScript(view));
+        },
+        update(update: ViewUpdate) {
+          if (
+            update.viewportChanged ||
+            update.docChanged ||
+            getEditorMode(update.startState) !== getEditorMode(update.state) ||
+            foldedRanges(update.startState) !== foldedRanges(update.state) ||
+            update.transactions.some((tr) => tr.reconfigured) ||
+            syntaxTree(update.startState) !== syntaxTree(update.state) ||
+            update.state.field(editorFaultSession, false)?.fault
+          )
+            request(needsJavaScript(update.view));
+        },
+        destroy: () => request(false),
+      };
+    },
+    color
+      ? {
+          decorations: (value) => value.decorations,
+          eventObservers: {
+            compositionend() {
+              this.resume();
+            },
+          },
+        }
+      : undefined
+  );
   return {
     plugin,
     read: () => ({
@@ -278,10 +322,15 @@ export function createFenceLanguageLab(
         failed: 0,
         ms: 0,
         bytes: 0,
+        color,
+        marks: 0,
+        updateMs: 0,
       };
-      for (const { client, bytes } of active) {
+      for (const { client, bytes, marks, updateMs } of active) {
         if (!client) continue;
         total.bytes += bytes;
+        total.marks += marks;
+        total.updateMs += updateMs;
         const sample = client.read();
         if (sample.live) total.live++;
         if (sample.state === "解析中") total.running++;

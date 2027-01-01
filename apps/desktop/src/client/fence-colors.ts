@@ -1,0 +1,72 @@
+import { RangeSetBuilder } from "@codemirror/state";
+import { Decoration, EditorView } from "@codemirror/view";
+
+import { FENCE_STYLES, type FenceRows } from "./fence-spans";
+
+// The class names come only from the fixed, local grammar table.
+const marks = new Map<number, Decoration>();
+function tokenMark(id: number) {
+  let mark = marks.get(id);
+  if (!mark) {
+    mark = Decoration.mark({ class: "cm-fence-color " + FENCE_STYLES[id] });
+    marks.set(id, mark);
+  }
+  return mark;
+}
+
+/** Ordered, validated rows use the same LF coordinates as the editor. */
+export function fenceColors(
+  bodies: readonly { from: number; to: number }[],
+  rows: FenceRows
+) {
+  const builder = new RangeSetBuilder<Decoration>();
+  for (let i = 0; i < bodies.length; i++) {
+    const row = rows[i];
+    if (!row) continue;
+    const { from, to } = bodies[i];
+    if (row.length && from + row[row.length - 2] > to) continue;
+    for (let j = 0; j < row.length; j += 3)
+      builder.add(from + row[j], from + row[j + 1], tokenMark(row[j + 2]));
+  }
+  return builder.finish();
+}
+
+export function fenceColorTheme() {
+  const tokens = (...names: string[]) =>
+    names.map((name) => ".cm-fence-color.tok-" + name).join(", ");
+  return EditorView.baseTheme({
+    ".cm-live-code-block": {
+      "--fence-keyword": "#8540a0",
+      "--fence-value": "#ac3a12",
+      "--fence-string": "#096849",
+      "--fence-name": "#125ca8",
+      "--fence-comment": "#566476",
+    },
+    ".dark & .cm-live-code-block": {
+      "--fence-keyword": "#dbabff",
+      "--fence-value": "#ffb388",
+      "--fence-string": "#89d9ad",
+      "--fence-name": "#89c5ff",
+      "--fence-comment": "#a6b4c4",
+    },
+    [tokens("keyword", "operator", "meta")]: {
+      color: "var(--fence-keyword)",
+    },
+    [tokens("number", "atom", "bool")]: {
+      color: "var(--fence-value)",
+    },
+    [tokens("string", "string2")]: {
+      color: "var(--fence-string)",
+    },
+    [tokens(
+      "definition",
+      "propertyName",
+      "labelName",
+      "className",
+      "typeName"
+    )]: {
+      color: "var(--fence-name)",
+    },
+    ".cm-fence-color.tok-comment": { color: "var(--fence-comment)" },
+  });
+}

@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 
 import { ensureSyntaxTree } from "@codemirror/language";
+import type { DecorationSet } from "@codemirror/view";
 import { classHighlighter, highlightTree } from "@lezer/highlight";
 import { parser } from "@lezer/javascript";
 
@@ -10,8 +11,10 @@ import {
   safeSourceEffects,
   switchEditorMode,
 } from "./editor-mode";
+import { fenceColors } from "./fence-colors";
 import { createFenceLanguageLab, needsJavaScript } from "./fence-language-lab";
 import { measure, visitJavaScriptSpans } from "./fence-measurement";
+import { encodeFenceSpans } from "./fence-spans";
 import type { FenceWorker } from "./fence-worker-client";
 import {
   codeToggleTransaction,
@@ -112,6 +115,8 @@ function mount(
   const plugin = (
     lab.plugin as unknown as {
       create(editorView: typeof view): {
+        decorations: DecorationSet;
+        resume(): void;
         update(update: {
           view: typeof view;
           viewportChanged: boolean;
@@ -124,6 +129,7 @@ function mount(
     }
   ).create(view);
   return {
+    plugin,
     destroy: () => plugin.destroy(),
     change(state: typeof view.state) {
       const startState = view.state;
@@ -231,6 +237,113 @@ function controlled() {
 
 const fence = (text: string) => "~~~js\n" + text + "\n~~~";
 const none = { blocks: 0, units: 0, spans: 0, failures: 0 };
+
+test("verified rows map from LF offsets, including BOM, emoji, a failed neighbour and dense code", () => {
+  const code = 'const 变量 = "🙂";\n// 文字';
+  const raw = "\uFEFF" + fence(code).replaceAll("\n", "\r\n");
+  const state = createRawEditorState(raw);
+  const from = state.doc.line(2).from;
+  const spans = fenceColors(
+    [
+      { from: 0, to: 1 },
+      { from, to: from + code.length },
+    ],
+    [null, ...encodeFenceSpans([code], parser)]
+  );
+  const actual: string[] = [];
+  spans.between(0, state.doc.length, (a, b, mark) => {
+    actual.push(
+      state.sliceDoc(a, b) + " " + (mark.spec as { class: string }).class
+    );
+  });
+  expect(actual).toEqual([
+    "const cm-fence-color tok-keyword",
+    "变量 cm-fence-color tok-variableName tok-definition",
+    "= cm-fence-color tok-operator",
+    '"🙂" cm-fence-color tok-string',
+    "; cm-fence-color tok-punctuation",
+    "// 文字 cm-fence-color tok-comment",
+  ]);
+  const dense = "1+".repeat(1024);
+  expect(
+    fenceColors(
+      [
+        { from: 7, to: 2055 },
+        { from: 2080, to: 4128 },
+      ],
+      encodeFenceSpans([dense, dense], parser)
+    ).size
+  ).toBe(4096);
+});
+
+test("color refresh never dispatches a transaction or publishes a stale, composing or hidden batch", async () => {
+  const queue = controlled();
+  const responses: (() => void)[] = [];
+  const lab = createFenceLanguageLab(
+    () =>
+      Promise.resolve(() => {
+        const worker: FenceWorker = {
+          onmessage: null,
+          onmessageerror: null,
+          onerror: null,
+          terminate() {
+            worker.onmessage = null;
+          },
+          postMessage({ id, texts }) {
+            const deliver = worker.onmessage!;
+            responses.push(() =>
+              deliver(
+                new MessageEvent("message", {
+                  data: { id, ms: 1, rows: encodeFenceSpans(texts, parser) },
+                })
+              )
+            );
+          },
+        };
+        return worker;
+      }),
+    queue.defer,
+    true
+  );
+  let updates = 0;
+  const view = {
+    ...editor(),
+    compositionStarted: false,
+    update(transactions: unknown[]) {
+      expect(transactions).toEqual([]);
+      updates++;
+    },
+  };
+  const mounted = mount(lab, view);
+  await Promise.resolve();
+  queue.tasks.shift()!();
+  mounted.change(editor(fence("++")).state);
+  queue.tasks.shift()!();
+  responses.shift()!();
+  expect(mounted.plugin.decorations.size).toBe(0);
+  view.compositionStarted = true;
+  responses.shift()!();
+  expect(updates).toBe(0);
+  view.compositionStarted = false;
+  mounted.plugin.resume();
+  queue.tasks.shift()!();
+  responses.shift()!();
+  expect(updates).toBe(1);
+  expect(mounted.plugin.decorations.size).toBe(1);
+  expect(lab.background()?.marks).toBe(1);
+  mounted.change(
+    view.state.update({ effects: switchEditorMode("source") }).state
+  );
+  expect(mounted.plugin.decorations.size).toBe(0);
+  expect(lab.background()?.marks).toBe(0);
+  mounted.change(editor().state);
+  queue.tasks.shift()!();
+  responses.shift()!();
+  expect(updates).toBe(2);
+  mounted.visible(false);
+  expect(mounted.plugin.decorations.size).toBe(0);
+  mounted.destroy();
+});
 
 test("worker results belong to a view generation, even across same-length edits", async () => {
   const queue = controlled();

@@ -1,0 +1,161 @@
+{
+  "version": "0.1.0-alpha.403",
+  "hash": "49n4z01wwqo7",
+  "controller": {
+    "both": {
+      "trees": {
+        "active": 56304,
+        "visible": 55648,
+        "background": 0
+      },
+      "indexes": {
+        "active": 6400,
+        "visible": 6328,
+        "background": 0
+      },
+      "imageBytes": 0,
+      "protectedBytes": 124680,
+      "candidateBytes": 0,
+      "reserved": 0,
+      "inflight": 0
+    },
+    "loading": {
+      "trees": {
+        "active": 56304,
+        "visible": 55648,
+        "background": 0
+      },
+      "indexes": {
+        "active": 6400,
+        "visible": 6328,
+        "background": 0
+      },
+      "imageBytes": 0,
+      "protectedBytes": 124680,
+      "candidateBytes": 0,
+      "reserved": 0,
+      "inflight": 22369624
+    },
+    "shown": {
+      "trees": {
+        "active": 56304,
+        "visible": 55648,
+        "background": 0
+      },
+      "indexes": {
+        "active": 6400,
+        "visible": 6328,
+        "background": 0
+      },
+      "imageBytes": 80,
+      "protectedBytes": 124760,
+      "candidateBytes": 0,
+      "reserved": 0,
+      "inflight": 0
+    },
+    "reserved": {
+      "trees": {
+        "active": 56304,
+        "visible": 55648,
+        "background": 0
+      },
+      "indexes": {
+        "active": 6400,
+        "visible": 6328,
+        "background": 0
+      },
+      "imageBytes": 0,
+      "protectedBytes": 124680,
+      "candidateBytes": 0,
+      "reserved": 56,
+      "inflight": 0
+    },
+    "compressed": {
+      "trees": {
+        "active": 56304,
+        "visible": 55648,
+        "background": 0
+      },
+      "indexes": {
+        "active": 6400,
+        "visible": 6328,
+        "background": 0
+      },
+      "imageBytes": 0,
+      "protectedBytes": 124680,
+      "candidateBytes": 0,
+      "reserved": 0,
+      "inflight": 0
+    },
+    "single": {
+      "trees": {
+        "active": 55648,
+        "visible": 0,
+        "background": 0
+      },
+      "indexes": {
+        "active": 6328,
+        "visible": 0,
+        "background": 0
+      },
+      "imageBytes": 0,
+      "protectedBytes": 61976,
+      "candidateBytes": 0,
+      "reserved": 0,
+      "inflight": 0
+    },
+    "closed": {
+      "trees": {
+        "active": 0,
+        "visible": 0,
+        "background": 0
+      },
+      "indexes": {
+        "active": 0,
+        "visible": 0,
+        "background": 0
+      },
+      "imageBytes": 0,
+      "protectedBytes": 0,
+      "candidateBytes": 0,
+      "reserved": 0,
+      "inflight": 0
+    }
+  },
+  "synthetic": {
+    "shared": {
+      "trees": {
+        "active": 0,
+        "visible": 55648,
+        "background": 56304
+      },
+      "indexes": {
+        "active": 0,
+        "visible": 6328,
+        "background": 6400
+      },
+      "imageBytes": 0,
+      "protectedBytes": 61976,
+      "candidateBytes": 62704,
+      "reserved": 0,
+      "inflight": 0
+    },
+    "hidden": {
+      "trees": {
+        "active": 0,
+        "visible": 0,
+        "background": 111952
+      },
+      "indexes": {
+        "active": 0,
+        "visible": 0,
+        "background": 12728
+      },
+      "imageBytes": 0,
+      "protectedBytes": 0,
+      "candidateBytes": 124680,
+      "reserved": 0,
+      "inflight": 0
+    }
+  }
+}

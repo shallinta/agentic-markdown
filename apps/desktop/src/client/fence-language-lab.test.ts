@@ -1054,6 +1054,11 @@ for (const [kind, block, marker] of [
     "- first\n- ~~~js\n  /* 茶🙂\n\n  > */\n  12\n  ~~~\n- last",
     "  > */",
   ],
+  [
+    "list continuation",
+    "10. 说明\n\n    ~~~js\n    /* 茶🙂\n\n    > */\n    12\n    ~~~\n11. 后文",
+    "    > */",
+  ],
 ] as const) {
   test(`${kind} code sends one complete body, splits comments and ignores late replies in source`, async () => {
     const queue = controlled(),
@@ -1094,6 +1099,31 @@ for (const [kind, block, marker] of [
     mounted.destroy();
   });
 }
+
+test("two fences after a paragraph stay separate from the next item and a detached fence", async () => {
+  const queue = controlled(),
+    replies: (() => void)[] = [],
+    sent: string[][] = [];
+  const [plugin] = createEditingFenceHighlighting(
+    workerLoader(replies, sent),
+    queue.defer
+  );
+  const text =
+    "- 说明\n  ~~~js\n  11\n  ~~~\n\n  ~~~js\n    22\n  ~~~\n- ~~~js\n  33\n  ~~~\n\n" +
+    fence("44");
+  const view = { ...editor(text), update: () => undefined };
+  const mounted = mount({ plugin }, view);
+  queue.tasks.shift()!();
+  await Promise.resolve();
+  expect(sent).toEqual([["11", "  22", "33", "44"]]);
+  replies.shift()!();
+  const marks: string[] = [];
+  mounted.plugin.decorations.between(0, text.length, (from, to) => {
+    marks.push(text.slice(from, to));
+  });
+  expect(marks).toEqual(["11", "22", "33", "44"]);
+  mounted.destroy();
+});
 
 test("ordinary highlighting loads only for visible eligible bodies and rejects late colors in source", async () => {
   const queue = controlled();

@@ -19,18 +19,22 @@ export function listFence(
     list.parent?.name !== "Document"
   )
     return;
-  const mark = fence.prevSibling;
+  // A paragraph or another fence can precede this one. Read only the
+  // owning item's marker, even when the item starts outside the viewport.
+  const mark = item.firstChild;
+  if (mark?.name !== "ListMark") return;
   const open = doc.lineAt(fence.from);
-  const width = fence.from - open.from;
+  const width = mark.to - mark.from + 1;
   const close = fence.lastChild;
   if (
-    mark?.name !== "ListMark" ||
-    mark.from !== open.from ||
-    mark.to + 1 !== fence.from ||
     width > 11 ||
-    !/^(?:[-*+]|[0-9]{1,9}[.)]) $/.test(
-      doc.sliceString(open.from, fence.from)
+    fence.from - open.from !== width ||
+    doc.lineAt(mark.from).from !== mark.from ||
+    !/^(?:[-*+]|[0-9]{1,9}[.)]) [^ \t\r\n]$/.test(
+      doc.sliceString(mark.from, mark.to + 2)
     ) ||
+    (mark.from !== open.from &&
+      doc.sliceString(open.from, fence.from) !== " ".repeat(width)) ||
     close?.name !== "CodeMark" ||
     close.from <= open.to
   )

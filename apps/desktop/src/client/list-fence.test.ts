@@ -85,6 +85,34 @@ test("blank rows preserve leading, consecutive and trailing newlines, including 
   expect(project(source.replace("42", "420"))).toBeUndefined();
 });
 
+test("later fences use the item marker width without trimming the code's own indentation", () => {
+  for (const marker of ["-", "1.", "10)", "123456789."]) {
+    const pad = " ".repeat(marker.length + 1);
+    for (const intro of [
+      "说明",
+      "[ ] 任务",
+      "🙂\n",
+      "说明\n\n" + pad + "第二段\n",
+    ]) {
+      const source = [
+        marker + " " + intro,
+        pad + "~~~js",
+        pad + "  /* 茶🙂",
+        "",
+        pad + "  结束 */",
+        pad + "42",
+        pad + "~~~",
+      ].join("\n");
+      const { text } = project(source)!;
+      const list = parseReadingMarkdown(source).children[0];
+      const children = list.type === "list" && list.children[0].children;
+      const code = children && children[children.length - 1];
+      expect(code && code.type === "code" && code.value).toBe(text);
+      expect(text).toBe("  /* 茶🙂\n\n  结束 */\n42");
+    }
+  }
+});
+
 test("skip incomplete, nested, misaligned and ambiguous list prefixes", () => {
   for (const source of [
     "- ~~~js\n  x",
@@ -93,7 +121,12 @@ test("skip incomplete, nested, misaligned and ambiguous list prefixes", () => {
     "- ~~~js\n x\n  ~~~",
     "- ~~~js\n\tx\n  ~~~",
     "-  ~~~js\n   x\n   ~~~",
-    "- first\n\n  ~~~js\n  x\n  ~~~",
+    "- first\n\n    ~~~js\n    x\n    ~~~",
+    "-  first\n\n   ~~~js\n   x\n   ~~~",
+    "- first\n\n\t~~~js\n\tx\n\t~~~",
+    " - first\n\n   ~~~js\n   x\n   ~~~",
+    "- first\n  - next\n    ~~~js\n    x\n    ~~~",
+    "- first\n\n~~~js\nx\n~~~",
     "- - ~~~js\n    x\n    ~~~",
     "> - ~~~js\n>   x\n>   ~~~",
     "- ~~~js\n  \n  ~~~",

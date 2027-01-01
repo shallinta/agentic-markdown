@@ -25,8 +25,11 @@ class Stub implements FenceWorker {
 }
 
 const one = { blocks: 1, units: 2, spans: 1, failures: 0 };
+const numberRow = new Uint16Array([0, 2, 0]);
 const reply = (fields: object = {}) =>
-  new MessageEvent("message", { data: { id: 1, ...one, ms: 4, ...fields } });
+  new MessageEvent("message", {
+    data: { id: 1, rows: [numberRow], ms: 4, ...fields },
+  });
 
 test("only bounded nonempty local text batches are sent", () => {
   const stub = new Stub();
@@ -70,7 +73,7 @@ test("late messages cannot replace a later job, warm client is released when lea
   expect(rows).toEqual([one]);
   client.run(["42", "abc"], accept);
   expect(workers.length).toBe(2);
-  workers[1].onmessage!(reply({ id: 3, failures: 1 }));
+  workers[1].onmessage!(reply({ id: 3, rows: [numberRow, null] }));
   expect(rows[1]).toEqual({ ...one, failures: 1 });
   client.cancel(true);
   expect(workers[1].stopped).toBe(true);
@@ -81,6 +84,9 @@ test("invalid replies, worker errors, startup and send failures fail closed", ()
   for (const patch of [
     { id: 2 },
     { ms: NaN },
+    { rows: [] },
+    { rows: [new Uint16Array([0, 3, 0])] },
+    { rows: [new Uint16Array([0, 2, 500])] },
     { spans: 3 },
     { units: 1 },
     { blocks: 2 },

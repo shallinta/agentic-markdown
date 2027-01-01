@@ -162,6 +162,7 @@ export function createFenceLanguageLab(
   const active = new Set<{
     queue(): void;
     result: Measurement;
+    bytes: number;
     client?: ReturnType<typeof createFenceWorkerClient>;
   }>();
   let parser: Engine | undefined;
@@ -189,6 +190,7 @@ export function createFenceLanguageLab(
     let cancel: (() => void) | undefined;
     const slot = {
       result: empty(),
+      bytes: 0,
       client: undefined as
         ReturnType<typeof createFenceWorkerClient> | undefined,
       queue() {
@@ -205,16 +207,23 @@ export function createFenceLanguageLab(
           const texts = bodies.map(({ from, to }) =>
             view.state.sliceDoc(from, to)
           );
-          function publish(result: Measurement) {
+          function publish(result: Measurement, bytes = 0) {
             if (
               current === generation &&
               !view.state.field(editorFaultSession, false)?.fault
-            )
+            ) {
               slot.result = result;
+              slot.bytes = bytes;
+            }
           }
           if (typeof parser === "function") {
             slot.client ??= createFenceWorkerClient(parser);
-            slot.client.run(texts, publish);
+            slot.client.run(texts, (result, rows) =>
+              publish(
+                result,
+                rows.reduce((n, row) => n + (row?.byteLength ?? 0), 0)
+              )
+            );
           } else publish(measure(texts, parser));
         });
       },
@@ -225,6 +234,7 @@ export function createFenceLanguageLab(
       cancel = undefined;
       slot.client?.cancel(!next);
       slot.result = empty();
+      slot.bytes = 0;
       if (!next) {
         active.delete(slot);
         return;
@@ -261,9 +271,17 @@ export function createFenceLanguageLab(
     }),
     background() {
       if (typeof parser !== "function") return undefined;
-      const total = { live: 0, running: 0, completed: 0, failed: 0, ms: 0 };
-      for (const { client } of active) {
+      const total = {
+        live: 0,
+        running: 0,
+        completed: 0,
+        failed: 0,
+        ms: 0,
+        bytes: 0,
+      };
+      for (const { client, bytes } of active) {
         if (!client) continue;
+        total.bytes += bytes;
         const sample = client.read();
         if (sample.live) total.live++;
         if (sample.state === "解析中") total.running++;

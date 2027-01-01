@@ -266,15 +266,18 @@ test("worker results belong to a view generation, even across same-length edits"
   expect(texts).toEqual([["42"], ["++"]]);
   const deliver = (id: number) =>
     new MessageEvent("message", {
-      data: { id, blocks: 1, units: 2, spans: 1, failures: 0, ms: 12 },
+      data: { id, rows: [new Uint16Array([0, 2, 8])], ms: 12 },
     });
   stale(deliver(1));
   expect(lab.parsed()).toEqual(none);
   expect(lab.background()?.running).toBe(1);
+  expect(lab.background()?.bytes).toBe(0);
   workers[1].onmessage!(deliver(2));
   expect(lab.parsed().units).toBe(2);
   expect(lab.background()?.ms).toBe(12);
+  expect(lab.background()?.bytes).toBe(6);
   view.change(editor("~~~js\n++").state);
+  expect(lab.background()?.bytes).toBe(0);
   queue.tasks.shift()!();
   expect(lab.read().active).toBe(1);
   expect(stopped).toBe(2);

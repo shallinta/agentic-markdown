@@ -1,5 +1,9 @@
 # AGENTS.md
 
+## F-039ap alpha.419 大小不同的后台文档（2027-01-01）
+
+主窗 grace 实验确认跳过放不下的文档后仍可保留较早的小文档。两次重挂最大文档均保留草稿，一次撤销回到保存基线。首次激活时解析未完成，只暂留一篇。F-039aq 接续有总量限制的多篇暂留对照。见 [F-039ap 迭代](docs/iterations/F-039ap-main-cache-mixed-costs.md)。
+
 ## F-039ao alpha.419 主窗多标签缓存淘汰顺序（2027-01-01）
 
 主窗 grace 实验五篇往返两轮，大图出现后各保留最近的两篇后台短文。标签全关后逻辑估算归零，WebContent 常驻内存未同步回落。默认策略未变。下一片 F-039ap 验证不同大小的候选。见 [F-039ao 迭代](docs/iterations/F-039ao-main-cache-rotation.md)。

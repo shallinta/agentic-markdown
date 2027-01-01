@@ -1,0 +1,88 @@
+import { expect, test } from "bun:test";
+
+import {
+  ensureSyntaxTree,
+  syntaxTree,
+  syntaxTreeAvailable,
+} from "@codemirror/language";
+
+import { editorFaultSession, reportEditorFault } from "./editor-fault";
+import { pauseEditorParser, resumeEditorParser } from "./editor-mode";
+import {
+  headingStructureReady,
+  headingStructureSteps,
+} from "./heading-structure";
+import { createParserReuseSample } from "./parser-reuse-sample";
+import { createRawEditorState } from "./raw-buffer";
+
+const text = "# 标题\n\n正文";
+function indexed() {
+  const state = createRawEditorState(text);
+  const steps = headingStructureSteps(state);
+  let step = steps.next();
+  while (!step.done) step = steps.next();
+  return state.update({ effects: headingStructureReady.of(step.value) }).state;
+}
+const empty = { trees: 0, treeHits: 0, indexes: 0, indexHits: 0 };
+
+test("a fault between views invalidates the incoming parse", () => {
+  const probe = createParserReuseSample();
+  const state = indexed();
+  probe.mount(state)(state);
+  reportEditorFault(state.field(editorFaultSession), "parser");
+  probe.mount(state);
+  expect(probe.read()).toEqual(empty);
+});
+
+test("a completed parse context does not make an unpublished prefix eligible", () => {
+  const probe = createParserReuseSample();
+  const state = createRawEditorState("# 文\n\n".repeat(900));
+  const end = probe.mount(state);
+  ensureSyntaxTree(state, state.doc.length, 1000);
+  expect(syntaxTreeAvailable(state)).toBe(true);
+  expect(syntaxTree(state).length).toBeLessThan(state.doc.length);
+  end(state);
+  probe.mount(state);
+  expect(probe.read()).toEqual(empty);
+});
+
+test("compare the last mounted parse, not the original view state or equal text", () => {
+  const probe = createParserReuseSample();
+  const first = indexed();
+  const end = probe.mount(first);
+  const changed = first.update({ changes: { from: 0, insert: "a" } }).state;
+  end(changed);
+  end(first);
+  const another = indexed();
+  probe.mount(another);
+  expect(probe.read()).toEqual(empty);
+  probe.mount(changed);
+  expect(probe.read()).toEqual({ ...empty, trees: 1, treeHits: 1 });
+});
+
+test("retained and rebuilt parses produce distinct hit counts on remount", () => {
+  const probe = createParserReuseSample();
+  const state = indexed();
+  probe.mount(state)(state);
+  const next = state.update({ selection: { anchor: 1 } }).state;
+  probe.mount(next)(next);
+  const before = probe.read();
+  const paused = next.update({ effects: pauseEditorParser(true) }).state;
+  const rebuilt = paused.update({ effects: resumeEditorParser(paused) }).state;
+  probe.mount(rebuilt);
+  expect(before).toEqual({ trees: 1, treeHits: 1, indexes: 1, indexHits: 1 });
+  expect(probe.read()).toEqual({ ...before, trees: 2, indexes: 2 });
+});
+
+test("overlapping views, replaced sessions and paused departures do not invent hits", () => {
+  const probe = createParserReuseSample();
+  const state = indexed();
+  const old = probe.mount(state);
+  const current = probe.mount(state);
+  old(state);
+  current(indexed());
+  const paused = state.update({ effects: pauseEditorParser(true) }).state;
+  probe.mount(state)(paused);
+  probe.mount(state);
+  expect(probe.read()).toEqual(empty);
+});

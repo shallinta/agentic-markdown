@@ -3,6 +3,8 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExter
 import { discardGuard } from "@/client/discard-guard";
 import { createDocumentController, type DocumentEntry, type DocumentOpenReceipt, type DocumentViewState } from "@/client/documents";
 import { isExternalTextTarget } from "@/client/history-target";
+import { MARKDOWN_DERIVED_TOTAL_BUDGET } from "@/client/markdown-cache-cost";
+import { createParserReuseSample } from "@/client/parser-reuse-sample";
 import { moveRealRegionDocument, prepareMainTransferToSecondary, prepareSecondaryReturn, projectRealRegionDocuments, reorderRealRegionDocuments, routeWorkspaceOpenReceipt, type RealRegionAllocation } from "@/client/real-document-region-lab";
 import { resizeSecondaryPaneDivider } from "@/client/secondary-pane-divider";
 import { SECONDARY_MIN_HEIGHT } from "@/client/secondary-pane-height";
@@ -75,8 +77,15 @@ export function RealDocumentRegionLab() {
 
 function RealDocumentRegionViews() {
   const [sharedImageBudget] = useState(() => createSharedEditingImageBudget());
+  const [parserReuse] = useState(() => {
+    const lab = (globalThis as typeof globalThis & {
+      __AGENTIC_MARKDOWN_PERF_LAB__?: { enabled: boolean; parserWorkProbe?: boolean };
+    }).__AGENTIC_MARKDOWN_PERF_LAB__;
+    return lab?.enabled && lab.parserWorkProbe ? createParserReuseSample() : undefined;
+  });
   const [controller] = useState(() => createDocumentController(createNativeDocumentTransport(), discardGuard.ask,
-    undefined, undefined, { activeDocumentInputOnly: true }));
+    undefined, undefined, { activeDocumentInputOnly: true,
+      parserRetentionLabBytes: parserReuse ? MARKDOWN_DERIVED_TOTAL_BUDGET : 0 }));
   const [folders] = useState(() => createFolderWorkspace((request) => {
     if (!electrobun.rpc) return Promise.reject(new Error("RPC unavailable"));
     return electrobun.rpc.request.workspaceRequest(request);
@@ -584,7 +593,7 @@ function RealDocumentRegionViews() {
       <MemoryEditor controller={controller} documentId={documentId}
         frozen={state.frozen || state.busy} passive={activeId !== documentId}
         readLocalImage={readLocalImage} assetEpoch={folderState.assetEpochs?.[handle]} sharedImageBudget={sharedImageBudget}
-        autoFocusOnMount={false} preserveViewportOnSync />
+        parserReuse={parserReuse} autoFocusOnMount={false} preserveViewportOnSync />
     </div>
   );
   const activeStatus = activeId ? controller.getSaveStatus(activeId) : null;
@@ -606,7 +615,7 @@ function RealDocumentRegionViews() {
                 onClick={() => changeHeight(height)}>副区高度 {height}px</button>
             ))}
           </div>
-          <EditorCacheProbe controller={controller} images={sharedImageBudget} buttonClass={buttonClass} />
+          <EditorCacheProbe controller={controller} images={sharedImageBudget} parserReuse={parserReuse} buttonClass={buttonClass} />
         </div>
         <div className="flex flex-wrap gap-2">
           <button type="button" className={buttonClass} disabled={!isCommandEnabled("selectDocument")}

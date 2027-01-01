@@ -1,0 +1,67 @@
+import {
+  language,
+  syntaxTree,
+  syntaxTreeAvailable,
+} from "@codemirror/language";
+import type { EditorState } from "@codemirror/state";
+
+import { editorFaultSession, type EditorFaultSession } from "./editor-fault";
+import { headingStructureState } from "./heading-structure";
+
+function completeTree(state: EditorState) {
+  const tree = syntaxTree(state);
+  // A worker placeholder can span the whole document, and a completed
+  // parse context may still be awaiting publication to the view.
+  return state.facet(language) &&
+    !state.field(editorFaultSession).fault &&
+    tree.type.isTop &&
+    tree.length === state.doc.length &&
+    syntaxTreeAvailable(state, state.doc.length)
+    ? tree
+    : null;
+}
+
+interface Visit {
+  tree?: WeakSet<object>;
+  index?: WeakSet<object>;
+}
+
+// Only compare actual view lifetimes. Neither the session nor the previous
+// parse should stay alive because the experiment wants to measure a hit.
+export function createParserReuseSample() {
+  const visits = new WeakMap<EditorFaultSession, Visit>();
+  const totals = { trees: 0, treeHits: 0, indexes: 0, indexHits: 0 };
+  return {
+    read: () => ({ ...totals }),
+    mount(state: EditorState) {
+      const session = state.field(editorFaultSession);
+      const previous = visits.get(session);
+      if (previous?.tree && !session.fault) {
+        totals.trees++;
+        const tree = completeTree(state);
+        if (tree && previous.tree.has(tree)) totals.treeHits++;
+        if (previous.index) {
+          totals.indexes++;
+          const index = state.field(headingStructureState, false);
+          if (tree && index && previous.index.has(index)) totals.indexHits++;
+        }
+      }
+      const visit: Visit = {};
+      visits.set(session, visit);
+      return (last: EditorState) => {
+        if (visits.get(session) !== visit) return;
+        visits.delete(session);
+        if (last.field(editorFaultSession) !== session) return;
+        const tree = completeTree(last);
+        if (!tree) return;
+        const index = last.field(headingStructureState, false);
+        visits.set(session, {
+          tree: new WeakSet([tree]),
+          index: index ? new WeakSet([index]) : undefined,
+        });
+      };
+    },
+  };
+}
+
+export type ParserReuseSample = ReturnType<typeof createParserReuseSample>;

@@ -49,6 +49,7 @@ import {
 import { listContinuationTransaction } from "@/client/list-continuation";
 import { registerListInputView, routeListInput } from "@/client/list-input";
 import type { ImageTransport } from "@/client/local-images";
+import type { ParserReuseSample } from "@/client/parser-reuse-sample";
 import {
   createRasterPasteIntent,
   type AuthorizeRasterPaste,
@@ -99,6 +100,7 @@ export function MemoryEditor({
   autoFocusOnMount = true,
   preserveViewportOnSync = false,
   sharedImageBudget,
+  parserReuse,
   passive = false,
   checkpointOnScroll = false,
 }: {
@@ -112,6 +114,7 @@ export function MemoryEditor({
   autoFocusOnMount?: boolean;
   preserveViewportOnSync?: boolean;
   sharedImageBudget?: ReturnType<typeof createSharedEditingImageBudget>;
+  parserReuse?: ParserReuseSample;
   passive?: boolean;
   checkpointOnScroll?: boolean;
 }) {
@@ -174,6 +177,7 @@ export function MemoryEditor({
       },
     });
     viewRef.current = view;
+    let recordDeparture = parserReuse?.mount(view.state);
     view.contentDOM.contentEditable = String(
       editorSurfaceEditable(initialState.readOnly, frozen, inputBlocked)
     );
@@ -691,6 +695,7 @@ export function MemoryEditor({
       contentSearch.release();
       releaseQuickFocus();
       registeredSession = nextSession;
+      recordDeparture = parserReuse?.mount(view.state);
       visibleImages?.release();
       visibleImages = registerImages();
       scrollIntent = undefined;
@@ -972,13 +977,14 @@ export function MemoryEditor({
         view.scrollDOM.removeEventListener("pointerdown", scrollbarIntent, true);
       }
       view.scrollDOM.removeEventListener("scroll", onScroll);
+      recordDeparture?.(view.state);
       view.destroy();
       visibleImages?.release();
       viewRef.current = null;
     };
     // A new view only on document switch; transactions preserve its DOM/IME.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [controller, documentId, mountAttempt, checkpointOnScroll, sharedImageBudget]);
+  }, [controller, documentId, mountAttempt, checkpointOnScroll, sharedImageBudget, parserReuse]);
   useLayoutEffect(() => {
     const view = viewRef.current;
     if (!view) return;

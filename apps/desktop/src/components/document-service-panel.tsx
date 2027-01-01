@@ -798,7 +798,7 @@ function ReadingWindowAction({ controller, snapshot, buttonClass }: {
   );
 }
 
-function DocumentTabStrip({ state, controller }: Pick<Workspace, "state" | "controller">) {
+function DocumentTabStrip({ state, controller, parserLab }: Pick<Workspace, "state" | "controller" | "parserLab">) {
   const subscribe = useCallback((listener: () => void) => controller.subscribeRecentTabCandidate(listener), [controller]);
   const candidateId = useSyncExternalStore(subscribe, controller.getRecentTabCandidate);
   const visualTabs = controller.getVisualTabs();
@@ -977,7 +977,11 @@ function DocumentTabStrip({ state, controller }: Pick<Workspace, "state" | "cont
               aria-label={pinned || candidate ? `${name}${pinned ? " · 已固定" : ""}${candidate ? " · 切换候选" : ""}` : undefined}
               title={tab.displayPath ?? tab.fileName}
               className="max-w-48 truncate px-3 py-2 text-sm"
-              onClick={event => { if (!suppressClick.current || event.detail === 0) controller.activateTab(tab.documentId); }}
+              onClick={event => {
+                if (suppressClick.current && event.detail !== 0) return;
+                if (parserLab) parserLab.timing.activate(controller, tab.documentId);
+                else controller.activateTab(tab.documentId);
+              }}
             >
               {name}
             </button>
@@ -1024,11 +1028,11 @@ export function DocumentServicePanel({ workspace }: { workspace: Workspace }) {
       className="flex size-full min-w-0 flex-col gap-3 px-6 pt-16 pb-6"
       aria-label="文档工作区"
     >
-      <DocumentTabStrip state={state} controller={controller} />
+      <DocumentTabStrip state={state} controller={controller} parserLab={workspace.parserLab} />
       {workspace.parserLab && (
         <div className="flex min-w-0 shrink-0 items-center gap-2 text-xs">
           <span>{workspace.parserLab.options.parserRetentionLabBytes ? "保留解析" : "切走暂停"}</span>
-          <EditorCacheProbe controller={controller} parserReuse={workspace.parserLab.sample} buttonClass={buttonClass} />
+          <EditorCacheProbe controller={controller} parserReuse={workspace.parserLab.sample} switchTiming={workspace.parserLab.timing} buttonClass={buttonClass} />
         </div>
       )}
       <div>
@@ -1315,6 +1319,7 @@ export function DocumentServicePanel({ workspace }: { workspace: Workspace }) {
           <div className="relative flex min-h-0 flex-1 flex-col">
             <MemoryEditor
               parserReuse={workspace.parserLab?.sample}
+              switchTiming={workspace.parserLab?.timing}
               readLocalImage={readLocalImage}
               publishRaster={workspace.publishRaster}
               authorizeRaster={workspace.authorizeRaster}

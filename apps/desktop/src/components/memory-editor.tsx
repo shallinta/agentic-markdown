@@ -69,6 +69,7 @@ import {
   isOrdinarySourceSelection,
   routeSourceSelectionKey,
 } from "@/client/source-selection-input";
+import type { TabSwitchTiming } from "@/client/tab-switch-timing";
 import { registerTaskView } from "@/client/task-marker-input";
 import { deferWrappingUpdate } from "@/client/wrapping-measure";
 import { useCommands } from "@/commands";
@@ -101,6 +102,7 @@ export function MemoryEditor({
   preserveViewportOnSync = false,
   sharedImageBudget,
   parserReuse,
+  switchTiming,
   passive = false,
   checkpointOnScroll = false,
 }: {
@@ -115,6 +117,7 @@ export function MemoryEditor({
   preserveViewportOnSync?: boolean;
   sharedImageBudget?: ReturnType<typeof createSharedEditingImageBudget>;
   parserReuse?: ParserReuseSample;
+  switchTiming?: TabSwitchTiming;
   passive?: boolean;
   checkpointOnScroll?: boolean;
 }) {
@@ -922,7 +925,9 @@ export function MemoryEditor({
     };
     view.contentDOM.addEventListener("compositionstart", compositionChanged);
     view.contentDOM.addEventListener("compositionend", compositionChanged);
+    const stopTiming = switchTiming?.mounted(session);
     return () => {
+      stopTiming?.();
       alive = false;
       clearScrollCheckpoint();
       raster.dispose();
@@ -984,7 +989,7 @@ export function MemoryEditor({
     };
     // A new view only on document switch; transactions preserve its DOM/IME.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [controller, documentId, mountAttempt, checkpointOnScroll, sharedImageBudget, parserReuse]);
+  }, [controller, documentId, mountAttempt, checkpointOnScroll, sharedImageBudget, parserReuse, switchTiming]);
   useLayoutEffect(() => {
     const view = viewRef.current;
     if (!view) return;

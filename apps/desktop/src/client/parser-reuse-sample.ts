@@ -8,11 +8,13 @@ import type { EditorState } from "@codemirror/state";
 import { editorFaultSession, type EditorFaultSession } from "./editor-fault";
 import { headingStructureState } from "./heading-structure";
 import { MARKDOWN_DERIVED_TOTAL_BUDGET } from "./markdown-cache-cost";
+import { createTabSwitchTiming } from "./tab-switch-timing";
 
 export function createMainParserLab(mode: unknown) {
   if (mode !== "baseline" && mode !== "retain") return undefined;
   return {
     sample: createParserReuseSample(),
+    timing: createTabSwitchTiming(),
     options: {
       parserRetentionLabBytes:
         mode === "retain" ? MARKDOWN_DERIVED_TOTAL_BUDGET : 0,

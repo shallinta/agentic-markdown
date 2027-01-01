@@ -2,9 +2,11 @@ import { useState } from "react";
 
 import { sampleEditorCaches } from "@/client/editor-cache-snapshot";
 import type { ParserReuseSample } from "@/client/parser-reuse-sample";
+import type { TabSwitchTiming } from "@/client/tab-switch-timing";
 
 type Sample = ReturnType<typeof sampleEditorCaches> & {
   reuse?: ReturnType<ParserReuseSample["read"]>;
+  timing?: ReturnType<TabSwitchTiming["read"]>;
 };
 
 // Keep the result local: sampling must not re-render editors or resize the panes.
@@ -12,11 +14,13 @@ export function EditorCacheProbe({
   controller,
   images,
   parserReuse,
+  switchTiming,
   buttonClass,
 }: {
   controller: Parameters<typeof sampleEditorCaches>[0];
   images?: Parameters<typeof sampleEditorCaches>[1];
   parserReuse?: ParserReuseSample;
+  switchTiming?: TabSwitchTiming;
   buttonClass: string;
 }) {
   const [sample, setSample] = useState<Sample>();
@@ -30,6 +34,7 @@ export function EditorCacheProbe({
           setSample({
             ...sampleEditorCaches(controller, images),
             reuse: parserReuse?.read(),
+            timing: switchTiming?.read(),
           })
         }
       >
@@ -47,6 +52,8 @@ export function EditorCacheProbe({
         {sample &&
           images &&
           ` · 图片保留 ${sample.retainedImageBytes} · 图片展示 ${sample.presentationBytes} · 另计预留 ${sample.reservedImageBytes} · 在途上限 ${sample.inflightLimitBytes}`}
+        {sample?.timing &&
+          ` · 切换毫秒（激活/挂载/帧一/帧二） 完成 ${sample.timing.completed} · 中断 ${sample.timing.interrupted} · 最近 ${sample.timing.recent.map((row) => row.map((ms) => ms.toFixed(1)).join("/")).join(" ")}`}
       </output>
     </div>
   );

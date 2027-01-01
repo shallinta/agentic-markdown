@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 
 import { ensureSyntaxTree } from "@codemirror/language";
+import { StateEffect, type Transaction } from "@codemirror/state";
 import type { DecorationSet } from "@codemirror/view";
 import { classHighlighter, highlightTree } from "@lezer/highlight";
 import { parser } from "@lezer/javascript";
@@ -12,6 +13,7 @@ import {
   safeSourceEffects,
   switchEditorMode,
 } from "./editor-mode";
+import { editorPermissionEffect } from "./editor-view-sync";
 import { boundedFenceRows, fenceColors } from "./fence-colors";
 import { fenceParser } from "./fence-grammar";
 import {
@@ -135,7 +137,7 @@ function mount(
           docChanged: boolean;
           state?: typeof view.state;
           startState?: typeof view.state;
-          transactions?: never[];
+          transactions?: readonly Transaction[];
         }): void;
         destroy(): void;
       };
@@ -147,7 +149,8 @@ function mount(
     change(
       state: typeof view.state,
       viewportChanged = false,
-      focusChanged = false
+      focusChanged = false,
+      transactions: readonly Transaction[] = []
     ) {
       const startState = view.state;
       view.state = state;
@@ -158,7 +161,7 @@ function mount(
         docChanged: !startState.doc.eq(state.doc),
         startState,
         state,
-        transactions: [],
+        transactions,
       });
     },
     visible(show: boolean) {
@@ -353,6 +356,93 @@ function workerLoader(responses: (() => void)[], requests?: string[][]) {
       return worker;
     });
 }
+
+test("shared views keep painted, queued and running code through permission switches", async () => {
+  const { attach, sent, replies, queue } = focusHarness();
+  const first = attach(fence("11") + "\n\n~~~json\n22\n~~~", true);
+  const second = attach("~~~json\n33\n~~~\n\n~~~ts\n44\n~~~");
+  function permission(item: typeof first, readOnly: boolean) {
+    const tr = item.view.state.update({
+      effects: editorPermissionEffect(readOnly),
+    });
+    expect(tr.reconfigured).toBe(true);
+    item.view.hasFocus = !readOnly;
+    item.change(tr.state, false, true, [tr]);
+    expect(item.view.state.readOnly).toBe(readOnly);
+  }
+  await Promise.resolve();
+  replies.shift()!();
+  expect(first.plugin.decorations.size).toBe(1);
+  permission(first, true);
+  permission(second, false);
+  expect(first.plugin.decorations.size).toBe(1);
+  while (replies.length) replies.shift()!();
+  const colors = [first.plugin.decorations, second.plugin.decorations];
+  expect(colors.map((marks) => marks.size)).toEqual([2, 2]);
+  permission(first, false);
+  permission(second, true);
+  expect(first.plugin.decorations).toBe(colors[0]);
+  expect(second.plugin.decorations).toBe(colors[1]);
+  expect(queue.tasks).toHaveLength(0);
+  expect(sent.flat().sort()).toEqual(["11", "22", "33", "44"]);
+  first.destroy();
+  second.destroy();
+});
+
+test("permission switches preserve the initial timer but not edited, hidden or reconfigured code", async () => {
+  for (const cause of ["edit", "source", "mixed", "viewport", "fault"]) {
+    const queue = controlled();
+    const replies: (() => void)[] = [];
+    const sent: string[][] = [];
+    const [plugin] = createEditingFenceHighlighting(
+      workerLoader(replies, sent),
+      queue.defer,
+      { waitingPerModule: 1 }
+    );
+    const view = {
+      ...editor(fence("11")),
+      update(transactions: unknown[]) {
+        expect(transactions).toEqual([]);
+      },
+    };
+    const item = mount({ plugin }, view);
+    const initial = view.state.update({
+      effects: editorPermissionEffect(true),
+    });
+    item.change(initial.state, false, false, [initial]);
+    expect(queue.tasks).toHaveLength(1);
+    expect(queue.cancelled()).toBe(0);
+    queue.tasks.shift()!();
+    await Promise.resolve();
+    replies.shift()!();
+    expect(item.plugin.decorations.size).toBe(1);
+    if (cause === "viewport") view.visibleRanges = [];
+    if (cause === "fault")
+      view.state.field(editorFaultSession).fault = "parser";
+    const tr = view.state.update(
+      { effects: editorPermissionEffect(false) },
+      cause === "edit"
+        ? { changes: { from: 6, to: 8, insert: "22" } }
+        : cause === "source"
+          ? { effects: switchEditorMode("source") }
+          : cause === "mixed"
+            ? { effects: StateEffect.appendConfig.of([]) }
+            : {}
+    );
+    item.change(tr.state, cause === "viewport", false, [tr]);
+    expect(item.plugin.decorations.size).toBe(0);
+    while (queue.tasks.length) queue.tasks.shift()!();
+    while (replies.length) replies.shift()!();
+    expect(sent.flat()).toEqual(
+      cause === "edit"
+        ? ["11", "22"]
+        : cause === "mixed"
+          ? ["11", "11"]
+          : ["11"]
+    );
+    item.destroy();
+  }
+});
 
 test("region sample counts one worker per grammar across editors and snapshots releases", async () => {
   const queue = controlled();

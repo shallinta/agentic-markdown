@@ -13,6 +13,7 @@ import {
 import { asyncMarkdownSession } from "./async-markdown";
 import { editorFaultSession } from "./editor-fault";
 import { getEditorMode, isSafeSource } from "./editor-mode-state";
+import { onlyEditorPermissionChanged } from "./editor-view-sync";
 import { createFenceModules, type FenceWorkerLoader } from "./fence-batches";
 import { boundedFenceRows, fenceColors, fenceColorTheme } from "./fence-colors";
 import {
@@ -465,7 +466,11 @@ function createFenceSession(
             update.docChanged ||
             getEditorMode(update.startState) !== getEditorMode(update.state) ||
             foldedRanges(update.startState) !== foldedRanges(update.state) ||
-            update.transactions.some((tr) => tr.reconfigured) ||
+            update.transactions.some(
+              (tr) =>
+                tr.reconfigured &&
+                !(modules?.shared && onlyEditorPermissionChanged(tr))
+            ) ||
             syntaxTree(update.startState) !== syntaxTree(update.state) ||
             update.state.field(editorFaultSession, false)?.fault;
           const focusChanged = modules?.shared && update.focusChanged;

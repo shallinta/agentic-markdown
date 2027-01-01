@@ -3,12 +3,26 @@ import { EditorView } from "@codemirror/view";
 
 import { writePermission } from "./raw-buffer";
 
+// Only recognize the exact effects issued here. The public CodeMirror
+// reconfiguration flag also covers changes to language and presentation.
+const permissionEffects = new WeakSet<object>();
+
 export function editorPermissionEffect(readOnly: boolean) {
-  return writePermission.reconfigure([
+  const effect = writePermission.reconfigure([
     EditorState.readOnly.of(readOnly),
     EditorView.editable.of(!readOnly),
     EditorView.contentAttributes.of({ tabindex: "0" }),
   ]);
+  permissionEffects.add(effect);
+  return effect;
+}
+
+export function onlyEditorPermissionChanged(transaction: Transaction) {
+  return (
+    !transaction.docChanged &&
+    transaction.effects.length === 1 &&
+    permissionEffects.has(transaction.effects[0])
+  );
 }
 
 /** Only the controller's accepted state may become the initial view state. */

@@ -1,0 +1,163 @@
+{
+  "version": "0.1.0-alpha.400",
+  "build": "3bt700aiimmmd",
+  "bun": "1.4.0",
+  "budget": 1048576,
+  "samples": [
+    {
+      "count": 1,
+      "restoredBackgroundBytes": 0,
+      "peakSingle": 962304,
+      "one": {
+        "active": 962304,
+        "otherVisible": 0,
+        "background": 0,
+        "total": 962304,
+        "excess": 0,
+        "pinnedExcess": 0
+      },
+      "split": {}
+    },
+    {
+      "count": 5,
+      "restoredBackgroundBytes": 0,
+      "peakSingle": 962304,
+      "one": {
+        "active": 962304,
+        "otherVisible": 0,
+        "background": 0,
+        "total": 962304,
+        "excess": 0,
+        "pinnedExcess": 0
+      },
+      "split": {
+        "twoLong": {
+          "active": 962304,
+          "otherVisible": 962304,
+          "background": 0,
+          "total": 1924608,
+          "excess": 876032,
+          "pinnedExcess": 876032
+        },
+        "three": {
+          "active": 50800,
+          "otherVisible": 1924608,
+          "background": 0,
+          "total": 1975408,
+          "excess": 926832,
+          "pinnedExcess": 926832
+        },
+        "refocused": {
+          "active": 962304,
+          "otherVisible": 1013104,
+          "background": 0,
+          "total": 1975408,
+          "excess": 926832,
+          "pinnedExcess": 926832
+        },
+        "reduced": {
+          "active": 962304,
+          "otherVisible": 50800,
+          "background": 0,
+          "total": 1013104,
+          "excess": 0,
+          "pinnedExcess": 0
+        }
+      }
+    },
+    {
+      "count": 20,
+      "restoredBackgroundBytes": 0,
+      "peakSingle": 962304,
+      "one": {
+        "active": 962304,
+        "otherVisible": 0,
+        "background": 0,
+        "total": 962304,
+        "excess": 0,
+        "pinnedExcess": 0
+      },
+      "split": {
+        "twoLong": {
+          "active": 962304,
+          "otherVisible": 962304,
+          "background": 0,
+          "total": 1924608,
+          "excess": 876032,
+          "pinnedExcess": 876032
+        },
+        "three": {
+          "active": 50800,
+          "otherVisible": 1924608,
+          "background": 0,
+          "total": 1975408,
+          "excess": 926832,
+          "pinnedExcess": 926832
+        },
+        "refocused": {
+          "active": 962304,
+          "otherVisible": 1013104,
+          "background": 0,
+          "total": 1975408,
+          "excess": 926832,
+          "pinnedExcess": 926832
+        },
+        "reduced": {
+          "active": 962304,
+          "otherVisible": 50800,
+          "background": 0,
+          "total": 1013104,
+          "excess": 0,
+          "pinnedExcess": 0
+        }
+      }
+    },
+    {
+      "count": 50,
+      "restoredBackgroundBytes": 0,
+      "peakSingle": 962304,
+      "one": {
+        "active": 962304,
+        "otherVisible": 0,
+        "background": 0,
+        "total": 962304,
+        "excess": 0,
+        "pinnedExcess": 0
+      },
+      "split": {
+        "twoLong": {
+          "active": 962304,
+          "otherVisible": 962304,
+          "background": 0,
+          "total": 1924608,
+          "excess": 876032,
+          "pinnedExcess": 876032
+        },
+        "three": {
+          "active": 50800,
+          "otherVisible": 1924608,
+          "background": 0,
+          "total": 1975408,
+          "excess": 926832,
+          "pinnedExcess": 926832
+        },
+        "refocused": {
+          "active": 962304,
+          "otherVisible": 1013104,
+          "background": 0,
+          "total": 1975408,
+          "excess": 926832,
+          "pinnedExcess": 926832
+        },
+        "reduced": {
+          "active": 962304,
+          "otherVisible": 50800,
+          "background": 0,
+          "total": 1013104,
+          "excess": 0,
+          "pinnedExcess": 0
+        }
+      }
+    }
+  ]
+}

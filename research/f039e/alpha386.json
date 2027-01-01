@@ -1,0 +1,25 @@
+{
+  "version": "0.1.0-alpha.386",
+  "build": "2ehc19bmykgo3",
+  "bun": "1.4.0",
+  "budget": 25165824,
+  "combined": 27400784,
+  "full": 24391200,
+  "refilled": 23206480,
+  "onlyB": 3009584,
+  "retry": "ABB",
+  "reuse": "BA",
+  "reopen": "AA",
+  "separate": "ATBB",
+  "batched": "ATBB",
+  "smaller": "ATBB",
+  "changedWidth": 64,
+  "closed": {
+    "entries": 0,
+    "retained": 0,
+    "presentation": 0,
+    "inflight": 0,
+    "running": false,
+    "routes": 0
+  }
+}

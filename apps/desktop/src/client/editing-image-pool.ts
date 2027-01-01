@@ -31,7 +31,11 @@ interface Entry {
  * transport retains its slot until finally, including across asset epochs. */
 export function createEditingImagePool(
   handle: string,
-  transport: ImageTransport
+  transport: ImageTransport,
+  scheduleRetry = (run: () => void) => {
+    const timer = setTimeout(run, 120);
+    return () => clearTimeout(timer);
+  }
 ) {
   let epoch = 0,
     disposed = false,
@@ -41,8 +45,13 @@ export function createEditingImagePool(
     inflight = 0;
   const entries = new Map<string, Entry>();
   const pending = new Set<Entry>(),
-    budgetBlocked = new Set<Entry>(),
+    budgetBlocked = new Map<Entry, { cost: number; release: number }>(),
     displayBlocked = new Set<Entry>();
+  // A rejected result can shrink on disk. Use its old size as a hint for
+  // immediate admission, never as a permanent reason to skip a fresh read.
+  let deferred = new Set<Entry>();
+  let release = 0;
+  let cancelRetry: (() => void) | undefined;
   let dequeued = 0,
     capacityVisited = 0,
     capacityQueued = false;
@@ -73,22 +82,54 @@ export function createEditingImagePool(
       }
     }
   }
+  function forgetRetry(entry: Entry) {
+    budgetBlocked.delete(entry);
+    if (deferred.delete(entry) && !deferred.size) {
+      cancelRetry?.();
+      cancelRetry = undefined;
+      deferred = new Set();
+    }
+  }
+  function retry(entry: Entry) {
+    entry.status = "waiting";
+    pending.add(entry);
+  }
   function capacity() {
+    release++;
     if (capacityQueued) return;
     capacityQueued = true;
     queueMicrotask(() => {
       capacityQueued = false;
       if (disposed) return;
-      for (const entry of budgetBlocked) {
-        capacityVisited++;
-        entry.status = "waiting";
-        pending.add(entry);
-      }
-      budgetBlocked.clear();
       // Snapshot because display may remove/re-add the still blocked entry.
       for (const entry of [...displayBlocked]) {
         capacityVisited++;
         display(entry);
+      }
+      for (const [entry, rejection] of budgetBlocked) {
+        capacityVisited++;
+        // A pending response may have already observed this release before
+        // this microtask ran. Only retry after *another* real release.
+        if (rejection.release === release) continue;
+        if (retained + presentation + rejection.cost <= MAX_IMAGE_CACHE_BYTES) {
+          forgetRetry(entry);
+          retry(entry);
+        } else deferred.add(entry);
+      }
+      if (deferred.size && !cancelRetry) {
+        // One trailing check per burst, without postponing it on every release.
+        // Entries blocked after the release do not belong to this batch.
+        const batch = deferred;
+        cancelRetry = scheduleRetry(() => {
+          if (batch !== deferred) return;
+          deferred = new Set();
+          cancelRetry = undefined;
+          for (const entry of batch) {
+            budgetBlocked.delete(entry);
+            retry(entry);
+          }
+          pump();
+        });
       }
       pump();
     });
@@ -115,7 +156,7 @@ export function createEditingImagePool(
       const cost = value.data.length * 2 + value.width * value.height * 4;
       if (retained + presentation + cost > MAX_IMAGE_CACHE_BYTES) {
         entry.status = "budget";
-        budgetBlocked.add(entry);
+        budgetBlocked.set(entry, { cost, release });
         for (const lease of entry.leases) publish(lease, { status: "budget" });
         return;
       }
@@ -175,6 +216,9 @@ export function createEditingImagePool(
     entries.clear();
     pending.clear();
     budgetBlocked.clear();
+    cancelRetry?.();
+    cancelRetry = undefined;
+    deferred = new Set();
     displayBlocked.clear();
     retained = presentation = 0;
     invalidating = false;
@@ -228,7 +272,7 @@ export function createEditingImagePool(
             lease.bytes = 0;
             if (!entry.leases.size) {
               pending.delete(entry);
-              budgetBlocked.delete(entry);
+              forgetRetry(entry);
               displayBlocked.delete(entry);
               if (entries.get(key) === entry) entries.delete(key);
               retained -= entry.cost;

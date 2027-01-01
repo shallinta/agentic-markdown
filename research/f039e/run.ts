@@ -104,7 +104,13 @@ async function measure() {
       });
     });
   }
-  const shared = sharedImages(transport);
+  // Hold only the short-release timer for the two reproducible burst runs.
+  // The changed-file case below exercises the actual timer.
+  const timers = new Set<() => void>();
+  const shared = sharedImages(transport, (run) => {
+    timers.add(run);
+    return () => timers.delete(run);
+  });
   function usage() {
     const state = shared.diagnostics();
     assert.equal(state.routes, state.entries);
@@ -132,6 +138,7 @@ async function measure() {
   }
   async function empty() {
     await flush();
+    assert.equal(timers.size, 0);
     assert.deepEqual(shared.diagnostics(), {
       entries: 0,
       routes: 0,
@@ -268,19 +275,20 @@ async function measure() {
       item.release();
       if (!batched) {
         await flush();
-        await deliver("B");
+        assert.equal(pending.length, 0);
+        assert.equal(timers.size, 1);
         assert.equal(waiting.getSnapshot().status, "budget");
       }
     }
-    if (batched) {
-      await flush();
-      await deliver("B");
-    }
+    if (batched) await flush();
+    assert.equal(pending.length, 0);
+    assert.equal(timers.size, 1);
     assert.equal(waiting.getSnapshot().status, "budget");
     assert.equal(ready(extras[3]).width, 16);
     assert(visible.every((item) => ready(item).width === 1024));
     visible[0].release();
     await flush();
+    assert.equal(timers.size, 0);
     await deliver("B");
     assert.equal(ready(waiting).width, 512);
     x.close();
@@ -290,8 +298,46 @@ async function measure() {
   }
   const separate = await pressure(false);
   const batched = await pressure(true);
-  assert.equal(separate, "ATBBBBB");
-  assert.equal(batched, "ATBBB");
+  assert.equal(separate, "ATBB");
+  assert.equal(batched, "ATBB");
+
+  // No asset epoch change or large release: the file is now smaller on disk.
+  const real = sharedImages(transport);
+  const x = real.attach(first),
+    y = real.attach(tiny),
+    z = real.attach(second);
+  const keep = four(x);
+  const extra = acquire(y);
+  const changed = acquire(z);
+  async function finishReal() {
+    const job = pending.shift();
+    assert(job);
+    await job();
+    await flush();
+  }
+  await finishReal();
+  await finishReal();
+  await finishReal();
+  assert.equal(changed.getSnapshot().status, "budget");
+  const path = join(root, "second", "a.png");
+  await copyFile(icon("64x64"), path);
+  extra.release();
+  await flush();
+  assert.equal(pending.length, 0);
+  for (let n = 0; !pending.length && n < 200; n++) await Bun.sleep(10);
+  await finishReal();
+  const changedWidth = ready(changed).width;
+  assert.equal(changedWidth, 64);
+  assert.equal(ready(changed).data, (await readFile(path)).toString("base64"));
+  assert(keep.every((item) => ready(item).width === 1024));
+  x.close();
+  y.close();
+  z.close();
+  await flush();
+  assert.deepEqual(real.diagnostics(), shared.diagnostics());
+  const smaller = await empty();
+  assert.equal(smaller, "ATBB");
+  await copyFile(icon("512x512"), path);
 
   const throwing = shared.attach(second);
   const failing = acquire(throwing, "a.png", () => {
@@ -313,6 +359,8 @@ async function measure() {
     reopen,
     separate,
     batched,
+    smaller,
+    changedWidth,
     closed: shared.diagnostics(),
   };
 }

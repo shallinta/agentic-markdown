@@ -38,14 +38,15 @@ test("throwing synchronous revocation still clears accounting and invalidation g
     pool.dispose();
   }
 });
-function fixture() {
+function fixture(schedule?: Parameters<typeof createEditingImagePool>[2]) {
   const calls: {
     request: LocalImageRequest;
     resolve: (value: unknown) => void;
   }[] = [];
   const pool = createEditingImagePool(
     "00000000-0000-0000-0000-000000000000",
-    (request) => new Promise((resolve) => calls.push({ request, resolve }))
+    (request) => new Promise((resolve) => calls.push({ request, resolve })),
+    schedule
   );
   const finish = (index: number, width = 1, height = 1) =>
     calls[index].resolve({
@@ -160,6 +161,136 @@ test("budget retry only follows real capacity release; new lease inherits blocke
   await flush();
   expect(blocked.getSnapshot().status).toBe("budget");
 });
+test("a late budget rejection already sees space freed before its continuation", async () => {
+  const tasks: (() => void)[] = [];
+  const f = fixture((run) => {
+    tasks.push(run);
+    return () => undefined;
+  });
+  const acquire = (key: string) => f.pool.acquire(key, () => undefined)!;
+  acquire("large.png");
+  f.finish(0, 1500, 1500);
+  await flush();
+  const first = acquire("tiny.png"),
+    second = acquire("tiny.png");
+  f.finish(1, 16, 16);
+  await flush();
+  const blocked = acquire("blocked.png");
+  f.finish(2, 1500, 1500);
+  first.release();
+  await flush();
+  expect(blocked.getSnapshot().status).toBe("budget");
+  expect(tasks).toHaveLength(0);
+  second.release();
+  await flush();
+  expect(tasks).toHaveLength(1);
+  f.pool.dispose();
+});
+
+async function pressure() {
+  const tasks: { run: () => void; cancelled: boolean }[] = [];
+  const f = fixture((run) => {
+    const task = { run, cancelled: false };
+    tasks.push(task);
+    return () => {
+      task.cancelled = true;
+    };
+  });
+  const acquire = (key: string) => f.pool.acquire(key, () => undefined)!;
+  const large = acquire("large.png");
+  f.finish(0, 1500, 1500);
+  await flush();
+  const tiny = Array.from({ length: 4 }, () => acquire("tiny.png"));
+  f.finish(1, 16, 16);
+  await flush();
+  const blocked = acquire("blocked.png");
+  f.finish(2, 1500, 1500);
+  await flush();
+  expect(blocked.getSnapshot().status).toBe("budget");
+  tiny[0].release();
+  await flush();
+  expect(tasks).toHaveLength(1);
+  expect(f.calls).toHaveLength(3);
+  return { ...f, acquire, large, tiny, blocked, tasks };
+}
+
+test("small releases share a deadline and a smaller replacement can display", async () => {
+  const f = await pressure();
+  for (const item of f.tiny.slice(1)) {
+    item.release();
+    await flush();
+    expect(f.tasks).toHaveLength(1);
+    expect(f.calls).toHaveLength(3);
+  }
+  expect(f.tasks[0].cancelled).toBe(false);
+  f.tasks[0].run();
+  expect(f.calls[3].request.reference).toBe("blocked.png");
+  f.finish(3, 64, 64);
+  await flush();
+  expect(f.blocked.getSnapshot().status).toBe("ready");
+  expect(f.large.getSnapshot().status).toBe("ready");
+  f.pool.dispose();
+});
+
+test("sufficient room promotes a waiting retry and cancels its timer", async () => {
+  const f = await pressure();
+  f.large.release();
+  await flush();
+  expect(f.tasks[0].cancelled).toBe(true);
+  expect(f.calls).toHaveLength(4);
+  f.finish(3, 1500, 1500);
+  await flush();
+  f.tasks[0].run();
+  expect(f.calls).toHaveLength(4);
+  expect(f.blocked.getSnapshot().status).toBe("ready");
+  f.pool.dispose();
+});
+
+test("delayed checks exclude later rejections and never poll on their own", async () => {
+  const f = await pressure();
+  const later = f.acquire("later.png");
+  f.finish(3, 1500, 1500);
+  await flush();
+  f.tasks[0].run();
+  f.finish(4, 1500, 1500);
+  await flush();
+  expect(f.calls[4].request.reference).toBe("blocked.png");
+  expect(f.calls).toHaveLength(5);
+  expect(later.getSnapshot().status).toBe("budget");
+  expect(f.tasks).toHaveLength(1);
+  f.tiny[1].release();
+  await flush();
+  expect(f.tasks).toHaveLength(2);
+  later.release();
+  expect(f.tasks[1].cancelled).toBe(false);
+  f.tasks[1].run();
+  expect(f.calls[5].request.reference).toBe("blocked.png");
+  f.finish(5, 16, 16);
+  await flush();
+  expect(f.blocked.getSnapshot().status).toBe("ready");
+  f.pool.dispose();
+});
+
+test("cancelled retry cannot read after last release, invalidation or disposal", async () => {
+  for (const action of ["release", "invalidate", "dispose"] as const) {
+    const f = await pressure();
+    if (action === "release") f.blocked.release();
+    else f.pool[action]();
+    expect(f.tasks[0].cancelled).toBe(true);
+    expect(f.blocked.getSnapshot().status).toBe("released");
+    if (action !== "dispose") {
+      const replacement = f.acquire("blocked.png");
+      f.finish(3, 1, 1);
+      await flush();
+      expect(replacement.getSnapshot().status).toBe("ready");
+    }
+    f.tasks[0].run();
+    await flush();
+    expect(f.calls).toHaveLength(action === "dispose" ? 3 : 4);
+    f.pool.dispose();
+  }
+});
+
 test("synchronous transport failures drain without recursion or retry loops", async () => {
   let firstResolve: (value: unknown) => void = () => undefined,
     calls = 0;

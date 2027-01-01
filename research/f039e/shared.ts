@@ -7,13 +7,20 @@ import { localImageReference } from "../../apps/desktop/src/shared/local-images"
 
 // Only the pool sees the synthetic key. The service always gets the real handle
 // and original spelling. A new scope represents a fresh document/asset epoch.
-export function sharedImages(read: ImageTransport) {
+export function sharedImages(
+  read: ImageTransport,
+  scheduleRetry?: Parameters<typeof createEditingImagePool>[2]
+) {
   const routes = new Map<string, { handle: string; reference: string }>();
-  const pool = createEditingImagePool("", (request) => {
-    const route = routes.get(request.reference);
-    if (!route) throw Error("Missing image route");
-    return read({ ...request, ...route });
-  });
+  const pool = createEditingImagePool(
+    "",
+    (request) => {
+      const route = routes.get(request.reference);
+      if (!route) throw Error("Missing image route");
+      return read({ ...request, ...route });
+    },
+    scheduleRetry
+  );
 
   function attach(handle: string) {
     let closed = false;

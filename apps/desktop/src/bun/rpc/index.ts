@@ -49,6 +49,7 @@ export interface MainWindowRPCDependencies {
   mainTabCheckpoint?: (input: unknown) => Promise<import("../../shared/main-tab-checkpoint").MainTabCheckpointResponse>;
   workspaceRootRoster?: (input: unknown) => Promise<import("../../shared/root-roster").RootRosterResponse>;
   workspaceExpansion?: (input: unknown) => Promise<WorkspaceExpansionResponse>;
+  fenceNumbers?: MainWindowRPCDependencies["sourceWrapping"];
   sourceWrapping?: {
     get(): Promise<boolean>;
     set(enabled: boolean): Promise<void>;
@@ -77,6 +78,7 @@ export function createMainWindowRPC({
   workspaceExpansion,
   sidebar,
   sourceWrapping,
+  fenceNumbers,
   workspace,
   searchLab,
   contentSearch,
@@ -130,6 +132,26 @@ export function createMainWindowRPC({
                 ok: false as const,
                 error: "INVALID_REQUEST" as const,
               }),
+        getFenceNumbers: async (request) => {
+          if (!fenceNumbers || !request || typeof request !== "object" ||
+              Array.isArray(request) || Object.keys(request).length)
+            return { ok: false };
+          try {
+            return { ok: true, enabled: await fenceNumbers.get() };
+          } catch {
+            return { ok: false };
+          }
+        },
+        setFenceNumbers: async (request) => {
+          if (!fenceNumbers || !isSourceWrappingRequest(request)) return { ok: false };
+          const { enabled } = request;
+          try {
+            await fenceNumbers.set(enabled);
+            return { ok: true, enabled };
+          } catch {
+            return { ok: false };
+          }
+        },
         getSourceWrapping: async (request) => {
           if (
             !sourceWrapping ||

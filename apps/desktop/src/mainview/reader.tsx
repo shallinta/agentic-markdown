@@ -21,7 +21,7 @@ import {
   commonmarkContent,
   isControlledReadingElement,
 } from "../security/commonmark-content";
-import { decodeReaderSnapshotDelivery, READER_SNAPSHOT_EVENT } from "../shared/reader-snapshot";
+import { decodeReaderSnapshotDelivery, READER_FENCE_NUMBERS_EVENT, READER_SNAPSHOT_EVENT } from "../shared/reader-snapshot";
 
 import { ReaderFind } from "./reader-find";
 
@@ -260,10 +260,10 @@ function renderReadingContent(root: Root, source: typeof fixture, label: string,
         bindFences={current && searchRegistry && folds && headingProjection?.blocks.some(block => block.codeFoldable)
           ? element => {
             const colors = bindReaderFences(element, source.text, result.tree, searchRegistry, folds, current);
-            const numbers = readProperty(window, "__AGENTIC_MARKDOWN_FENCE_NUMBERS_LAB__") === true
-              ? bindReaderFenceNumbers(element, source.text, result.tree, searchRegistry, folds, current)
-              : undefined;
-            return () => { numbers?.(); colors?.(); };
+            const release = followFenceNumbers(() =>
+              bindReaderFenceNumbers(element, source.text, result.tree, searchRegistry, folds, current)
+            );
+            return () => { release(); colors?.(); };
           }
           : undefined}
         folds={headingProjection?.sections.length || headingProjection?.blocks.some((block) => block.codeFoldable) ? folds : undefined}
@@ -272,7 +272,37 @@ function renderReadingContent(root: Root, source: typeof fixture, label: string,
   });
 }
 
+// A preference can arrive before the snapshot or while its worker parses.
+let numbersEnabled = false;
+let refreshNumbers: (() => void) | undefined;
+function followFenceNumbers(bind: () => (() => void) | undefined) {
+  let remove: (() => void) | undefined;
+  const refresh = () => {
+    if (numbersEnabled) remove ??= bind();
+    else {
+      remove?.();
+      remove = undefined;
+    }
+  };
+  refreshNumbers = refresh;
+  refresh();
+  return () => {
+    if (refreshNumbers === refresh) refreshNumbers = undefined;
+    remove?.();
+  };
+}
+
 function waitForSnapshot(root: Root) {
+  const update = (event: Event) => {
+    if (!(event instanceof CustomEvent) || typeof event.detail !== "boolean") return;
+    numbersEnabled = event.detail;
+    refreshNumbers?.();
+  };
+  window.addEventListener(READER_FENCE_NUMBERS_EVENT, update);
+  window.addEventListener("pagehide", () => {
+    window.removeEventListener(READER_FENCE_NUMBERS_EVENT, update);
+    refreshNumbers = undefined;
+  }, { once: true });
   const removeReceiver = () => {
     window.clearTimeout(timer);
     window.removeEventListener(READER_SNAPSHOT_EVENT, receive);

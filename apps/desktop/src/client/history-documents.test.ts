@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 
 import { isolateHistory } from "@codemirror/commands";
+import { syntaxTree } from "@codemirror/language";
 import { EditorSelection } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 
@@ -15,6 +16,7 @@ import { analyzeTextFidelity } from "../shared/text-fidelity";
 import { createDocumentController, type DocumentTransport } from "./documents";
 import { getSourceWrapping } from "./editor-mode";
 import { syncCurrentEditorState } from "./editor-view-sync";
+import { fenceLineNumbers } from "./fence-line-numbers";
 import {listContinuationTransaction} from "./list-continuation";
 import { rawText } from "./raw-buffer";
 import { savedReply } from "./save-test-helper";
@@ -180,6 +182,41 @@ test("view synchronization adopts latest owner state and ignores released docume
   expect(replacements).toBe(1);
 });
 
+test("fence preference preserves parser, history and document, defers IME and leaves source mode alone", async () => {
+  const { a, b, controller: c, edit, openB } = await setup();
+  edit("~~~js\n1\n~~~");
+  const before = c.getEditor(a.documentId)!;
+  expect(before.state.facet(fenceLineNumbers)).toBe(false);
+  let composing = true;
+  const interaction = c.registerEditorInteraction(a.documentId, () => !composing);
+  c.setDisplayPreferences(true, true);
+  expect(c.getEditor(a.documentId)!.state).toBe(before.state);
+  composing = false;
+  interaction.notify();
+  const changed = c.getEditor(a.documentId)!;
+  expect(changed.state.facet(fenceLineNumbers)).toBe(true);
+  expect(changed.state.doc).toBe(before.state.doc);
+  expect(changed.state.selection).toBe(before.state.selection);
+  expect(changed.revision).toBe(before.revision);
+  expect(syntaxTree(changed.state)).toBe(syntaxTree(before.state));
+  interaction.release();
+  await openB();
+  expect(c.getEditor(b.documentId)!.state.facet(fenceLineNumbers)).toBe(true);
+  c.toggleSourceMode();
+  const source = c.getEditor(b.documentId)!.state;
+  c.setDisplayPreferences(true, false);
+  expect(c.getEditor(b.documentId)!.state).toBe(source);
+  c.toggleSourceMode();
+  expect(c.getEditor(b.documentId)!.state.facet(fenceLineNumbers)).toBe(false);
+  expect(c.getEditor(a.documentId)!.state.facet(fenceLineNumbers)).toBe(true);
+  c.activateTab(a.documentId);
+  c.setDisplayPreferences(true, false);
+  expect(c.getEditor(a.documentId)!.state.facet(fenceLineNumbers)).toBe(false);
+  expect(c.runHistory("undo")).toBe(true);
+  expect(c.getEditor(a.documentId)!.state.field(rawText)).toBe(a.text);
+  c.dispose();
+});
+
 test("global source wrap updates existing and new documents without text revision or history changes", async () => {
   const { a, b, controller: c, edit, openB } = await setup();
   c.toggleSourceMode();
@@ -231,27 +268,27 @@ test("wrapping defers hidden cache and fences measured callbacks against tab, st
   const bBefore = c.getEditor(b.documentId)!.state;
   expect(scheduled).toBe(1);
   expect(getSourceWrapping(c.getEditor(a.documentId)!.state)).toBe(true);
-  expect(c.applySourceWrapping(b.documentId, bBefore)).toBe(true);
+  expect(c.applyDisplayPreferences(b.documentId, bBefore)).toBe(true);
   c.activateTab(a.documentId);
   c.setSourceWrapping(false); // The mounted view asks for the latest desired value.
   const aBefore = c.getEditor(a.documentId)!.state;
   expect(scheduled).toBe(2);
-  expect(c.applySourceWrapping(b.documentId, bBefore)).toBe(false);
+  expect(c.applyDisplayPreferences(b.documentId, bBefore)).toBe(false);
   edit("changed after measurement");
-  expect(c.applySourceWrapping(a.documentId, aBefore)).toBe(false);
+  expect(c.applyDisplayPreferences(a.documentId, aBefore)).toBe(false);
   const latest = c.getEditor(a.documentId)!.state;
   c.registerEditorInteraction(c.getSnapshot().snapshot!.documentId, () => false);
-  expect(c.applySourceWrapping(a.documentId, latest)).toBe(false);
+  expect(c.applyDisplayPreferences(a.documentId, latest)).toBe(false);
   c.registerEditorInteraction(c.getSnapshot().snapshot!.documentId, () => true);
   c.beginDiscard();
-  expect(c.applySourceWrapping(a.documentId, latest)).toBe(false);
+  expect(c.applyDisplayPreferences(a.documentId, latest)).toBe(false);
   c.endDiscard();
-  expect(c.applySourceWrapping(a.documentId, latest)).toBe(true);
+  expect(c.applyDisplayPreferences(a.documentId, latest)).toBe(true);
   expect(getSourceWrapping(c.getEditor(a.documentId)!.state)).toBe(false);
   c.setSourceWrapping(true);
   const last = c.getEditor(a.documentId)!.state;
   c.dispose();
-  expect(c.applySourceWrapping(a.documentId, last)).toBe(false);
+  expect(c.applyDisplayPreferences(a.documentId, last)).toBe(false);
 });
 test("list input target fences write permission, focus, IME, freezing and lifecycle",async()=>{
  const {a,controller:c,transport,openB}=await setup();

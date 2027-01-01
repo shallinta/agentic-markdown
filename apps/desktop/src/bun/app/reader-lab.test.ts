@@ -160,6 +160,49 @@ function snapshotFixture(
   };
 }
 
+test("fence numbers use the latest value at delivery and never follow a navigated or closed child", async () => {
+  const f = snapshotFixture();
+  f.ready();
+  const pending = f.open();
+  f.captured.resolve({ ok: true, base64: "5Lit", current: () => true });
+  await f.registered.promise;
+  f.lab.setFenceNumbers(true);
+  f.lab.setFenceNumbers(false);
+  f.lab.setFenceNumbers(true);
+  expect(f.child.scripts).toEqual([]);
+  f.dom();
+  expect(await pending).toEqual({ ok: true, submitted: true });
+  expect(f.child.scripts).toHaveLength(1);
+  expect(f.child.scripts[0]).toBe(readerSnapshotDeliveryScript("5Lit") +
+    'window.dispatchEvent(new CustomEvent("agentic-markdown:fence-numbers",{detail:true}));');
+  f.lab.setFenceNumbers(false);
+  expect(f.child.scripts[1]).toContain("detail:false");
+  f.child.webEvent("did-commit-navigation");
+  f.lab.setFenceNumbers(true);
+  f.emit("close");
+  f.lab.setFenceNumbers(false);
+  expect(f.child.scripts).toHaveLength(2);
+});
+
+test("navigation inside initial script delivery cannot show a stale reader or receive another script", async () => {
+  const f = snapshotFixture();
+  f.ready();
+  f.lab.setFenceNumbers(true);
+  const pending = f.open();
+  f.captured.resolve({ ok: true, base64: "5Lit", current: () => true });
+  await f.registered.promise;
+  const run = f.child.webview.executeJavascript;
+  f.child.webview.executeJavascript = script => {
+    run(script);
+    f.child.webEvent("did-commit-navigation");
+  };
+  f.dom();
+  expect(await pending).toEqual({ ok: false, error: "CANCELLED" });
+  f.lab.setFenceNumbers(false);
+  expect(f.child.scripts).toHaveLength(1);
+  expect(f.calls).not.toContain("show");
+});
+
 test("snapshot route binds the packaged main, one child, one exact ready event and one submission", async () => {
   const f = snapshotFixture();
   f.ready("http://localhost:5173");

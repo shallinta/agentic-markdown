@@ -540,7 +540,7 @@ export function MemoryEditor({
       if (
         !currentView() ||
         !wrappingReady ||
-        !controller.needsSourceWrapping(documentId)
+        !controller.needsDisplayPreferences(documentId)
       )
         return;
       view.requestMeasure({
@@ -575,7 +575,7 @@ export function MemoryEditor({
             state: () => view.state,
             remeasure: scheduleWrapping,
             apply: () => {
-              controller.applySourceWrapping(
+              controller.applyDisplayPreferences(
                 documentId,
                 measured.state,
                 measured.scroll
@@ -683,7 +683,7 @@ export function MemoryEditor({
       ready: () =>
         currentView() &&
         wrappingReady &&
-        !controller.needsSourceWrapping(documentId) &&
+        !controller.needsDisplayPreferences(documentId) &&
         view.contentDOM.isConnected &&
         !view.compositionStarted &&
         !view.composing &&

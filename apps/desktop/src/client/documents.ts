@@ -1,5 +1,6 @@
 import { undo, redo, undoDepth, redoDepth } from "@codemirror/commands";
 import {
+  Compartment,
   Transaction,
   type EditorState,
   type StateEffect,
@@ -56,6 +57,7 @@ import {
   getSourceWrapping,
   sourceWrappingEffect,
 } from "./editor-mode";
+import { fenceLineNumbers } from "./fence-line-numbers";
 import type { HeadingAction } from "./heading-folding";
 import { MARKDOWN_DERIVED_TOTAL_BUDGET } from "./markdown-cache-cost";
 import { measureMarkdownTrees } from "./markdown-tree-inventory";
@@ -267,7 +269,10 @@ export function createDocumentController(
   } = {}
 ) {
   const activeDocumentInputOnly = options.activeDocumentInputOnly === true;
-  const highlightExtensions = [
+  let showFenceNumbers = false;
+  const numbering = new Compartment();
+  const highlightExtensions = () => [
+    numbering.of(fenceLineNumbers.of(showFenceNumbers)),
     options.sourceHighlightLab ? sourceHighlightLab.of(options.sourceHighlightLab) : [],
     options.fenceHighlighting ?? [],
   ];
@@ -1160,7 +1165,7 @@ export function createDocumentController(
   const pristinePrimaryTabRecovery = () => generation === recoveryGeneration && !state.busy && emptyForRecovery();
 
   function prepareRecoveredEditor(snapshot: DocumentSnapshot, mode: RecoveredPrimaryTab["mode"], parserPaused = false) {
-    const initial = createRawEditorState(snapshot.text, highlightExtensions, false, { parserPaused });
+    const initial = createRawEditorState(snapshot.text, highlightExtensions(), false, { parserPaused });
     return initial.update({ effects: mode === "source"
       ? switchEditorMode("source", sourceWrapping)
       : sourceWrappingEffect(initial, sourceWrapping) }).state;
@@ -1374,7 +1379,7 @@ export function createDocumentController(
         const stateStart = onTiming ? performance.now() : 0;
         const nextEditor = recovery?.editor ?? createRawEditorState(
           active.text,
-          highlightExtensions,
+          highlightExtensions(),
           !!previousFault?.fault
         );
         if (previousFault?.fault)
@@ -2268,42 +2273,47 @@ export function createDocumentController(
       return captured?.owner.targets.sourceSelection?.run(action) ?? false;
     },
     setSourceWrapping: (enabled: boolean) => {
-      if (typeof enabled !== "boolean" || metadataDisposed) return;
+      controller.setDisplayPreferences(enabled, showFenceNumbers);
+    },
+    setDisplayPreferences: (enabled: boolean, numbers: boolean) => {
+      if (typeof enabled !== "boolean" || typeof numbers !== "boolean" || metadataDisposed) return;
       sourceWrapping = enabled;
+      showFenceNumbers = numbers;
       if (state.frozen || state.busy || !canLeaveEditor()) return;
       const id = state.snapshot?.documentId;
       const editor = id && editors.get(id);
-      if (
-        !editor || isSafeSource(editor.state) ||
-        getSourceWrapping(editor.state) === enabled
-      ) return;
+      if (!editor || !controller.needsDisplayPreferences(id)) return;
       // Hidden cached states keep their old geometry until their view is restored.
       const scheduleWrapping = activeCommandOwner()?.owner.targets.scheduleWrapping;
       if (scheduleWrapping) scheduleWrapping();
-      else controller.applySourceWrapping(id, editor.state);
+      else controller.applyDisplayPreferences(id, editor.state);
     },
-    needsSourceWrapping: (documentId: string) => {
+    needsDisplayPreferences: (documentId: string) => {
       const editor = editors.get(documentId);
       return (
         !metadataDisposed && documentId === state.snapshot?.documentId &&
         !!editor && !isSafeSource(editor.state) &&
-        getSourceWrapping(editor.state) !== sourceWrapping
+        (getSourceWrapping(editor.state) !== sourceWrapping ||
+          (getEditorMode(editor.state) === "editing" && editor.state.facet(fenceLineNumbers) !== showFenceNumbers))
       );
     },
-    applySourceWrapping: (
+    applyDisplayPreferences: (
       documentId: string,
       expected: EditorState,
       scroll?: StateEffect<unknown>
     ) => {
       const editor = editors.get(documentId);
       if (
-        !controller.needsSourceWrapping(documentId) || editor?.state !== expected ||
+        !controller.needsDisplayPreferences(documentId) || editor?.state !== expected ||
         state.frozen || state.busy || !canLeaveEditor()
       ) return false;
-      const effects: StateEffect<unknown>[] = [
-        sourceWrappingEffect(expected, sourceWrapping),
-      ];
-      if (scroll && getEditorMode(expected) === "source") effects.push(scroll);
+      const effects: StateEffect<unknown>[] = [];
+      if (getSourceWrapping(expected) !== sourceWrapping)
+        effects.push(sourceWrappingEffect(expected, sourceWrapping));
+      const toggleNumbers = getEditorMode(expected) === "editing" &&
+        expected.facet(fenceLineNumbers) !== showFenceNumbers;
+      if (toggleNumbers) effects.push(numbering.reconfigure(fenceLineNumbers.of(showFenceNumbers)));
+      if (scroll && (toggleNumbers || getEditorMode(expected) === "source")) effects.push(scroll);
       const transaction = expected.update({
         effects, annotations: Transaction.addToHistory.of(false),
       });
@@ -2498,10 +2508,10 @@ export function createDocumentController(
       const previous = controller.getMode(documentId);
       const scroll = scrollCaptures.get(documentId)?.captureSnapshot();
       if (state.snapshot?.documentId !== documentId || editors.get(documentId)?.state !== editor.state || !canToggleSourceMode()) return false;
-      const effect = switchEditorMode(
-        getEditorMode(editor.state) === "editing" ? "source" : "editing",
-        sourceWrapping
-      );
+      const nextMode = getEditorMode(editor.state) === "editing" ? "source" : "editing";
+      const effect = switchEditorMode(nextMode, sourceWrapping);
+      if (nextMode === "editing" && editor.state.facet(fenceLineNumbers) !== showFenceNumbers)
+        effect.push(numbering.reconfigure(fenceLineNumbers.of(showFenceNumbers)));
       const transaction = editor.state.update({
         effects: scroll ? [...effect, scroll] : effect,
         selection: editor.state.selection.asSingle(),

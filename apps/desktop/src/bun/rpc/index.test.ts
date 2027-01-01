@@ -63,6 +63,27 @@ test("content search RPC cannot run in a search lab window", async () => {
   expect(run).not.toHaveBeenCalled();
 });
 
+test("code fence numbers only accept boolean preferences and reject failed writes", async () => {
+  const set = mock(() => Promise.reject(Error("unavailable")));
+  const rpc = createMainWindowRPC({
+    ...(createDependencies() as object),
+    fenceNumbers: { get: () => Promise.resolve(false), set },
+  } as never) as unknown as {
+    handlers: { requests: {
+      getFenceNumbers(request: unknown): Promise<unknown>;
+      setFenceNumbers(request: unknown): Promise<unknown>;
+    } };
+  };
+  const h = rpc.handlers.requests;
+  expect(await h.getFenceNumbers({})).toEqual({ ok: true, enabled: false });
+  expect(await h.getFenceNumbers({ extra: true })).toEqual({ ok: false });
+  expect(await h.setFenceNumbers({ enabled: "yes" })).toEqual({ ok: false });
+  expect(await h.setFenceNumbers({ enabled: true, extra: 1 })).toEqual({ ok: false });
+  expect(set).not.toHaveBeenCalled();
+  expect(await h.setFenceNumbers({ enabled: true })).toEqual({ ok: false });
+  expect(set).toHaveBeenCalledTimes(1);
+});
+
 test("source wrapping RPC requires exact boolean metadata and acknowledged persistence", async () => {
   let enabled = true;
   const rpc = createMainWindowRPC({

@@ -1,11 +1,15 @@
 import { isSourceWrappingResponse } from "../shared/source-wrapping";
 
-export function createSourceWrappingPreference(transport: {
-  load(): Promise<unknown>;
-  save(enabled: boolean): Promise<unknown>;
-}) {
+export function createBooleanPreference(
+  transport: {
+    load(): Promise<unknown>;
+    save(enabled: boolean): Promise<unknown>;
+  },
+  initial: boolean,
+  label: string
+) {
   let snapshot = {
-    enabled: true,
+    enabled: initial,
     isSaving: false,
     error: null as string | null,
   };
@@ -40,7 +44,7 @@ export function createSourceWrappingPreference(transport: {
             publish({ ...snapshot, enabled, error: null });
         } catch {
           if (generation === revision)
-            publish({ ...snapshot, error: "无法读取源码换行设置，请重试。" });
+            publish({ ...snapshot, error: `无法读取${label}设置，请重试。` });
         } finally {
           loading = undefined;
         }
@@ -60,10 +64,14 @@ export function createSourceWrappingPreference(transport: {
         publish({
           ...snapshot,
           isSaving: false,
-          error: "源码换行设置保存未确认，请重试。",
+          error: `${label}设置保存未确认，请重试。`,
         });
         return false;
       }
     },
   };
 }
+
+export const createSourceWrappingPreference = (
+  transport: Parameters<typeof createBooleanPreference>[0]
+) => createBooleanPreference(transport, true, "源码换行");

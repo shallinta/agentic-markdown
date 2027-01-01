@@ -23,7 +23,6 @@ import {
   createDocumentController,
 } from "@/client/documents";
 import { createEditingFenceHighlighting } from "@/client/fence-language-lab";
-import { fenceLineNumbers } from "@/client/fence-line-numbers";
 import { createFolderRemoval } from "@/client/folder-removal";
 import { isExternalTextTarget } from "@/client/history-target";
 import {
@@ -47,7 +46,7 @@ import { createWorkspaceReveal } from "@/client/workspace-reveal";
 import { createWorkspaceRootOrder } from "@/client/workspace-root-order";
 import { projectWorkspaceTree } from "@/client/workspace-tree-model";
 import { useCommands, useRegisterCommands } from "@/commands";
-import { useSourceWrapping } from "@/hooks/use-source-wrapping";
+import { useFenceNumbers, useSourceWrapping } from "@/hooks/use-source-wrapping";
 import { useWorkspaceRootRoster } from "@/hooks/use-workspace-root-roster";
 import { electrobun } from "@/lib/electrobun";
 import { createNativeDocumentTransport, readLocalImage } from "@/lib/native-document-transport";
@@ -105,13 +104,9 @@ export function useDocumentWorkspace(beforeDiscard?: () => Promise<void>) {
   ));
   const [controller] = useState(() => {
     const transport = createNativeDocumentTransport();
-    const flags = globalThis as typeof globalThis & { __AGENTIC_MARKDOWN_FENCE_NUMBERS_LAB__?: boolean };
     return createDocumentController(transport, discardGuard.ask, undefined, undefined,
       parserLab?.options ?? {
-        fenceHighlighting: [
-          createEditingFenceHighlighting(),
-          flags.__AGENTIC_MARKDOWN_FENCE_NUMBERS_LAB__ === true ? fenceLineNumbers.of(true) : [],
-        ],
+        fenceHighlighting: createEditingFenceHighlighting(),
       });
   });
   const [folders] = useState(() =>
@@ -317,11 +312,13 @@ export function useDocumentWorkspace(beforeDiscard?: () => Promise<void>) {
     controller.getSnapshot
   );
   const wrapping = useSourceWrapping();
+  const numbers = useFenceNumbers();
   useEffect(() => {
-    controller.setSourceWrapping(wrapping.enabled);
+    controller.setDisplayPreferences(wrapping.enabled, numbers.enabled);
   }, [
     controller,
     wrapping.enabled,
+    numbers.enabled,
     state.busy,
     state.frozen,
     state.snapshot?.documentId,

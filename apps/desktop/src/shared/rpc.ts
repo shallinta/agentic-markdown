@@ -77,6 +77,14 @@ export interface DesktopRPCType {
         params: DocumentRequest & { id: string };
         response: DocumentResponse;
       };
+      getFenceNumbers: {
+        params: Record<string, never>;
+        response: import("./source-wrapping").SourceWrappingResponse;
+      };
+      setFenceNumbers: {
+        params: { enabled: boolean };
+        response: import("./source-wrapping").SourceWrappingResponse;
+      };
       getSourceWrapping: {
         params: Record<string, never>;
         response: import("./source-wrapping").SourceWrappingResponse;

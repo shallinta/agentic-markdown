@@ -4,7 +4,7 @@ import type { Command } from "../../shared/commands";
 import { MAX_IMAGE_CACHE_BYTES } from "../../shared/local-images";
 import { perfRecord, perfUuid } from "../../shared/perf-lab";
 import { readerImageSnapshotCost, readerImageSnapshotDeliveryScript } from "../../shared/reader-image-snapshot";
-import { prepareReaderBufferSnapshotDelivery, readerSnapshotDeliveryScript, readerSnapshotOwnValue } from "../../shared/reader-snapshot";
+import { READER_FENCE_NUMBERS_EVENT, prepareReaderBufferSnapshotDelivery, readerSnapshotDeliveryScript, readerSnapshotOwnValue } from "../../shared/reader-snapshot";
 import type { BufferReadingSnapshotSource, OpenReadingSnapshotResponse, ReadingSnapshotSource } from "../../shared/rpc";
 import { hashPattern } from "../../shared/save-content";
 import type { ReadingSnapshotImageRead, TrustedDocumentService } from "../documents";
@@ -108,6 +108,19 @@ export function createReaderLab(
   onReaderCloseAvailability?: (available: boolean) => void,
 ) {
   let reader: ReaderWindow | undefined;
+  let numberTarget: SnapshotReaderWindow | undefined;
+  let fenceNumbers = false;
+  const numberScript = () =>
+    `window.dispatchEvent(new CustomEvent("${READER_FENCE_NUMBERS_EVENT}",{detail:${fenceNumbers ? "true" : "false"}}));`;
+  const notifyNumbers = () => {
+    const child = numberTarget;
+    if (!child || disposed || reader !== child || readyMain?.url !== PACKAGED_VIEW_URL) return;
+    try {
+      if (isSnapshotWindow(child)) child.webview.executeJavascript(numberScript());
+    } catch {
+      console.warn("Reader line number update unavailable");
+    }
+  };
   let pending: PendingSnapshot | undefined;
   let capturing: PendingSnapshot | undefined;
   let provingDraftImage = false;
@@ -178,6 +191,7 @@ export function createReaderLab(
   };
   const requestReaderClose = () => {
     retireImage(reader);
+    numberTarget = undefined;
     try {
       reader?.requestClose();
     } catch {
@@ -189,6 +203,7 @@ export function createReaderLab(
     child.on("close", () => {
       if (reader !== child) return;
       retireImage(child);
+      numberTarget = undefined;
       reader = undefined;
       setOwner("main");
       onClose?.();
@@ -204,6 +219,11 @@ export function createReaderLab(
     pending?.settle({ ok: false, error: "CANCELLED" });
 
   return {
+    setFenceNumbers(enabled: boolean) {
+      if (disposed || typeof enabled !== "boolean") return;
+      fenceNumbers = enabled;
+      notifyNumbers();
+    },
     bindMain(main: MainWindow): void {
       main.on("focus", () => {
         if (owner !== "opening") setOwner("main");
@@ -231,6 +251,7 @@ export function createReaderLab(
     retireMainReady(main: MainWindow): void {
       if (readyMain !== main) return;
       readyMain = undefined;
+      numberTarget = undefined;
       cancelPending();
       retireImage();
     },
@@ -342,6 +363,7 @@ export function createReaderLab(
         let childNavigated = false;
         child.webview.on("did-commit-navigation", () => {
           if (bodySubmitted) childNavigated = true;
+          if (numberTarget === child) numberTarget = undefined;
           retireImage(child);
         });
         child.webview.on("dom-ready", (event) => {
@@ -359,7 +381,14 @@ export function createReaderLab(
               return;
             }
             bodySubmitted = true;
-            child.webview.executeJavascript(receipt.script);
+            numberTarget = child;
+            // Keep one native call after the final snapshot check. A separate
+            // preference delivery can re-enter window lifecycle handlers.
+            child.webview.executeJavascript(fenceNumbers ? receipt.script + numberScript() : receipt.script);
+            if (!current() || childNavigated || reader !== child || !isSnapshotWindow(child)) {
+              token.settle({ ok: false, error: "CANCELLED" });
+              return;
+            }
             child.show();
             if (!current()) return;
             token.settle({ ok: true, submitted: true });
@@ -395,6 +424,7 @@ export function createReaderLab(
     },
     dispose(): void {
       disposed = true;
+      numberTarget = undefined;
       syncCloseAvailability();
       attempted = true;
       readyMain = undefined;

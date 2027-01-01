@@ -1,6 +1,7 @@
 import { MAX_DOCUMENT_BYTES } from "./documents";
 
 export const READER_SNAPSHOT_MAX_BYTES = MAX_DOCUMENT_BYTES;
+export const READER_FENCE_NUMBERS_EVENT = "agentic-markdown:fence-numbers";
 export const READER_SNAPSHOT_EVENT = "agentic-markdown:reader-snapshot";
 
 const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";

@@ -13,6 +13,7 @@ const nonScriptLanguages = [
   "python",
   "css",
   "html",
+  "xml",
   "yaml",
   "shell",
   "go",

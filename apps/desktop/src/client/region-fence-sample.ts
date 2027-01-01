@@ -12,6 +12,7 @@ export const fenceModuleLabels = {
   python: "Python",
   css: "CSS",
   html: "HTML",
+  xml: "XML",
   yaml: "YAML",
   shell: "Shell",
   go: "Go",

@@ -4,6 +4,7 @@ import { parser as css } from "@lezer/css";
 import { parser as html } from "@lezer/html";
 import { parser as json } from "@lezer/json";
 import { parser as python } from "@lezer/python";
+import { parser as xml } from "@lezer/xml";
 import { parser as yaml } from "@lezer/yaml";
 
 import { parseReadingMarkdown } from "./canonical-parser";
@@ -45,6 +46,7 @@ test("reader fence colors require no static parser and load the local worker on 
     "./python-fence.worker?worker&inline",
     "./rust-fence.worker?worker&inline",
     "./shell-fence.worker?worker&inline",
+    "./xml-fence.worker?worker&inline",
     "./yaml-fence.worker?worker&inline",
   ]);
   expect(imports.every((i) => i.kind === "dynamic-import")).toBe(true);
@@ -61,6 +63,7 @@ test("canonical root fences preserve BOM, emoji, line endings and require exact 
     ).toEqual({ value, language: "javascript" });
   }
   for (const source of [
+    "~~~x&#109;l\n1\n~~~",
     "~~~&#99;\n1\n~~~",
     "~~~c&#43;&#43;\n1\n~~~",
     "~~~c\\+\\+\n1\n~~~",
@@ -292,6 +295,7 @@ function harness(
                       if (languages[i] === "rust") return rustGrammar;
                       if (languages[i] === "yaml")
                         return yaml.configure({ bufferLength: 0 });
+                      if (languages[i] === "xml") return xml;
                       if (languages[i] === "html") return html;
                       if (languages[i] === "css") return css;
                       if (languages[i] === "python") return python;
@@ -718,6 +722,45 @@ test("YAML aliases retry together and leave scalar content and adjacent JS intac
   expect(h.ranges("comment").map((r) => r.value)).toEqual(["# 注释"]);
   expect(h.ranges("string").map((r) => r.value)).toEqual(['"中文🙂"', "|-"]);
   expect(h.samples.map((s) => s.text.data)).toEqual([first, "17", second]);
+  h.dispose();
+  expect(h.state().terminated).toBe(2);
+});
+
+test("XML retries without decoding entities, CDATA or adjacent HTML", async () => {
+  const first =
+    '<?xml version="1.0"?>\r\n<note lang="zh">\r<!-- 中文🙂\r\n第二行 -->\n<text>茶 &amp; &#65;</text>\n</note>';
+  const second = "<x:box><![CDATA[<em>茶\r🙂</em>]]></wrong>";
+  const htmlText = "<p>literal</p>";
+  const sources = [first, htmlText, second];
+  const h = harness(sources, true, ["XmL 示例", "html", "XML"]);
+  h.see();
+  await Promise.resolve();
+  h.pending.shift()!();
+  expect(h.ranges("name").map((r) => r.value)).toEqual(["p", "p"]);
+  h.see();
+  await Promise.resolve();
+  expect(h.requests).toEqual([[htmlText], [first, second]]);
+  h.pending.shift()!();
+  const colors = (key: string) => h.ranges(key).map((r) => r.value);
+  expect(colors("comment")).toEqual(["<!-- 中文🙂\r\n第二行 -->"]);
+  expect(colors("string")).toEqual([
+    '"zh"',
+    "&amp;",
+    "&#65;",
+    "<![CDATA[<em>茶\r🙂</em>]]>",
+  ]);
+  expect(colors("name")).toEqual([
+    "note",
+    "lang",
+    "text",
+    "text",
+    "note",
+    "p",
+    "p",
+    "x:box",
+    "wrong",
+  ]);
+  expect(h.samples.map((s) => s.text.data)).toEqual(sources);
   h.dispose();
   expect(h.state().terminated).toBe(2);
 });

@@ -1,6 +1,6 @@
 {
   "name": "@agentic-markdown/desktop",
-  "version": "0.1.0-alpha.477",
+  "version": "0.1.0-alpha.478",
   "scripts": {
     "start": "bun run build:view && electrobun dev",
     "prepare:sdk": "electrobun prepare",
@@ -39,6 +39,7 @@
     "@lezer/markdown": "1.7.2",
     "@lezer/python": "1.1.22",
     "@lezer/rust": "1.0.2",
+    "@lezer/xml": "1.0.6",
     "@lezer/yaml": "1.0.4",
     "character-entities": "2.0.2",
     "dompurify": "3.4.16",

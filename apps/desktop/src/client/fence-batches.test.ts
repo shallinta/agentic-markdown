@@ -8,6 +8,7 @@ import { parser as html } from "@lezer/html";
 import { parser as java } from "@lezer/java";
 import { parser } from "@lezer/json";
 import { parser as python } from "@lezer/python";
+import { parser as xml } from "@lezer/xml";
 import { parser as yaml } from "@lezer/yaml";
 
 import { createFenceModules } from "./fence-batches";
@@ -65,6 +66,16 @@ for (const [language, grammar, texts] of [
       'if true; then echo "$(pwd)"; else echo {{input}}; fi',
       "for n in a b; do echo ${n} | grep 'unfinished",
       "(".repeat(2048),
+    ],
+  ],
+  [
+    "xml",
+    xml,
+    [
+      '<?xml version="1.0"?>\r\n<note lang="zh">\r<!-- 中文🙂\r\n第二行 -->\n<text>茶 &amp; &#65;</text>\n</note>',
+      '<x:box xmlns:x="urn:demo"><x:a/><![CDATA[<em>茶\r🙂</em>]]></wrong>',
+      '<!DOCTYPE note>\n<note a="unfinished',
+      "<a>".repeat(682) + "  ",
     ],
   ],
   [

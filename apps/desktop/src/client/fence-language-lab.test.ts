@@ -9,6 +9,7 @@ import { parser as html } from "@lezer/html";
 import { parser } from "@lezer/javascript";
 import { parser as json } from "@lezer/json";
 import { parser as python } from "@lezer/python";
+import { parser as xml } from "@lezer/xml";
 import { parser as yaml } from "@lezer/yaml";
 
 import { cGrammar, cppGrammar } from "./cpp-grammar";
@@ -365,6 +366,7 @@ function workerLoader(responses: (() => void)[], requests?: string[][]) {
                     if (language === "rust") return rustGrammar;
                     if (language === "yaml")
                       return yaml.configure({ bufferLength: 0 });
+                    if (language === "xml") return xml;
                     if (language === "html") return html;
                     if (language === "css") return css;
                     if (language === "python") return python;
@@ -1735,6 +1737,12 @@ test("editor colors JSX names and TSX types without marking literal child text",
 for (const [tag, code, token, moduleId] of [
   ["CsS 示例", ".card { color: #39a; }", "#39a", "css"],
   ["HtM 示例", '<b lang="zh">🙂</wrong>', "wrong", "html"],
+  [
+    "XmL 示例",
+    '<note lang="zh"><![CDATA[<em>茶🙂</em>]]></note>',
+    "<![CDATA[<em>茶🙂</em>]]>",
+    "xml",
+  ],
   ["YmL 示例", 'name: &demo "中文🙂"\ncopy: *demo', "*demo", "yaml"],
   ["BaSh 示例", 'echo "茶🙂"\ngit status --short', "git", "shell"],
   ["GoLang 示例", '// 说明\nfunc 你好() { println("茶🙂") }', "你好", "go"],

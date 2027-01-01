@@ -48,6 +48,11 @@ const workers = {
       await import("./python-fence.worker?worker&inline");
     return () => new LocalWorker();
   },
+  xml: async () => {
+    const { default: LocalWorker } =
+      await import("./xml-fence.worker?worker&inline");
+    return () => new LocalWorker();
+  },
   yaml: async () => {
     const { default: LocalWorker } =
       await import("./yaml-fence.worker?worker&inline");
@@ -76,6 +81,7 @@ const languages = {
   python: { name: "Python", alias: ["py"] },
   css: { name: "CSS", alias: [] },
   html: { name: "HTML", alias: ["htm"] },
+  xml: { name: "XML", alias: [] },
   yaml: { name: "YAML", alias: ["yml"] },
   shell: { name: "Shell", alias: ["sh", "bash"] },
   go: { name: "Go", alias: ["golang"] },

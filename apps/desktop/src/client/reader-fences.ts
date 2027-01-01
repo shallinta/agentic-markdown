@@ -8,7 +8,11 @@ import {
   type FenceLanguage,
   type FenceRows,
 } from "./fence-protocol";
-import { isOwnedReadingCode, originalFenceText } from "./reading-code-ownership";
+import {
+  isOwnedReadingCode,
+  originalFenceText,
+} from "./reading-code-ownership";
+import { checkedIndentedFence } from "./reading-fence-lines";
 import {
   isOwnedReadingCodeFoldBody,
   type ReadingHeadingFolds,
@@ -61,22 +65,34 @@ export function readerFenceText(
     to === undefined ||
     from < 0 ||
     to > source.length ||
-    from >= to ||
-    (from !== 0 &&
-      !(from === 1 && source.startsWith("\uFEFF")) &&
-      !/[\r\n]/.test(source[from - 1]))
+    from >= to
+  )
+    return;
+  let lineStart = from;
+  while (from - lineStart < 3 && source[lineStart - 1] === " ") lineStart--;
+  if (
+    lineStart !== 0 &&
+    !(lineStart === 1 && source.startsWith("\uFEFF")) &&
+    !/[\r\n]/.test(source[lineStart - 1])
   )
     return;
   const raw = source.slice(from, to);
   const open = /^(~{3,}|\x60{3,})[ \t]*([^ \t\r\n][^\r\n]*)(?:\r\n?|\n)/.exec(
     raw
   );
-  if (
-    !open ||
-    fenceLanguageId(open[2]) !== language ||
-    !raw.startsWith(node.value, open[0].length)
-  )
+  if (!open || fenceLanguageId(open[2]) !== language) return;
+  if (lineStart < from) {
+    const lines = end.line - start.line - 1;
+    if (lines < 1 || lines > FENCE_LIMIT.single + 1) return;
+    const body = checkedIndentedFence(raw, from - lineStart, lines, node.value);
+    if (!body?.closingOffset || body.value.length > FENCE_LIMIT.single) return;
+    const close = /^ {0,3}(~+|\x60+)[ \t]*$/.exec(
+      raw.slice(body.closingOffset)
+    );
+    if (close?.[1].startsWith(open[1])) return { value: body.value, language };
     return;
+  }
+  if (!raw.startsWith(node.value, open[0].length)) return;
   const close = /^(?:\r\n?|\n) {0,3}(~+|\x60+)[ \t]*$/.exec(
     raw.slice(open[0].length + node.value.length)
   );

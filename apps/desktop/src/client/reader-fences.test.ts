@@ -55,7 +55,14 @@ test("canonical root fences preserve BOM, emoji, line endings and require exact 
     "~~~javascriptX\n1\n~~~",
     "~~~js\n1",
     "~~~~js\n1\n~~~",
-    " ~~~js\n1\n~~~",
+    "    ~~~js\n    1\n    ~~~",
+    "   ~~~j&#115;\n   1\n   ~~~",
+    "  ~~~js\n  1",
+    " ~~~~js\n 1\n ~~~",
+    "  ~~~js\n  1\n    ~~~",
+    "  ~~~js\n  1\n  ~~~extra",
+    " ~~~js\n 1\n " + "\x60".repeat(3),
+    " ~~~js\n 1\n\t~~~",
     "> ~~~js\n> 1\n> ~~~",
     fence("1".repeat(2049)),
     fence(""),
@@ -66,10 +73,60 @@ test("canonical root fences preserve BOM, emoji, line endings and require exact 
   }
 });
 
-function harness(values: string[], failFirst = false, labels: string[] = []) {
-  const source = values
+function readBody(source: string) {
+  return readerFenceText(parseReadingMarkdown(source).children[0], source);
+}
+
+test("indented fences use displayed offsets and preserve real CRLF and partial tabs", () => {
+  for (const indent of [" ", "  ", "   "]) {
+    for (const eol of ["\n", "\r", "\r\n"]) {
+      for (const mark of ["~~~", "\x60".repeat(4)]) {
+        const source = [
+          "\uFEFF" + indent + mark + " HtML\t标题",
+          "\t<p>中文🙂</p>",
+          indent + "\t<!-- 保留制表符 -->",
+          "a",
+          "   " + mark + mark + "\t",
+        ].join(eol);
+        expect(readBody(source)).toEqual({
+          language: "html",
+          value: [
+            " ".repeat(4 - indent.length) + "<p>中文🙂</p>",
+            "\t<!-- 保留制表符 -->",
+            "a",
+          ].join(eol),
+        });
+      }
+    }
+  }
+  expect(readBody(" ~~~js\n1\n~~~")?.value).toBe("1");
+  expect(readBody("  ~~~js\r  \n  1\r  \n  2\r  \n~~~")?.value).toBe(
+    "\n1\n\n2\r"
+  );
+});
+
+test("check original indented body and enforce the length limit after blank line repair", () => {
+  const source = "  ~~~js\n  123\n~~~";
+  const node = parseReadingMarkdown(source).children[0];
+  expect(readerFenceText(node, source.replace("123", "124"))).toBeUndefined();
+  expect(readerFenceText(node, source.replace("  ~", "> ~"))).toBeUndefined();
+  expect(readerFenceText(node, source.replace("  ~", "\t ~"))).toBeUndefined();
+  const sample = (size: number) =>
+    "  ~~~js\r  \n  " + "1".repeat(size) + "\n~~~";
+  expect(readBody(sample(FENCE_LIMIT.single - 1))?.value.length).toBe(
+    FENCE_LIMIT.single
+  );
+  expect(readBody(sample(FENCE_LIMIT.single))).toBeUndefined();
+});
+
+function harness(
+  values: string[],
+  failFirst = false,
+  labels: string[] = [],
+  source = values
     .map((v, i) => fence(v).replace("~~~js", "~~~" + (labels[i] ?? "js")))
-    .join("\n\n");
+    .join("\n\n")
+) {
   const tree = parseReadingMarkdown(source);
   const registry = createReadingSearchRegistry();
   const folds = createReadingHeadingFolds(
@@ -272,6 +329,28 @@ function harness(values: string[], failFirst = false, labels: string[] = []) {
     },
   };
 }
+
+test("indented mixed breaks align real highlights with visible text after folding", async () => {
+  const source = "  ~~~js\n  // 中文🙂\r  \n  const n = 42;\r\n  ~~~";
+  const value = "// 中文🙂\n\nconst n = 42;";
+  const h = harness([value], false, [], source);
+  h.see();
+  await Promise.resolve();
+  expect(h.requests).toEqual([[value]]);
+  h.pending.shift()!();
+  expect(h.ranges("keyword").map((r) => r.value)).toContain("const");
+  expect(h.ranges("value").map((r) => r.value)).toEqual(["42"]);
+  h.samples[0].pre.hidden = true;
+  h.toggle();
+  expect(h.ranges("value")).toEqual([]);
+  h.samples[0].pre.hidden = false;
+  h.toggle();
+  await Promise.resolve();
+  h.pending.shift()!();
+  expect(h.ranges("value").map((r) => r.value)).toEqual(["42"]);
+  expect(h.samples[0].text.data).toBe(value);
+  h.dispose();
+});
 
 test("reader leaves text and search unchanged, ignores dense lines and releases its own ranges", async () => {
   const text =

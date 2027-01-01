@@ -54,10 +54,23 @@ export function readingFenceValue(node: Code, source: string, lines: number) {
   }
   if (rows === lines) return value;
 
-  const raw = source.slice(from, to);
+  return (
+    checkedIndentedFence(source.slice(from, to), indent, lines, value)?.value ??
+    value
+  );
+}
+
+// Decode only the body rows. Highlighting also needs the exact position
+// after their last line ending to verify the original closing delimiter.
+export function checkedIndentedFence(
+  raw: string,
+  indent: number,
+  lines: number,
+  value: string
+) {
   const breaks = /\r\n?|\n/g;
   const opening = breaks.exec(raw);
-  if (!opening) return value;
+  if (!opening) return;
   let decoded = opening[0];
   let repaired = "";
   let pendingCR = 0;
@@ -65,7 +78,7 @@ export function readingFenceValue(node: Code, source: string, lines: number) {
     const start = breaks.lastIndex;
     const match = breaks.exec(raw);
     const last = row === lines - 1;
-    if (!match && !last) return value;
+    if (!match && !last) return;
     const end = match?.index ?? raw.length;
     let at = start;
     while (at < start + indent && raw[at] === " ") at++;
@@ -93,6 +106,6 @@ export function readingFenceValue(node: Code, source: string, lines: number) {
   }
   // Require exact agreement with the decoder, including outer trimming.
   return decoded.replace(/^(\r?\n|\r)|(\r?\n|\r)$/g, "") === value
-    ? repaired
-    : value;
+    ? { value: repaired, closingOffset: breaks.lastIndex }
+    : undefined;
 }

@@ -1,5 +1,6 @@
 import type { parseReadingMarkdown } from "./canonical-parser";
-import { fenceLanguageId, javascriptFence } from "./fence-language";
+import { createFenceModules, type FenceWorkerLoader } from "./fence-batches";
+import { fenceLanguageId } from "./fence-language";
 import { boundedFenceRows, fenceTokens } from "./fence-presentation";
 import {
   FENCE_LIMIT,
@@ -7,10 +8,6 @@ import {
   type FenceLanguage,
   type FenceRows,
 } from "./fence-protocol";
-import {
-  createFenceWorkerClient,
-  type FenceWorker,
-} from "./fence-worker-client";
 import { isOwnedReadingCode } from "./reading-code-ownership";
 import {
   isOwnedReadingCodeFoldBody,
@@ -87,7 +84,7 @@ export function bindReaderFences(
   registry: Pick<ReadingSearchRegistry, "get">,
   folds: Pick<ReadingHeadingFolds, "subscribe">,
   current: () => boolean,
-  load: () => Promise<() => FenceWorker> = () => javascriptFence.worker()
+  load?: FenceWorkerLoader
 ) {
   const doc = article.ownerDocument,
     win = doc.defaultView;
@@ -146,8 +143,7 @@ export function bindReaderFences(
   }
   if (!candidates.size) return;
   let batch: Candidate[] = [];
-  let client: ReturnType<typeof createFenceWorkerClient> | undefined;
-  let loading: Promise<() => FenceWorker> | undefined;
+  const client = createFenceModules(load)();
   let disposed = false;
   function paint(items: Candidate[], rows: FenceRows) {
     const groups = new Map<string, Range[]>();
@@ -177,7 +173,7 @@ export function bindReaderFences(
       highlights.set(key, mark);
     }
   }
-  async function refresh() {
+  function refresh() {
     if (disposed) return;
     const next: Candidate[] = [];
     let remaining = FENCE_LIMIT.total;
@@ -195,30 +191,22 @@ export function bindReaderFences(
       return;
     batch = next;
     clear();
-    client?.cancel(!next.length);
-    if (!next.length) return;
+    if (!next.length) return client.cancel();
     const live = () =>
       !disposed && batch === next && current() && next.every(valid);
-    try {
-      const factory = await (loading ??= load());
-      if (!live()) return;
-      client ??= createFenceWorkerClient(factory);
-      client.run(
-        next.map((item) => item.value),
-        (_, rows) => {
-          if (!live()) return;
-          try {
-            paint(next, rows);
-          } catch {
-            clear();
-          }
-        },
-        next.map((item) => item.language)
-      );
-    } catch {
-      // A failed import may finish after its last observer scrolled away.
-      loading = undefined;
-    }
+    client.run(
+      next.map((item) => item.value),
+      next.map((item) => item.language),
+      live,
+      (rows) => {
+        clear();
+        try {
+          paint(next, rows);
+        } catch {
+          clear();
+        }
+      }
+    );
   }
   const observer = new win.IntersectionObserver((entries) => {
     if (disposed) return;
@@ -228,18 +216,18 @@ export function bindReaderFences(
       if (entry.isIntersecting) visible.add(item);
       else visible.delete(item);
     }
-    void refresh();
+    refresh();
   });
   for (const pre of candidates.keys()) observer.observe(pre);
   const unsubscribe = folds.subscribe(() => {
-    void refresh();
+    refresh();
   });
   const dispose = () => {
     if (disposed) return;
     disposed = true;
     observer.disconnect();
     unsubscribe();
-    client?.cancel(true);
+    client.cancel();
     clear();
     win.removeEventListener("pagehide", dispose);
   };

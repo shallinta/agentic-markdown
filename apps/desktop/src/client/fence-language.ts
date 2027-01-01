@@ -1,4 +1,4 @@
-import type { FenceLanguage } from "./fence-protocol";
+import type { FenceLanguage, FenceModule } from "./fence-protocol";
 
 // Shared by both windows, without pulling CodeMirror into the reader.
 export const javascriptFence = {
@@ -10,12 +10,18 @@ export const javascriptFence = {
     return () => new LocalWorker();
   },
 };
-// These dialects share one lazily loaded grammar.
+export async function loadFenceWorker(id: FenceModule) {
+  if (id === "javascript") return javascriptFence.worker();
+  const { default: LocalWorker } =
+    await import("./json-fence.worker?worker&inline");
+  return () => new LocalWorker();
+}
 const languages = {
   javascript: javascriptFence,
   typescript: { name: "TypeScript", alias: ["ts"] },
   jsx: { name: "JSX", alias: [] },
   tsx: { name: "TSX", alias: [] },
+  json: { name: "JSON", alias: [] },
 } satisfies Record<FenceLanguage, { name: string; alias: string[] }>;
 const aliases = new Map<string, FenceLanguage>();
 for (const id of Object.keys(languages) as FenceLanguage[]) {

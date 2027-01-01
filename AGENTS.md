@@ -1,5 +1,9 @@
 # AGENTS.md
 
+## F-024k alpha.440 JSON 代码块独立按需加载（2027-01-01）
+
+普通 WK 已验编辑和独立阅读的 JSON、TSX 混排、源码往返及折叠查找。缺少 JSON 模块的副本中，两窗均保留 JSON 原文和相邻 TSX 颜色。独立最终复核通过。下一片 F-024l 验证连续滚动和切换文档时语法 Worker 的复用与释放。见 [F-024k 迭代](docs/iterations/F-024k-independent-json-fences.md)。
+
 ## F-048i alpha.439 JSX 和 TSX 代码高亮（2027-01-01）
 
 普通 WK 已核对编辑与阅读窗的 JSX、TSX、JavaScript 混排、源码往返、未知标记、折叠查找及退出。独立最终复核通过。下一片 F-024k 先用 JSON 验证第二个语法包的独立按需加载、失败隔离和体积。见 [F-048i 迭代](docs/iterations/F-048i-jsx-tsx-fences.md)。

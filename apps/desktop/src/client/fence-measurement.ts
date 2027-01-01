@@ -6,9 +6,9 @@ import { empty } from "./fence-protocol";
 export type Grammar = Pick<Parser, "parse">;
 
 // A 2048-unit chain of additions already nests over 1000 nodes. Walk the
-// standalone JS grammar iteratively so depth does not consume the worker stack.
-// This grammar has no mounted languages or inherited styles.
-export function visitJavaScriptSpans(
+// standalone grammars iteratively so depth does not consume the worker stack.
+// These grammars have no mounted languages or inherited styles.
+export function visitFenceSpans(
   tree: Tree,
   emit: (from: number, to: number, style: string) => void
 ) {
@@ -40,7 +40,7 @@ export function measure(texts: string[], parser: Grammar) {
     try {
       const tree = parser.parse(text);
       let spans = 0;
-      visitJavaScriptSpans(tree, () => {
+      visitFenceSpans(tree, () => {
         spans++;
       });
       result.blocks++;

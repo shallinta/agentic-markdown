@@ -8,7 +8,11 @@ export const FENCE_DIALECTS = {
   jsx: "jsx",
   tsx: "ts jsx",
 } as const;
-export type FenceLanguage = keyof typeof FENCE_DIALECTS;
+export type FenceLanguage = keyof typeof FENCE_DIALECTS | "json";
+export function fenceModule(language: FenceLanguage) {
+  return language === "json" ? "json" : "javascript";
+}
+export type FenceModule = ReturnType<typeof fenceModule>;
 export interface FenceRequest {
   id: number;
   texts: string[];
@@ -23,7 +27,8 @@ export function validFenceLanguages(
   for (const language of value)
     if (
       typeof language !== "string" ||
-      !Object.prototype.hasOwnProperty.call(FENCE_DIALECTS, language)
+      (language !== "json" &&
+        !Object.prototype.hasOwnProperty.call(FENCE_DIALECTS, language))
     )
       return false;
   return true;
@@ -49,7 +54,7 @@ export function validTexts(texts: unknown): texts is string[] {
   return units <= FENCE_LIMIT.total;
 }
 
-// All dialects use the same local grammar. Never accept class names
+// Both grammars use this fixed palette. Never accept class names
 // from a message, and never turn a missing style into an unsigned sentinel.
 export const FENCE_STYLES = [
   "tok-number",

@@ -1,5 +1,5 @@
 import { RangeSetBuilder } from "@codemirror/state";
-import { Decoration, EditorView } from "@codemirror/view";
+import { Decoration, EditorView, type DecorationSet } from "@codemirror/view";
 
 import { fenceTokens } from "./fence-presentation";
 import { FENCE_STYLES, type FenceRows } from "./fence-protocol";
@@ -20,13 +20,26 @@ function tokenMark(id: number) {
 /** Ordered, validated rows use the same LF coordinates as the editor. */
 export function fenceColors(
   bodies: readonly { from: number; to: number }[],
-  rows: FenceRows
+  rows: FenceRows,
+  retain?: (index: number) => DecorationSet | undefined
 ) {
   const builder = new RangeSetBuilder<Decoration>();
   for (let i = 0; i < bodies.length; i++) {
-    const row = rows[i];
-    if (!row) continue;
     const { from, to } = bodies[i];
+    const row = rows[i];
+    if (!row) {
+      // Only an unanswered module may inherit marks from the same document.
+      // Explicit failures must clear their block.
+      const cursor = retain?.(i)?.iter(from);
+      if (cursor) {
+        while (cursor.value && cursor.from < to) {
+          if (cursor.from >= from && cursor.to <= to)
+            builder.add(cursor.from, cursor.to, cursor.value);
+          cursor.next();
+        }
+      }
+      continue;
+    }
     if (row.length && from + row[row.length - 2] > to) continue;
     for (let j = 0; j < row.length; j += 3)
       builder.add(from + row[j], from + row[j + 1], tokenMark(row[j + 2]));

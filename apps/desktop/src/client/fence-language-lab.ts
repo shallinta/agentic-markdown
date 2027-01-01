@@ -13,6 +13,7 @@ import {
 import { asyncMarkdownSession } from "./async-markdown";
 import { editorFaultSession } from "./editor-fault";
 import { getEditorMode, isSafeSource } from "./editor-mode-state";
+import { createFenceModules, type FenceWorkerLoader } from "./fence-batches";
 import { boundedFenceRows, fenceColors, fenceColorTheme } from "./fence-colors";
 import {
   createFenceLanguageRegistry,
@@ -23,7 +24,9 @@ import {
 import { measure } from "./fence-measurement";
 import {
   empty,
+  fenceModule,
   FENCE_LIMIT,
+  type FenceModule,
   type FenceRows,
   type FenceLanguage,
   type Measurement,
@@ -167,10 +170,16 @@ export function createFenceLanguageLab(
 // One registry per ordinary window. No source highlighting, cache retention
 // experiments or view-update timing probes accompany this extension.
 export function createEditingFenceHighlighting(
-  load: "worker" | FenceLoader = "worker",
+  load?: FenceWorkerLoader,
   defer = schedule
 ) {
-  const { plugin } = createFenceSession(load, defer, "lines", false);
+  const { plugin } = createFenceSession(
+    "worker",
+    defer,
+    "lines",
+    false,
+    createFenceModules(load)
+  );
   return [plugin, fenceColorTheme()] as const;
 }
 
@@ -178,16 +187,9 @@ function createFenceSession(
   load: "direct" | "worker" | FenceLoader,
   defer: typeof schedule,
   color: boolean | "reuse" | "bounded" | "lines",
-  observe: boolean
+  observe: boolean,
+  createView?: ReturnType<typeof createFenceModules>
 ) {
-  function demand(view: VisibleEditor, keep?: Body[]) {
-    // The loading experiments also count recognized but unsupported fences.
-    // Only acquire a real editor worker for a complete, mappable batch.
-    if (observe) return scanVisible(view, keep);
-    const bodies = keep ?? [];
-    scanVisible(view, bodies, true);
-    return bodies.length > 0;
-  }
   const active = new Set<{
     queue(): void;
     result: Measurement;
@@ -205,6 +207,7 @@ function createFenceSession(
   });
   const plugin = ViewPlugin.define(
     (view) => {
+      const modules = createView?.();
       let generation = 0;
       let decorations = Decoration.none;
       let delayed = false;
@@ -231,29 +234,38 @@ function createFenceSession(
           const current = generation;
           cancel = defer(() => {
             const parser = registry.engine("javascript");
-            if (current !== generation || !parser) return;
+            if (current !== generation) return;
             cancel = undefined;
             const bodies: Body[] = [];
             scanVisible(view, bodies, !observe);
             if (!bodies.length) {
+              modules?.cancel();
               slot.client?.cancel(true);
               return;
             }
             const texts = bodies.map(({ from, to }) =>
               view.state.sliceDoc(from, to)
             );
-            function publish(result: Measurement, rows?: FenceRows) {
+            function publish(
+              result: Measurement | undefined,
+              rows?: FenceRows,
+              waiting?: ReadonlySet<FenceModule>
+            ) {
               if (
                 current === generation &&
                 !view.state.field(editorFaultSession, false)?.fault
               ) {
-                if (observe) {
+                if (observe && result) {
                   slot.result = result;
                   slot.bytes =
                     rows?.reduce((n, row) => n + (row?.byteLength ?? 0), 0) ??
                     0;
                 }
-                if (!color || !rows || (!result.spans && !decorations.size))
+                if (
+                  !color ||
+                  !rows ||
+                  (result?.spans === 0 && !decorations.size)
+                )
                   return;
                 if (view.compositionStarted) {
                   delayed = true;
@@ -271,7 +283,16 @@ function createFenceSession(
                     : { rows, limited: 0 };
                 slot.limited = batch.limited;
                 const previous = decorations.size;
-                decorations = fenceColors(bodies, batch.rows);
+                decorations = fenceColors(
+                  bodies,
+                  batch.rows,
+                  waiting?.size && previous
+                    ? (i) =>
+                        waiting.has(fenceModule(bodies[i].language))
+                          ? decorations
+                          : undefined
+                    : undefined
+                );
                 slot.marks = decorations.size;
                 // Refresh the view-local marks without a document transaction.
                 if (previous || slot.marks) view.update([]);
@@ -279,21 +300,35 @@ function createFenceSession(
                   slot.updateMs = performance.now() - start;
               }
             }
-            if (typeof parser === "function") {
+            if (modules) {
+              modules.run(
+                texts,
+                bodies.map((body) => body.language),
+                () =>
+                  current === generation &&
+                  !view.state.field(editorFaultSession, false)?.fault,
+                (rows, waiting) => publish(undefined, rows, waiting)
+              );
+            } else if (typeof parser === "function") {
               slot.client ??= createFenceWorkerClient(parser);
               slot.client.run(
                 texts,
                 publish,
                 bodies.map((body) => body.language)
               );
-            } else publish(measure(texts, parser));
+            } else if (parser) publish(measure(texts, parser));
           });
         },
       };
-      function request(next: boolean, keep?: Body[]) {
+      function request(target?: VisibleEditor, retain = false) {
+        const bodies: Body[] | undefined = modules || retain ? [] : undefined;
+        const demand = target && scanVisible(target, bodies, !observe);
+        const next = modules ? !!bodies?.length : !!demand;
+        const keep = retain ? bodies : undefined;
         generation++;
         cancel?.();
         cancel = undefined;
+        modules?.cancel(bodies?.map((body) => body.language));
         slot.client?.cancel(!next);
         if (observe) {
           slot.result = empty();
@@ -313,6 +348,10 @@ function createFenceSession(
             : Decoration.none;
         slot.marks = decorations.size;
         delayed = false;
+        if (modules) {
+          if (next) slot.queue();
+          return;
+        }
         if (!next) {
           active.delete(slot);
           return;
@@ -323,7 +362,7 @@ function createFenceSession(
         }
         if (registry.engine("javascript")) slot.queue();
       }
-      request(demand(view));
+      request(view);
       return {
         get decorations() {
           return decorations;
@@ -358,11 +397,10 @@ function createFenceSession(
             syntaxTree(update.startState) !== syntaxTree(update.state) ||
             update.state.field(editorFaultSession, false)?.fault;
           if (!invalid && !update.viewportChanged) return;
-          const keep =
-            typeof color === "string" && !invalid && decorations.size
-              ? ([] as Body[])
-              : undefined;
-          request(demand(update.view, keep), keep);
+          request(
+            update.view,
+            typeof color === "string" && !invalid && !!decorations.size
+          );
         },
         docViewUpdate() {
           if (!pending) return;
@@ -374,7 +412,7 @@ function createFenceSession(
             ms: performance.now() - start,
           };
         },
-        destroy: () => request(false),
+        destroy: () => request(),
       };
     },
     color

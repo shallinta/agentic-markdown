@@ -4,6 +4,7 @@ import { ensureSyntaxTree } from "@codemirror/language";
 import type { DecorationSet } from "@codemirror/view";
 import { classHighlighter, highlightTree } from "@lezer/highlight";
 import { parser } from "@lezer/javascript";
+import { parser as json } from "@lezer/json";
 
 import { editorFaultSession } from "./editor-fault";
 import {
@@ -18,7 +19,7 @@ import {
   createFenceLanguageLab,
   needsJavaScript,
 } from "./fence-language-lab";
-import { measure, visitJavaScriptSpans } from "./fence-measurement";
+import { measure, visitFenceSpans } from "./fence-measurement";
 import { encodeFenceSpans } from "./fence-spans";
 import type { FenceWorker } from "./fence-worker-client";
 import {
@@ -43,7 +44,7 @@ test("iterative standalone JavaScript spans match Lezer, including nested styles
     const expected: unknown[] = [];
     const actual: unknown[] = [];
     highlightTree(tree, classHighlighter, (...span) => expected.push(span));
-    visitJavaScriptSpans(tree, (...span) => actual.push(span));
+    visitFenceSpans(tree, (...span) => actual.push(span));
     expect(actual).toEqual(expected);
   }
 });
@@ -333,7 +334,7 @@ function workerLoader(responses: (() => void)[]) {
                   id,
                   ms: 1,
                   rows: encodeFenceSpans(texts, (i) =>
-                    fenceParser(languages[i])
+                    languages[i] === "json" ? json : fenceParser(languages[i])
                   ),
                 },
               })
@@ -378,13 +379,16 @@ test("ordinary highlighting loads only for visible eligible bodies and rejects l
   view.state = codeToggleTransaction(state, next.value.code[0])!.state;
   const active = mount({ plugin }, view);
   expect(loads).toBe(0);
+  expect(queue.tasks).toHaveLength(0);
   active.change(state);
   await Promise.resolve();
   queue.tasks.shift()!();
+  await Promise.resolve();
   responses.shift()!();
   expect(active.plugin.decorations.size).toBe(6);
   active.change(state, true);
   queue.tasks.shift()!();
+  await Promise.resolve();
   active.change(state.update({ effects: switchEditorMode("source") }).state);
   responses.shift()!();
   expect(active.plugin.decorations.size).toBe(0);
@@ -870,9 +874,11 @@ test("ordinary editor reassigns dialects on same-length label changes without st
   const instance = mount({ plugin }, view);
   await Promise.resolve();
   queue.tasks.shift()!();
+  await Promise.resolve();
   const changed = doc(["ts", "JS", "tsxx", "TypeScript 示例"]);
   instance.change(editor(changed).state);
   queue.tasks.shift()!();
+  await Promise.resolve();
   responses.shift()!();
   expect(instance.plugin.decorations.size).toBe(0);
   responses.shift()!();
@@ -914,6 +920,7 @@ test("editor colors JSX names and TSX types without marking literal child text",
   const instance = mount({ plugin }, view);
   await Promise.resolve();
   queue.tasks.shift()!();
+  await Promise.resolve();
   responses.shift()!();
   const names: string[] = [];
   instance.plugin.decorations.between(
@@ -932,4 +939,156 @@ test("editor colors JSX names and TSX types without marking literal child text",
   expect(names).toEqual(["button", "title", "button", "User", "Card", "id"]);
   expect(view.state.doc.toString()).toBe(text);
   instance.destroy();
+});
+
+test("ordinary editor isolates JSON loading, uses one shared batch and drops obsolete replies", async () => {
+  const queue = controlled();
+  const replies: (() => void)[] = [];
+  const loads: string[] = [];
+  const [plugin] = createEditingFenceHighlighting((id) => {
+    loads.push(id);
+    return workerLoader(replies)();
+  }, queue.defer);
+  const text = ["json", "js", "JSON 标题", "js", "json"]
+    .map((tag, i) => "~~~" + tag + "\n" + (i + 1) + "\n~~~")
+    .join("\n\n");
+  const view = {
+    ...editor(text),
+    update() {
+      return;
+    },
+  };
+  const mounted = mount({ plugin }, view);
+  queue.tasks.shift()!();
+  await Promise.resolve();
+  expect(loads).toEqual(["json", "javascript"]);
+  const numbers = () => {
+    const seen: string[] = [];
+    mounted.plugin.decorations.between(0, text.length, (from, to) => {
+      seen.push(text.slice(from, to));
+    });
+    return seen;
+  };
+  replies.pop()!();
+  expect(numbers()).toEqual(["2", "4"]);
+  replies.shift()!();
+  expect(numbers()).toEqual(["1", "2", "3", "4"]);
+  mounted.visible(false);
+  view.visibleRanges = [{ from: 0, to: text.length }];
+  mounted.change(view.state, true);
+  queue.tasks.shift()!();
+  expect(replies).toHaveLength(2);
+  expect(loads).toEqual(["json", "javascript"]);
+  mounted.change(
+    view.state.update({ effects: switchEditorMode("source") }).state
+  );
+  for (const respond of replies) respond();
+  expect(numbers()).toEqual([]);
+  mounted.destroy();
+});
+
+test("viewport expansion preserves the waiting module in both orders until an explicit null", async () => {
+  for (const first of ["json", "js"]) {
+    const queue = controlled();
+    const replies: (() => void)[] = [];
+    let fail = false;
+    const [plugin] = createEditingFenceHighlighting(
+      () =>
+        Promise.resolve(() => {
+          const worker: FenceWorker = {
+            onmessage: null,
+            onerror: null,
+            onmessageerror: null,
+            terminate() {
+              return;
+            },
+            postMessage({ id, texts }) {
+              const send = worker.onmessage!;
+              replies.push(() =>
+                send(
+                  new MessageEvent("message", {
+                    data: {
+                      id,
+                      ms: 1,
+                      rows: texts.map(() =>
+                        fail ? null : new Uint16Array([0, 1, 0])
+                      ),
+                    },
+                  })
+                )
+              );
+            },
+          };
+          return worker;
+        }),
+      queue.defer
+    );
+    const text =
+      "~~~" +
+      first +
+      "\n4\n~~~\n\n~~~" +
+      (first === "json" ? "js" : "json") +
+      "\n7\n~~~";
+    const view = {
+      ...editor(text),
+      visibleRanges: [{ from: 0, to: text.indexOf("\n\n") }],
+      update() {
+        return;
+      },
+    };
+    const mounted = mount({ plugin }, view);
+    const colors = () => {
+      const result: string[] = [];
+      mounted.plugin.decorations.between(0, text.length, (a, b) => {
+        result.push(text.slice(a, b));
+      });
+      return result;
+    };
+    queue.tasks.shift()!();
+    await Promise.resolve();
+    replies.shift()!();
+    expect(colors()).toEqual(["4"]);
+    view.visibleRanges = [{ from: 0, to: text.length }];
+    mounted.change(view.state, true);
+    queue.tasks.shift()!();
+    await Promise.resolve();
+    expect(replies).toHaveLength(2);
+    replies.pop()!();
+    expect(colors()).toEqual(["4", "7"]);
+    fail = true;
+    replies.shift()!();
+    expect(colors()).toEqual(["7"]);
+    mounted.destroy();
+  }
+});
+
+test("composition retry does not blink a still visible mixed fence", async () => {
+  const queue = controlled();
+  const replies: (() => void)[] = [];
+  const [plugin] = createEditingFenceHighlighting(
+    workerLoader(replies),
+    queue.defer
+  );
+  const view = {
+    ...editor("~~~json\n42\n~~~\n\n~~~js\n7\n~~~"),
+    compositionStarted: true,
+    update() {
+      return;
+    },
+  };
+  const m = mount({ plugin }, view);
+  queue.tasks.shift()!();
+  await Promise.resolve();
+  replies.shift()!();
+  expect(m.plugin.decorations.size).toBe(0);
+  view.compositionStarted = false;
+  m.plugin.resume();
+  replies.shift()!();
+  expect(m.plugin.decorations.size).toBe(2);
+  queue.tasks.shift()!();
+  replies.shift()!();
+  expect(m.plugin.decorations.size).toBe(2);
+  replies.shift()!();
+  expect(m.plugin.decorations.size).toBe(2);
+  m.destroy();
 });

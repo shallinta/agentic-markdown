@@ -8,6 +8,10 @@
 
 实验台可检查当前文档数需要的最低高度。测试恰好容纳时显示占位实测，测试少 1 px 时提示空间不足，原布局保持。见[F-034d 迭代](iterations/F-034d-secondary-pane-minimum-height.md)。
 
+## 查看 JSON 代码（F-024k）
+
+[F-024k](iterations/F-024k-independent-json-fences.md)（alpha.440，已代验）。在顶层短代码块的起始围栏后写 `json`，大小写均可。在编辑模式和独立阅读窗中，键名、字符串和数值等会按语法着色，数字与布尔值共用一种颜色。JSON 和 JavaScript 系列代码可以混排，某种语言加载失败时仍可看原文。源码模式保持原样。
+
 ## 查看 JSX 和 TSX 代码（F-048i）
 
 [F-048i](iterations/F-048i-jsx-tsx-fences.md)（alpha.439，已代验）。在顶层短代码块的起始围栏后写 `jsx` 或 `tsx`，大小写均可。编辑模式和独立阅读窗会为标签名、属性和表达式着色，TSX 也会显示类型标注的颜色。代码里的 `<button>` 等标签保留原文，无法点击。切到源码模式可查看完整围栏。

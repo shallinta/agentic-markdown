@@ -1,5 +1,7 @@
 import { expect, test } from "bun:test";
 
+import { parser as json } from "@lezer/json";
+
 import { parseReadingMarkdown } from "./canonical-parser";
 import { fenceParser } from "./fence-grammar";
 import { encodeFenceSpans } from "./fence-spans";
@@ -21,9 +23,11 @@ test("reader fence colors require no static parser and load the local worker on 
   const imports = new Bun.Transpiler({ loader: "js" }).scanImports(
     await build.outputs[0].text()
   );
-  expect(imports).toEqual([
-    { kind: "dynamic-import", path: "./fence-parser.worker?worker&inline" },
+  expect(imports.map((i) => i.path).sort()).toEqual([
+    "./fence-parser.worker?worker&inline",
+    "./json-fence.worker?worker&inline",
   ]);
+  expect(imports.every((i) => i.kind === "dynamic-import")).toBe(true);
 });
 
 const fence = (value: string) => "~~~js\n" + value + "\n~~~";
@@ -177,7 +181,7 @@ function harness(values: string[], failFirst = false, labels: string[] = []) {
                     id,
                     ms: 1,
                     rows: encodeFenceSpans(texts, (i) =>
-                      fenceParser(languages[i])
+                      languages[i] === "json" ? json : fenceParser(languages[i])
                     ),
                   },
                 })
@@ -324,5 +328,60 @@ test("reader assigns TypeScript to raw aliases only and keeps dialects through f
   h.pending.shift()!();
   expect(names()).toEqual(["Size", "number"]);
   expect(h.state().loads).toBe(1);
+  h.dispose();
+});
+
+test("reader combines independent JSON and JS colors in source order and clears folded rows", async () => {
+  const text = '{"标题":"中文🙂","ok":true,"n":42}';
+  const h = harness([text, "7", "99", "3", "5"], false, [
+    "JSON 示例",
+    "js",
+    "jsonx",
+    "json",
+    "js",
+  ]);
+  h.see();
+  await Promise.resolve();
+  expect(h.requests).toEqual([
+    [text, "3"],
+    ["7", "5"],
+  ]);
+  const numbers = () =>
+    h.highlights.get("agentic-code-value")?.ranges.map((r) => r.value);
+  h.pending.pop()!();
+  expect(numbers()).toEqual(["7", "5"]);
+  h.pending.shift()!();
+  expect(numbers()).toEqual(["true", "42", "7", "3", "5"]);
+  expect(
+    h.highlights.get("agentic-code-name")?.ranges.map((r) => r.value)
+  ).toEqual(['"标题"', '"ok"', '"n"']);
+  expect(h.samples[0].text.data).toBe(text);
+  h.samples[0].pre.hidden = true;
+  h.samples[3].pre.hidden = true;
+  h.toggle();
+  await Promise.resolve();
+  h.pending.shift()!();
+  expect(numbers()).toEqual(["7", "5"]);
+  expect(h.state().terminated).toBe(1);
+  h.dispose();
+  expect(h.state().terminated).toBe(2);
+});
+
+test("a missing JSON module does not prevent JS colors and fresh visibility retries only JSON", async () => {
+  const h = harness(["42", "17"], true, ["json", "js"]);
+  h.see();
+  await Promise.resolve();
+  h.pending.shift()!();
+  expect(
+    h.highlights.get("agentic-code-value")?.ranges.map((r) => r.value)
+  ).toEqual(["17"]);
+  h.see(false);
+  h.see();
+  await Promise.resolve();
+  for (const send of h.pending) send();
+  expect(
+    h.highlights.get("agentic-code-value")?.ranges.map((r) => r.value)
+  ).toEqual(["42", "17"]);
+  expect(h.state().loads).toBe(3);
   h.dispose();
 });

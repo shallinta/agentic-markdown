@@ -19,6 +19,156 @@ const success = (request: LocalImageRequest, width = 1, height = 1) => ({
 });
 const noop = () => undefined;
 
+function competingViews(width = 3000) {
+  const timers: (() => void)[] = [];
+  const shared = createSharedEditingImageBudget(undefined, (run) => {
+    timers.push(run);
+    return noop;
+  });
+  const reads: string[] = [];
+  const a = shared.attach("one", (r) => {
+    reads.push(r.reference);
+    return Promise.resolve(success(r, width, 1024));
+  });
+  const b = shared.attach("two", (r) =>
+    Promise.resolve(success(r, 1024, 1024))
+  );
+  const first = a.acquire("a.png", noop)!;
+  const other = b.acquire("a.png", noop)!;
+  return { a, b, shared, timers, reads, first, other };
+}
+
+test("edits reserve only bytes and re-read the current spelling before redisplay", async () => {
+  const { a, b, shared, timers, reads, first, other } = competingViews();
+  await flush();
+  expect(other.getSnapshot().status).toBe("budget");
+  let current = first;
+  for (let i = 0; i < 3; i++) {
+    a.beginEdit();
+    current.release();
+    await flush();
+    expect(current.getSnapshot().status).toBe("released");
+    expect(shared.reservedBytes()).toBe(3000 * 1024 * 8 + 8);
+    expect(shared.diagnostics()).toMatchObject({
+      retained: 0,
+      presentation: 0,
+      routes: 1,
+    });
+    timers[i - 1]?.();
+    a.beginEdit();
+    await flush();
+    current = a.acquire("%61.png", noop)!;
+    expect(current.getSnapshot().status).toBe("loading");
+    await flush();
+    expect(current.getSnapshot().status).toBe("ready");
+    expect(shared.reservedBytes()).toBe(0);
+    expect(other.getSnapshot().status).toBe("budget");
+  }
+  expect(reads).toEqual(["a.png", "%61.png", "%61.png", "%61.png"]);
+  current.release();
+  await flush();
+  expect(other.getSnapshot().status).toBe("ready");
+  a.dispose();
+  b.dispose();
+});
+
+test("another reference cannot spend a reservation and expiry admits waiting views", async () => {
+  for (const end of ["timeout", "dispose", "invalidate", "expire"] as const) {
+    const { a, b, shared, timers, first, other } = competingViews();
+    await flush();
+    a.beginEdit();
+    first.release();
+    await flush();
+    const changed = a.acquire("changed.png", noop)!;
+    await flush();
+    expect(changed.getSnapshot().status).toBe("budget");
+    expect(timers).toHaveLength(1);
+    if (end === "timeout") timers[0]();
+    else a[end]();
+    await flush();
+    expect(shared.reservedBytes()).toBe(0);
+    expect(other.getSnapshot().status).toBe("ready");
+    a.dispose();
+    b.dispose();
+    expect(shared.diagnostics().routes).toBe(0);
+  }
+});
+
+test("duplicate images reserve a single result and both displays", async () => {
+  const { a, b, shared, first, other } = competingViews(2000);
+  const alias = a.acquire("%61.png", noop)!;
+  await flush();
+  expect(alias.getSnapshot().status).toBe("ready");
+  a.beginEdit();
+  first.release();
+  alias.release();
+  await flush();
+  expect(shared.reservedBytes()).toBe(2000 * 1024 * 12 + 8);
+  expect(other.getSnapshot().status).toBe("budget");
+  const one = a.acquire("a.png", noop)!;
+  const two = a.acquire("a.png", noop)!;
+  await flush();
+  expect(one.getSnapshot().status).toBe("ready");
+  expect(two.getSnapshot().status).toBe("ready");
+  expect(shared.reservedBytes()).toBe(0);
+  a.dispose();
+  b.dispose();
+});
+
+test("a release callback reopening the same path cannot orphan its reservation", async () => {
+  const shared = createSharedEditingImageBudget();
+  const a = shared.attach("one", (r) =>
+    Promise.resolve(success(r, 1000, 1024))
+  );
+  let reentry: ReturnType<typeof a.acquire> | undefined;
+  const alias = a.acquire("a.png", noop)!;
+  const original = a.acquire("a.png", () => {
+    if (original.getSnapshot().status === "released")
+      reentry = a.acquire("%61.png", noop);
+  })!;
+  await flush();
+  a.beginEdit();
+  alias.release();
+  original.release();
+  expect(reentry).toBeNull();
+  const next = a.acquire("%61.png", noop)!;
+  expect(next.getSnapshot().status).toBe("loading");
+  await flush();
+  expect(next.getSnapshot().status).toBe("ready");
+  expect(shared.reservedBytes()).toBe(0);
+  a.beginEdit();
+  next.release();
+  expect(shared.reservedBytes()).toBe(1000 * 1024 * 8 + 8);
+  a.dispose();
+  expect(shared.reservedBytes()).toBe(0);
+});
+
+test("failed replacement releases held space even with no capacity timer", async () => {
+  const shared = createSharedEditingImageBudget();
+  let fail = false;
+  const a = shared.attach("one", (r) => {
+    if (fail) throw Error("unavailable");
+    return Promise.resolve(success(r, 3000, 1024));
+  });
+  const b = shared.attach("two", (r) =>
+    Promise.resolve(success(r, 1024, 1024))
+  );
+  const first = a.acquire("a.png", noop)!;
+  const other = b.acquire("a.png", noop)!;
+  await flush();
+  a.beginEdit();
+  first.release();
+  await flush();
+  fail = true;
+  const replacement = a.acquire("a.png", noop)!;
+  await flush();
+  expect(replacement.getSnapshot().status).toBe("failed");
+  expect(shared.reservedBytes()).toBe(0);
+  expect(other.getSnapshot().status).toBe("ready");
+  a.dispose();
+  b.dispose();
+});
+
 test("one view releasing its budget admits the other using its own reader", async () => {
   const shared = createSharedEditingImageBudget();
   const reads: string[] = [];

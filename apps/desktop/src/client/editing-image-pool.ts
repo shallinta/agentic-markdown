@@ -44,6 +44,20 @@ export function createEditingImagePool(
     presentation = 0,
     inflight = 0;
   const entries = new Map<string, Entry>();
+  // Only shared views opt in. Reserve bytes, never an old result or a reader.
+  const reservations = new Map<string, number>();
+  let reserved = 0;
+  const used = () => retained + presentation + reserved;
+  function takeReservation(key: string) {
+    const bytes = reservations.get(key);
+    if (!bytes) return 0;
+    reservations.delete(key);
+    reserved -= bytes;
+    return bytes;
+  }
+  function cancelReservation(key: string) {
+    if (takeReservation(key)) capacity();
+  }
   const pending = new Set<Entry>(),
     budgetBlocked = new Map<Entry, { cost: number; release: number }>(),
     displayBlocked = new Set<Entry>();
@@ -72,7 +86,7 @@ export function createEditingImagePool(
     for (const lease of entry.leases) {
       if (lease.bytes) continue;
       const bytes = entry.result.width * entry.result.height * 4;
-      if (retained + presentation + bytes <= MAX_IMAGE_CACHE_BYTES) {
+      if (used() + bytes <= MAX_IMAGE_CACHE_BYTES) {
         lease.bytes = bytes;
         presentation += bytes;
         publish(lease, { status: "ready", result: entry.result });
@@ -111,7 +125,7 @@ export function createEditingImagePool(
         // A pending response may have already observed this release before
         // this microtask ran. Only retry after *another* real release.
         if (rejection.release === release) continue;
-        if (retained + presentation + rejection.cost <= MAX_IMAGE_CACHE_BYTES) {
+        if (used() + rejection.cost <= MAX_IMAGE_CACHE_BYTES) {
           forgetRetry(entry);
           retry(entry);
         } else deferred.add(entry);
@@ -149,6 +163,7 @@ export function createEditingImagePool(
         value.requestId !== requestId ||
         !value.ok
       ) {
+        cancelReservation(entry.key);
         entry.status = "failed";
         for (const lease of entry.leases) publish(lease, { status: "failed" });
         return;
@@ -158,7 +173,11 @@ export function createEditingImagePool(
       // Never retain an image that cannot display even its first occurrence.
       // Otherwise two invisible cached results can permanently block each other.
       const admission = cost + pixels;
-      if (retained + presentation + admission > MAX_IMAGE_CACHE_BYTES) {
+      // Spend only this reference's reservation on the fresh response.
+      const before = used();
+      const credit = takeReservation(entry.key);
+      if (used() + admission > MAX_IMAGE_CACHE_BYTES) {
+        if (credit) capacity();
         entry.status = "budget";
         budgetBlocked.set(entry, { cost: admission, release });
         for (const lease of entry.leases) publish(lease, { status: "budget" });
@@ -169,8 +188,10 @@ export function createEditingImagePool(
       retained += cost;
       entry.status = "ready";
       display(entry);
+      if (used() < before) capacity();
     } catch {
       if (alive(entry)) {
+        cancelReservation(entry.key);
         entry.status = "failed";
         for (const lease of entry.leases) publish(lease, { status: "failed" });
       }
@@ -224,7 +245,8 @@ export function createEditingImagePool(
     cancelRetry = undefined;
     deferred = new Set();
     displayBlocked.clear();
-    retained = presentation = 0;
+    reservations.clear();
+    reserved = retained = presentation = 0;
     invalidating = false;
     if (failed) throw failure;
   }
@@ -263,16 +285,18 @@ export function createEditingImagePool(
       pump();
       return {
         getSnapshot: () => lease.state,
-        release() {
+        release(forEdit?: () => boolean) {
           if (!lease.live) return;
           lease.live = false;
           lease.state = { status: "released" };
           try {
             lease.notify();
           } finally {
-            const before = retained + presentation;
+            const before = used();
             entry.leases.delete(lease);
             presentation -= lease.bytes;
+            const reserve =
+              (lease.bytes || reservations.has(key)) && forEdit?.();
             lease.bytes = 0;
             if (!entry.leases.size) {
               pending.delete(entry);
@@ -283,7 +307,12 @@ export function createEditingImagePool(
               entry.cost = 0;
               entry.result = undefined;
             }
-            if (retained + presentation < before) capacity();
+            if (reserve && used() < before) {
+              const freed = before - used();
+              reservations.set(key, (reservations.get(key) ?? 0) + freed);
+              reserved += freed;
+            }
+            if (used() < before) capacity();
             else pump();
           }
         },
@@ -295,6 +324,9 @@ export function createEditingImagePool(
       disposed = true;
       invalidate();
     },
+    cancelReservation,
+    hasReservation: (key: string) => reservations.has(key),
+    reservedBytes: () => reserved,
     diagnostics: () => ({
       entries: entries.size,
       retained,

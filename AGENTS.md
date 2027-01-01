@@ -1,5 +1,9 @@
 # AGENTS.md
 
+## F-039j alpha.390 编辑时的图片优先级（2027-01-01）
+
+实验 WK 已验橙图与蓝图分别优先时连续粘贴和撤销，改引用后显示正确。普通 WK 已回归单文档。下一片 F-039k 核对连续输入超过预留时限后的表现和释放边界。见 [F-039j 迭代](docs/iterations/F-039j-retain-image-priority.md)。
+
 ## F-039i alpha.389 副区压缩与图片释放（2027-01-01）
 
 隔离 WK 已验三篇文档、双向压至 33 px、另一篇自动补图及草稿撤销。编辑文末时图片会与等待图交换，下一片 F-039j 处理。见 [F-039i 迭代](docs/iterations/F-039i-collapsed-image-views.md)。

@@ -9,7 +9,11 @@ import type { ImageTransport } from "./local-images";
 // Only the pool sees the synthetic key. The service always gets the real handle
 // and original spelling. A new scope represents a fresh document/asset epoch.
 export function createSharedEditingImageBudget(
-  scheduleRetry?: Parameters<typeof createEditingImagePool>[2]
+  scheduleRetry?: Parameters<typeof createEditingImagePool>[2],
+  scheduleExpiry = (expire: () => void) => {
+    const timer = setTimeout(expire, 1000);
+    return () => clearTimeout(timer);
+  }
 ) {
   const routes = new Map<
     string,
@@ -31,9 +35,24 @@ export function createSharedEditingImageBudget(
       invalidating = false;
     let keys = new Map<string, { id: string; uses: number }>();
     const leases = new Set<EditingImageLease>();
+    const releasing = new Set<string>();
+    let editing = false;
+    const held = new Map<string, string>();
+    let expiry: { cancel: () => void } | undefined;
+    function stopExpiry() {
+      expiry?.cancel();
+      expiry = undefined;
+    }
+    function expire() {
+      stopExpiry();
+      for (const id of held.values()) pool.cancelReservation(id);
+      held.clear();
+    }
     function invalidate() {
       if (invalidating) return;
       invalidating = true;
+      editing = false;
+      expire();
       // Releasing one lease can pump another. Revoke all routes first.
       for (const key of keys.values()) routes.delete(key.id);
       keys = new Map();
@@ -49,14 +68,24 @@ export function createSharedEditingImageBudget(
       if (errors.length) throw new AggregateError(errors);
     }
     return {
+      beginEdit() {
+        if (closed || invalidating || editing || !leases.size) return;
+        // CodeMirror removes the old widgets synchronously after plugin update.
+        // Selection changes, scroll and other later releases are not edits.
+        editing = true;
+        queueMicrotask(() => {
+          editing = false;
+        });
+      },
+      expire,
       acquire(reference: string, notify: () => void) {
         if (closed || invalidating) return null;
         const generation = keys;
         const path = localImageReference(reference);
-        if (path === null) return null;
+        if (path === null || releasing.has(path)) return null;
         let key = keys.get(path);
         if (!key) {
-          key = { id: crypto.randomUUID(), uses: 0 };
+          key = { id: held.get(path) ?? crypto.randomUUID(), uses: 0 };
           keys.set(path, key);
           routes.set(key.id, { handle, reference, read });
         }
@@ -65,6 +94,10 @@ export function createSharedEditingImageBudget(
         // A lease never handed to the caller must not notify that caller.
         let delivered = false;
         const inner = pool.acquire(key.id, () => {
+          if (held.get(path) === key.id && !pool.hasReservation(key.id)) {
+            held.delete(path);
+            if (!held.size) stopExpiry();
+          }
           if (delivered) notify();
         });
         if (!inner) throw Error("Unexpected pool rejection");
@@ -75,8 +108,30 @@ export function createSharedEditingImageBudget(
             if (--key.uses === 0) {
               routes.delete(key.id);
               generation.delete(path);
+              if (!editing) pool.cancelReservation(key.id);
             }
-            inner.release();
+            // A synchronous release notification must not reopen the old
+            // entry before the pool has discarded its pixels and charged it.
+            const outermost = !releasing.has(path);
+            releasing.add(path);
+            try {
+              inner.release(() => {
+                if (!editing || generation !== keys) return false;
+                held.set(path, key.id);
+                // Bound the whole burst, including edits that remove the image.
+                if (!expiry) {
+                  const ticket = {
+                    cancel: scheduleExpiry(() => {
+                      if (expiry === ticket) expire();
+                    }),
+                  };
+                  expiry = ticket;
+                }
+                return true;
+              });
+            } finally {
+              if (outermost) releasing.delete(path);
+            }
           },
         };
         leases.add(lease);
@@ -97,6 +152,7 @@ export function createSharedEditingImageBudget(
   }
   return {
     attach,
+    reservedBytes: pool.reservedBytes,
     diagnostics: () => ({ ...pool.diagnostics(), routes: routes.size }),
   };
 }

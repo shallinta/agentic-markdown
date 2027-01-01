@@ -33,7 +33,10 @@ import { imagePlaceholder, type ImageTransport } from "./local-images";
 import { longLineProtection } from "./long-line-protection";
 import type { createSharedEditingImageBudget } from "./shared-editing-image-budget";
 
-type ViewPool = Pick<EditingImagePool, "acquire" | "invalidate" | "dispose">;
+type ViewPool = Pick<EditingImagePool, "acquire" | "invalidate" | "dispose"> & {
+  beginEdit?: () => void;
+  expire?: () => void;
+};
 
 interface Binding {
   current: () =>
@@ -408,6 +411,7 @@ export class EditingImages {
   }
   update(update: ViewUpdate) {
     if (update.docChanged) {
+      this.pool?.beginEdit?.();
       this.summary = undefined;
       this.known.clear();
     }
@@ -501,6 +505,8 @@ export class EditingImages {
       });
     this.owner.observe(this.candidate || visibleKnown);
     const state = this.owner.getSnapshot();
+    if (state.status === "idle" || state.status === "failed")
+      this.pool.expire?.();
     if (state.status === "failed") {
       if (!this.failed) {
         this.failed = true;

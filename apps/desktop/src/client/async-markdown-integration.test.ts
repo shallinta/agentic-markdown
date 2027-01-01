@@ -3,9 +3,10 @@ import { expect, test } from "bun:test";
 import { ensureSyntaxTree, syntaxTreeAvailable } from "@codemirror/language";
 import type { Tree } from "@lezer/common";
 
-import type {
-  DocumentSnapshot,
-  SaveDocumentRequest,
+import {
+  MAX_DOCUMENT_BYTES,
+  type DocumentSnapshot,
+  type SaveDocumentRequest,
 } from "../shared/documents";
 import { analyzeTextFidelity } from "../shared/text-fidelity";
 
@@ -118,6 +119,31 @@ async function setup(multiline = false, override?: string) {
     },
   };
 }
+
+test("over-limit edit rejected by the controller leaves the mounted parse intact", async () => {
+  const f = await setup(false, "# Original\n\n" + "a".repeat(12000));
+  try {
+    const original = f.state();
+    f.session.mountView(original);
+    const draft = original.update({
+      changes: { from: 0, insert: "a".repeat(MAX_DOCUMENT_BYTES) },
+    });
+    expect(f.controller.updateEditor(f.snapshot.documentId, draft)).toBe(false);
+    expect(f.controller.getSnapshot().error).toContain("1 MiB");
+    await Promise.resolve();
+    expect(f.state()).toBe(original);
+    expect(f.session.snapshot().pendingCount).toBe(0);
+    f.worker.reply(f.worker.requests[0]);
+    expect(f.worker.requests).toHaveLength(1);
+    expect(
+      ensureSyntaxTree(original, original.doc.length, 100)?.topNode.firstChild
+        ?.name
+    ).toBe("ATXHeading1");
+    expect(f.controller.isDirty(f.snapshot.documentId)).toBe(false);
+  } finally {
+    f.cleanup();
+  }
+});
 
 test("closed frontmatter first background tree is accepted by actual controller without safe fallback", async () => {
   const f = await setup(

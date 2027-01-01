@@ -4,7 +4,7 @@ import {
   syntaxTreeAvailable,
 } from "@codemirror/language";
 import { StateField, type EditorState, type Text } from "@codemirror/state";
-import { ViewPlugin } from "@codemirror/view";
+import { ViewPlugin, type ViewUpdate } from "@codemirror/view";
 import {
   Parser,
   type Input,
@@ -70,6 +70,9 @@ export class MarkdownParseSession {
   readonly policy = workPolicy;
   private worker?: MarkdownWorker;
   private active = false;
+  // A view can reject or defer a prepared transaction. Once attached, only
+  // actual view updates (including a remount) may replace the pending work.
+  private viewManaged = false;
   private viewGeneration = 0;
   private serial = 0;
   private latest?: Request;
@@ -150,6 +153,24 @@ export class MarkdownParseSession {
       !!this.acceptedCost(doc, tree)
     );
   }
+  mountView(state: EditorState) {
+    // Before the first mount a speculative state may have queued work. A
+    // short or already parsed document won't request its own replacement.
+    if (this.latest && this.latest.doc !== state.doc) this.destroy();
+    this.viewManaged = true;
+    this.mount(state);
+  }
+  prepareChange(state: EditorState) {
+    // Headless consumers have no view update. Their long parses still start
+    // in parseRequest, and switching to short text retires the worker here.
+    if (!this.viewManaged && !needsBackgroundParsing(state))
+      this.cancelPending();
+  }
+  acceptViewChange(state: EditorState) {
+    if (!this.factory) return;
+    if (needsBackgroundParsing(state)) this.request(state.doc);
+    else this.cancelPending();
+  }
   mount(state: EditorState) {
     if (
       this.factory &&
@@ -174,6 +195,8 @@ export class MarkdownParseSession {
     this.pump();
   }
   parseRequest(doc: Text) {
+    if (this.viewManaged && this.latest?.doc !== doc)
+      return { tree: undefined, until: undefined };
     // CM carries unconsumed placeholder waits across states. Never attach
     // one while preparing a new document: it may outlive the view that
     // starts the job. Mount and doc changes schedule a parse on their own.
@@ -347,8 +370,7 @@ export class MarkdownParseSession {
 export const asyncMarkdownSession = StateField.define<MarkdownParseSession>({
   create: (state) => new MarkdownParseSession(state.field(editorFaultSession)),
   update: (value, transaction) => {
-    if (transaction.docChanged && !needsBackgroundParsing(transaction.state))
-      value.cancelPending();
+    if (transaction.docChanged) value.prepareChange(transaction.state);
     return value;
   },
 });
@@ -357,7 +379,10 @@ export const asyncMarkdownLifecycle = ViewPlugin.fromClass(
     private session: MarkdownParseSession;
     constructor(view: import("@codemirror/view").EditorView) {
       this.session = view.state.field(asyncMarkdownSession);
-      this.session.mount(view.state);
+      this.session.mountView(view.state);
+    }
+    update(update: ViewUpdate) {
+      if (update.docChanged) this.session.acceptViewChange(update.state);
     }
     destroy() {
       this.session.destroy();

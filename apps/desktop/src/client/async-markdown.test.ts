@@ -114,6 +114,115 @@ test("grammar mismatch in reply or nested wire faults before accepting an old nu
 });
 const dense = "**bold** [link](x) &amp; ".repeat(9000);
 
+test("first mount ignores a discarded long transaction on a short document", async () => {
+  const worker = new ControlledWorker();
+  setMarkdownWorkerFactory(() => worker);
+  const state = createRawEditorState("# short");
+  const session = state.field(asyncMarkdownSession);
+  const discarded = state.update({
+    changes: { from: 0, to: state.doc.length, insert: "z".repeat(12000) },
+  }).state;
+  expect(needsBackgroundParsing(discarded)).toBe(true);
+  session.mountView(state);
+  try {
+    await Promise.resolve();
+    expect(worker.requests).toHaveLength(0);
+    expect(session.snapshot().textReferenceCount).toBe(0);
+    expect(syntaxTree(state).topNode.firstChild?.name).toBe("ATXHeading1");
+    session.acceptViewChange(discarded);
+    await Promise.resolve();
+    expect(worker.requests).toHaveLength(1);
+    expect(worker.requests[0].text).toBe(discarded.doc.toString());
+  } finally {
+    session.destroy();
+  }
+});
+
+for (const replacement of ["# short", "X".repeat(12000)]) {
+  test(`undelivered ${replacement.length}-unit replacement cannot wake a retiring view`, async () => {
+    const workers: ControlledWorker[] = [];
+    setMarkdownWorkerFactory(() => {
+      const worker = new ControlledWorker();
+      workers.push(worker);
+      return worker;
+    });
+    const old = createRawEditorState("# Title\n\n" + "a".repeat(12000));
+    const session = old.field(asyncMarkdownSession);
+    session.mountView(old);
+    try {
+      const waiting = session.parseRequest(old.doc).until;
+      expect(waiting).toBeDefined();
+      let wakes = 0;
+      void waiting!.then(() => wakes++);
+      const next = old.update({
+        changes: { from: 0, to: old.doc.length, insert: replacement },
+      }).state;
+      await Promise.resolve();
+      session.destroy();
+      session.mountView(next);
+      await Promise.resolve();
+      expect(wakes).toBe(0);
+      expect(workers[0].terminated).toBe(true);
+      // A late parser pass over the old state must not displace the new one.
+      ensureSyntaxTree(old, old.doc.length, 100);
+      expect(syntaxTreeAvailable(old)).toBe(false);
+      await Promise.resolve();
+      if (needsBackgroundParsing(next)) {
+        expect(workers).toHaveLength(2);
+        expect(workers[1].requests[0].text).toBe(replacement);
+        workers[1].complete();
+        expect(
+          ensureSyntaxTree(next, next.doc.length, 100)?.topNode.firstChild?.name
+        ).toBe("Paragraph");
+        expect(workers[1].requests).toHaveLength(1);
+      } else {
+        expect(workers).toHaveLength(1);
+        expect(syntaxTree(next).topNode.firstChild?.name).toBe("ATXHeading1");
+      }
+      expect(next.field(rawText)).toBe(replacement);
+      expect(next.field(editorFaultSession).fault).toBeNull();
+    } finally {
+      session.destroy();
+    }
+  });
+}
+
+test("only delivered edits replace a live view's background request", async () => {
+  const worker = new ControlledWorker();
+  setMarkdownWorkerFactory(() => worker);
+  const state = createRawEditorState("# Title\n\n" + "a".repeat(12000));
+  const session = state.field(asyncMarkdownSession);
+  session.mountView(state);
+  try {
+    const accepted = state.update({ changes: { from: 0, insert: "#" } }).state;
+    session.acceptViewChange(accepted);
+    const discarded = accepted.update({
+      changes: { from: 0, insert: "X" },
+    }).state;
+    const short = accepted.update({
+      changes: { from: 0, to: accepted.doc.length, insert: "short" },
+    }).state;
+    await Promise.resolve();
+    expect(worker.terminated).toBe(false);
+    worker.complete();
+    expect(worker.requests).toHaveLength(2);
+    expect(worker.requests[1].text).toBe(accepted.doc.toString());
+    worker.complete();
+    ensureSyntaxTree(discarded, discarded.doc.length, 100);
+    expect(syntaxTreeAvailable(discarded)).toBe(false);
+    expect(
+      ensureSyntaxTree(accepted, accepted.doc.length, 100)?.topNode.firstChild
+        ?.name
+    ).toBe("ATXHeading2");
+    expect(session.snapshot().staleDiscarded).toBe(1);
+    session.acceptViewChange(short);
+    expect(worker.terminated).toBe(true);
+    expect(session.snapshot().textReferenceCount).toBe(0);
+  } finally {
+    session.destroy();
+  }
+});
+
 test("remount before a view update leaves only the live parser waiting for its worker", async () => {
   const workers: ControlledWorker[] = [];
   setMarkdownWorkerFactory(() => {

@@ -16,6 +16,7 @@ export const fenceModuleLabels = {
   shell: "Shell",
   go: "Go",
   java: "Java",
+  rust: "Rust",
 } satisfies Record<FenceModule, string>;
 
 export const fenceModules = Object.keys(fenceModuleLabels) as FenceModule[];

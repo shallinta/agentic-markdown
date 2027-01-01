@@ -12,9 +12,20 @@ import { parser as yaml } from "@lezer/yaml";
 import { createFenceModules } from "./fence-batches";
 import { FENCE_STYLES, readFenceSpans } from "./fence-protocol";
 import type { FenceWorker } from "./fence-worker-client";
+import { rustGrammar } from "./rust-grammar";
 import { shellGrammar } from "./shell-grammar";
 
 for (const [language, grammar, texts] of [
+  [
+    "rust",
+    rustGrammar,
+    [
+      '#![allow(dead_code)] #[cfg(any(test, feature="茶"))] fn f() -> ! { std::panic!("🙂") }',
+      "fn borrow<'a>(s: &'a str) -> &'a str { s }",
+      "macro_rules! test { () => () }\nfn main() { /* 注释 */ let x = !false; vec![1,",
+      "1+".repeat(1024),
+    ],
+  ],
   [
     "java",
     java,
@@ -136,6 +147,58 @@ for (const [language, grammar, texts] of [
     }
   );
 }
+
+test("Rust spans distinguish negation, macros and never types across raw newlines", async () => {
+  const lines = [
+    "fn f<'a>() -> ! {",
+    "// 中文🙂",
+    'let s = r#"第一行',
+    '第二行"#;',
+    "let b = !false; panic!(); }",
+  ];
+  const texts = ["\n", "\r", "\r\n"].map((eol) => lines.join(eol));
+  texts.push(
+    lines[0] +
+      "\r\n" +
+      lines[1] +
+      "\r" +
+      lines[2] +
+      "\r\n" +
+      lines[3] +
+      "\n" +
+      lines[4]
+  );
+  const worker = new Worker(new URL("./rust-fence.worker.ts", import.meta.url));
+  try {
+    const payload = await new Promise<unknown>((resolve, reject) => {
+      worker.onerror = reject;
+      worker.onmessage = (e) => resolve(e.data);
+      worker.postMessage({ id: 1, texts, languages: texts.map(() => "rust") });
+    });
+    const checked = readFenceSpans(payload, 1, texts)!;
+    expect(checked.result.blocks).toBe(4);
+    for (const [i, text] of texts.entries()) {
+      const row = checked.rows[i]!;
+      const spans = new Map<string, string>();
+      const bangs = [];
+      for (let j = 0; j < row.length; j += 3) {
+        const token = text.slice(row[j], row[j + 1]);
+        const style = FENCE_STYLES[row[j + 2]];
+        if (token === "!") bangs.push(style);
+        spans.set(token, style);
+      }
+      expect(bangs).toEqual(["tok-typeName", "tok-operator", "tok-meta"]);
+      expect(spans.get("'a")).toBe("tok-labelName");
+      expect(spans.get("// 中文🙂")).toBe("tok-comment");
+      expect(
+        spans.get(text.slice(text.indexOf("r#"), text.lastIndexOf("#") + 1))
+      ).toBe("tok-string2");
+      expect(spans.get("panic")).toBe("tok-meta");
+    }
+  } finally {
+    worker.terminate();
+  }
+});
 
 test("Java comments and text blocks map back to original line endings", async () => {
   const lines = [

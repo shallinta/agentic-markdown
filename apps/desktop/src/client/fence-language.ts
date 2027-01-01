@@ -13,6 +13,11 @@ export const javascriptFence = {
 // Keep paths literal for Vite and require a loader for every wire module.
 const workers = {
   javascript: javascriptFence.worker,
+  rust: async () => {
+    const { default: LocalWorker } =
+      await import("./rust-fence.worker?worker&inline");
+    return () => new LocalWorker();
+  },
   java: async () => {
     const { default: LocalWorker } =
       await import("./java-fence.worker?worker&inline");
@@ -70,6 +75,7 @@ const languages = {
   shell: { name: "Shell", alias: ["sh", "bash"] },
   go: { name: "Go", alias: ["golang"] },
   java: { name: "Java", alias: [] },
+  rust: { name: "Rust", alias: ["rs"] },
 } satisfies Record<FenceLanguage, { name: string; alias: string[] }>;
 const aliases = new Map<string, FenceLanguage>();
 for (const id of Object.keys(languages) as FenceLanguage[]) {

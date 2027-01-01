@@ -18,6 +18,7 @@ import { bindReaderFences, readerFenceText } from "./reader-fences";
 import { retainReadingCode } from "./reading-code-ownership";
 import { createReadingHeadingFolds } from "./reading-heading-folds";
 import { createReadingSearchRegistry } from "./reading-search-registry";
+import { rustGrammar } from "./rust-grammar";
 import { shellGrammar } from "./shell-grammar";
 
 test("reader fence colors require no static parser and load the local worker on demand", async () => {
@@ -40,6 +41,7 @@ test("reader fence colors require no static parser and load the local worker on 
     "./java-fence.worker?worker&inline",
     "./json-fence.worker?worker&inline",
     "./python-fence.worker?worker&inline",
+    "./rust-fence.worker?worker&inline",
     "./shell-fence.worker?worker&inline",
     "./yaml-fence.worker?worker&inline",
   ]);
@@ -280,6 +282,7 @@ function harness(
                       if (languages[i] === "shell") return shellGrammar;
                       if (languages[i] === "go") return goGrammar;
                       if (languages[i] === "java") return javaGrammar;
+                      if (languages[i] === "rust") return rustGrammar;
                       if (languages[i] === "yaml")
                         return yaml.configure({ bufferLength: 0 });
                       if (languages[i] === "html") return html;
@@ -513,6 +516,33 @@ test("reader combines independent JSON and JS colors in source order and clears 
   expect(h.pending).toHaveLength(0);
   expect(numbers()).toEqual(["7", "5"]);
   expect(h.state().terminated).toBe(1);
+  h.dispose();
+  expect(h.state().terminated).toBe(2);
+});
+
+test("Rust aliases share retries without blocking JavaScript or changing offsets", async () => {
+  const first = 'fn main() {\r\n// 中文🙂\rprintln!("茶");\n}';
+  const second = "#[derive(Debug)]\nstruct A { n: i32 }";
+  const sources = [first, "17", second];
+  const h = harness(sources, true, ["RuSt 示例", "js", "RS"]);
+  h.see();
+  await Promise.resolve();
+  h.pending.shift()!();
+  expect(h.ranges("value").map((r) => r.value)).toEqual(["17"]);
+  h.see();
+  await Promise.resolve();
+  expect(h.requests).toEqual([["17"], [first, second]]);
+  h.pending.shift()!();
+  expect(h.ranges("comment").map((r) => r.value)).toEqual(["// 中文🙂"]);
+  expect(h.ranges("string").map((r) => r.value)).toEqual(['"茶"']);
+  expect(h.ranges("keyword").map((r) => r.value)).toEqual([
+    "fn",
+    "println",
+    "!",
+    "#[derive(Debug)]",
+    "struct",
+  ]);
+  expect(h.samples.map((s) => s.text.data)).toEqual(sources);
   h.dispose();
   expect(h.state().terminated).toBe(2);
 });

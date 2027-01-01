@@ -37,6 +37,7 @@ import { headingStructureSteps } from "./heading-structure";
 import { javaGrammar } from "./java-grammar";
 import { createRawEditorState, rawText } from "./raw-buffer";
 import { createRegionFenceSample, repaintThree } from "./region-fence-sample";
+import { rustGrammar } from "./rust-grammar";
 import { shellGrammar } from "./shell-grammar";
 
 test("iterative standalone JavaScript spans match Lezer, including nested styles and unfinished expressions", () => {
@@ -358,6 +359,7 @@ function workerLoader(responses: (() => void)[], requests?: string[][]) {
                     if (language === "shell") return shellGrammar;
                     if (language === "go") return goGrammar;
                     if (language === "java") return javaGrammar;
+                    if (language === "rust") return rustGrammar;
                     if (language === "yaml")
                       return yaml.configure({ bufferLength: 0 });
                     if (language === "html") return html;
@@ -1734,6 +1736,7 @@ for (const [tag, code, token, moduleId] of [
   ["BaSh 示例", 'echo "茶🙂"\ngit status --short', "git", "shell"],
   ["GoLang 示例", '// 说明\nfunc 你好() { println("茶🙂") }', "你好", "go"],
   ["JaVa 示例", 'class 茶 { String s = "你好🙂"; }', "茶", "java"],
+  ["Rs 示例", 'fn main() { println!("茶🙂"); }', "println", "rust"],
 ] as const)
   test(
     tag + " colors survive out-of-order delivery and clear on source switch",

@@ -28,7 +28,7 @@ type MixedMainTabMetadataRead =
 // Same-process writes to one fixed slot retire older ownership, including ABA.
 const slotObservations = new Map<
   string,
-  { token: object; stores: number; tail: Promise<unknown> }
+  { token: object; readEpoch: object; stores: number; tail: Promise<unknown> }
 >();
 
 /** Isolated probe only. The ordinary checkpoint file is not a source for this store. */
@@ -44,7 +44,7 @@ export function createMixedMainTabMetadataStore(isolatedDir: string) {
   };
 }
 
-/** Dedicated production candidate slot; not connected to window events. */
+/** Dedicated production slot for mixed sessions. */
 export function createMixedMainTabCheckpointMetadataStore(dataDir: string) {
   const store = createMixedStore(
     resolve(dataDir, "main-tab-session-mixed-checkpoint.json")
@@ -91,6 +91,7 @@ export function createMixedMainTabCheckpointMetadataStore(dataDir: string) {
 function createMixedStore(path: string) {
   const observation = slotObservations.get(path) ?? {
     token: {},
+    readEpoch: {},
     stores: 0,
     tail: Promise.resolve(),
   };
@@ -108,10 +109,14 @@ function createMixedStore(path: string) {
   let tail: Promise<unknown> = Promise.resolve();
   function enqueue<T>(
     operation: () => Promise<T>,
-    reject: (reason: ReadFailure) => T
+    reject: (reason: ReadFailure) => T,
+    writing = false
   ): Promise<T> {
     if (closed || queued >= 64)
       return Promise.resolve(reject(closed ? "closed" : "queue-full"));
+    // Even a pending writer retires older reads. Ownership, however, only
+    // changes on publication or when the original bytes no longer match.
+    if (writing) observation.readEpoch = {};
     queued++;
     const next = observation.tail.then(operation).catch(() => reject("io"));
     observation.tail = next;
@@ -120,8 +125,11 @@ function createMixedStore(path: string) {
     });
     return next;
   }
-  async function read(): Promise<MixedMainTabMetadataRead> {
+  async function read(
+    observe?: (bytes: string) => void
+  ): Promise<MixedMainTabMetadataRead> {
     const persisted = await store.observePersisted((value, bytes) => {
+      if (typeof bytes === "string") observe?.(bytes);
       if (owner && (owner.token !== observation.token || owner.bytes !== bytes))
         owner = undefined;
       return value;
@@ -138,7 +146,37 @@ function createMixedStore(path: string) {
       return !closed && !!owner && owner.token === observation.token;
     },
     read() {
-      return enqueue(read, (status) => ({ status }));
+      return enqueue(
+        () => read(),
+        (status) => ({ status })
+      );
+    },
+    readObserved() {
+      const epoch = observation.readEpoch;
+      // Do not acquire ownership by reading. A later publication in this
+      // process retires the observation even if the bytes subsequently recur.
+      return enqueue(
+        async () => {
+          let original: string | undefined;
+          const result = await read((bytes) => {
+            original = bytes;
+          });
+          if (result.status !== "valid") return result;
+          if (original === undefined) return { status: "io" as const };
+          const token = observation.token;
+          const current = () =>
+            !closed &&
+            epoch === observation.readEpoch &&
+            token === observation.token;
+          const exactCurrent = checkpointPublicationGuard(
+            original,
+            path,
+            current
+          );
+          return { ...result, current, exactCurrent };
+        },
+        (status) => ({ status })
+      );
     },
     write(
       value: unknown,
@@ -264,7 +302,8 @@ function createMixedStore(path: string) {
             ? { status: "unknown", reason: "io" }
             : { status: "rejected", reason: observed.status };
         },
-        (reason) => ({ status: "rejected", reason })
+        (reason) => ({ status: "rejected", reason }),
+        true
       );
     },
     async close() {

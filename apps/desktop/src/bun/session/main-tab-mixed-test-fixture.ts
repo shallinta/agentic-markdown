@@ -35,7 +35,32 @@ export async function fixture() {
     await mkdir(dirname(path), { recursive: true });
     await writeFile(path, text);
   }
-  const settingsDir = join(directory, "settings");
+  const session = mixedTestSession({
+    settingsDir: join(directory, "settings"),
+    roots,
+    files,
+    explicitPath,
+  });
+  return {
+    ...session,
+    async close() {
+      await session.close();
+      await rm(directory, { recursive: true, force: true });
+    },
+  };
+}
+
+export function mixedTestSession({
+  settingsDir,
+  roots,
+  files,
+  explicitPath,
+}: {
+  settingsDir: string;
+  roots: readonly [string, string];
+  files: string[];
+  explicitPath: string;
+}) {
   let pickedFile = explicitPath;
   let pickedFolder: string = roots[0];
   const documents = createDocumentService({
@@ -61,7 +86,7 @@ export async function fixture() {
     if (!result.ok) throw Error(`Workspace fixture failed: ${op}`);
     return result;
   };
-  const openFolderTab = async (index: 0 | 1) => {
+  const selectRoot = async (index: 0 | 1) => {
     pickedFolder = roots[index];
     await call("select");
     for (let attempt = 0; attempt < 1000; attempt++) {
@@ -73,25 +98,29 @@ export async function fixture() {
         continue;
       }
       await roster.drain();
-      const page = await call("page", {
-        root: root.handle,
-        generation: root.generation,
-        cursor: 0,
-      });
-      const entry = page.nodes?.find(
-        (node) => node.kind === "file" && node.displayPath === files[index]
-      );
-      if (!entry) throw Error("Missing directory fixture file");
-      const opened = await workspace.open({
-        ...request(),
-        root: root.handle,
-        entry: entry.handle,
-      });
-      if (!opened.ok || !opened.snapshot)
-        throw Error("Could not open directory fixture file");
-      return opened.snapshot;
+      return root;
     }
     throw Error("Directory fixture scan incomplete");
+  };
+  const openFolderTab = async (index: 0 | 1) => {
+    const root = await selectRoot(index);
+    const page = await call("page", {
+      root: root.handle,
+      generation: root.generation,
+      cursor: 0,
+    });
+    const entry = page.nodes?.find(
+      (node) => node.kind === "file" && node.displayPath === files[index]
+    );
+    if (!entry) throw Error("Missing directory fixture file");
+    const opened = await workspace.open({
+      ...request(),
+      root: root.handle,
+      entry: entry.handle,
+    });
+    if (!opened.ok || !opened.snapshot)
+      throw Error("Could not open directory fixture file");
+    return opened.snapshot;
   };
   const openExplicit = async (path = explicitPath) => {
     pickedFile = path;
@@ -109,13 +138,13 @@ export async function fixture() {
     roots,
     files,
     explicitPath,
+    selectRoot,
     openFolderTab,
     openExplicit,
     async close() {
       await workspace.dispose();
       await documents.dispose();
       await roster.close();
-      await rm(directory, { recursive: true, force: true });
     },
   };
 }

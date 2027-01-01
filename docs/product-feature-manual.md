@@ -80,6 +80,8 @@ alpha.367 已验证关闭标签后的混合会话后台更新，末篇关闭时�
 
 alpha.369 起，主窗口打开独立文件后可记录已保存的标签，包括同窗的目录文件。关闭标签会更新本窗口持有的会话记录。目录会话仍可在重启后重新授权并恢复，混合会话的重启恢复待接入。见[F-037aq 迭代](iterations/F-037aq-save-mixed-session-from-main-window.md)。
 
+重新授权时，独立文件需要单独选择。即使它位于已授权的文件夹中，后台也不会凭目录权限把它当作已选文件。当前仅在后台验证这项规则，普通窗口仍不会自动恢复混合标签。见[F-037ar 迭代](iterations/F-037ar-reauthorized-mixed-session-candidates.md)。
+
 alpha.351 开始随滚动位置保存可确认的 Markdown 内容块摘要，无需额外操作。重新授权并恢复主区文档时，即使在原位置前插入了内容，也能回到仍可辨认的原段落。原段落已删除时，优先定位到可辨认的邻近块，再按源码坐标和滚动比例回退。alpha.352 支持单篇恢复，alpha.353 扩展到成组标签。若组内有多篇正文变化，优先处理原活动标签，共用计算时限用完后，其余标签按源码坐标或比例恢复。见[F-037aa 迭代](iterations/F-037aa-checkpoint-markdown-block-anchors.md)、[F-037ab 迭代](iterations/F-037ab-restore-single-tab-by-markdown-block.md)、[F-037ac 迭代](iterations/F-037ac-restore-group-tabs-by-markdown-block.md)。
 
 ## 主窗原生全屏（F-038a）

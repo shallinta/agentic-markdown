@@ -57,7 +57,9 @@ import {
   sourceWrappingEffect,
 } from "./editor-mode";
 import type { HeadingAction } from "./heading-folding";
+import { MARKDOWN_DERIVED_TOTAL_BUDGET } from "./markdown-cache-cost";
 import { measureMarkdownTrees } from "./markdown-tree-inventory";
+import { trimLabParsers } from "./parser-retention-lab";
 import { createRawEditorState, editorOffset, rawText, sourceSearchPresentation } from "./raw-buffer";
 import { incrementalSave } from "./save-channel";
 import { createSearchStore } from "./source-search-store";
@@ -252,9 +254,12 @@ export function createDocumentController(
     Promise.resolve(false),
   capabilityTimeoutMs = 5000,
   onTiming?: (phase: "stateCreateMs", ms: number) => void,
-  options: { activeDocumentInputOnly?: boolean } = {}
+  options: { activeDocumentInputOnly?: boolean; parserRetentionLabBytes?: number } = {}
 ) {
   const activeDocumentInputOnly = options.activeDocumentInputOnly === true;
+  const labBytes = options.parserRetentionLabBytes ?? 0;
+  const retainInLab = activeDocumentInputOnly && Number.isSafeInteger(labBytes) &&
+    labBytes > 0 && labBytes <= MARKDOWN_DERIVED_TOTAL_BUDGET;
   let state: DocumentViewState = {
     entries: [],
     tabs: [],
@@ -327,7 +332,7 @@ export function createDocumentController(
   function hasVisibleView(id: string, editor: EditorState) {
     return visibleImageViews.get(id)?.incarnation === editor.field(editorFaultSession);
   }
-  function setViewResources(id: string, mode: "resume" | "pause" | "detach") {
+  function setViewResources(id: string, mode: "resume" | "pause" | "detach" | "retain") {
     const editor = editors.get(id);
     if (!editor) return;
     const effects = mode === "resume" ? [resumeEditorParser(editor.state)] : [
@@ -336,7 +341,8 @@ export function createDocumentController(
         ? [editingImagesEffect.of({ reset: true, items: [] })]
         : []),
     ];
-    if (effects.length) editors.set(id, {
+    // Invalidate transactions from the old view even when no image is present.
+    if (effects.length || mode === "retain") editors.set(id, {
       ...editor,
       state: editor.state.update({ effects, annotations: Transaction.addToHistory.of(false) }).state,
     });
@@ -950,6 +956,13 @@ export function createDocumentController(
   const listeners = new Set<() => void>();
   const recentTabListeners = new Set<() => void>();
   let recentTabIds: string[] = [];
+  function trimRetainedParsers() {
+    trimLabParsers(
+      editors, recentTabIds,
+      (id, editor) => state.snapshot?.documentId === id || hasVisibleView(id, editor),
+      labBytes, id => setViewResources(id, "pause")
+    );
+  }
   let recentTabSwitch: { order: readonly string[]; index: number; generation: number } | undefined;
   const getRecentTabCandidate = () => recentTabSwitch?.order[recentTabSwitch.index] ?? null;
   const notifyRecentTabCandidate = () => recentTabListeners.forEach(listener => listener());
@@ -1011,13 +1024,15 @@ export function createDocumentController(
         const editor = id && editors.get(id);
         if (!id || !editor) continue;
         if (hasVisibleView(id, editor.state)) continue;
-        setViewResources(id, id === nextId ? "resume" : "pause");
+        setViewResources(id, id === nextId ? "resume" : retainInLab ? "retain" : "pause");
       }
     }
     state = next;
     if (previousEntries !== next.entries) pruneViewportResets(next.entries);
     adopt?.();
     syncRecentTabOrder(previousTabs, previousId);
+    if (retainInLab && (previousId !== nextId || previousTabs !== next.tabs))
+      trimRetainedParsers();
     if (previousTabs !== next.tabs) prunePinnedTabs(next.tabs);
     notifyClose?.();
     if (previousTabs !== next.tabs && state.tabs === next.tabs) observation.sync(next.tabs);
@@ -2019,6 +2034,7 @@ export function createDocumentController(
       for (const id of contentSearchTargets.keys()) if (!editors.has(id)) contentSearchTargets.delete(id);
       prunePinnedTabs(state.tabs);
       syncRecentTabOrder(previous.tabs, previous.snapshot?.documentId);
+      if (retainInLab) trimRetainedParsers();
       if (trashGate?.token === prepared.trashToken) trashGate = null;
     },
     canBeginFolderRemoval: () => !metadataDisposed && !removal && !state.folderRemovalPending && !state.busy && !state.frozen && canLeaveEditor(),
@@ -2066,6 +2082,7 @@ export function createDocumentController(
       prunePinnedTabs(state.tabs);
       syncRecentTabOrder(previous.tabs, previous.snapshot?.documentId);
       editors = prepared.nextEditors;
+      if (retainInLab) trimRetainedParsers();
       for (const id of viewportCaptures.keys()) if (!editors.has(id)) viewportCaptures.delete(id);
       for (const id of scrollCaptures.keys()) if (!editors.has(id)) scrollCaptures.delete(id);
       for (const id of editorDispatchers.keys()) if (!editors.has(id)) editorDispatchers.delete(id);
@@ -3002,13 +3019,15 @@ export function createDocumentController(
       visibleImageViews.set(id, owner);
       setViewResources(id, "detach");
       if (state.snapshot?.documentId !== id) setViewResources(id, "resume");
+      if (retainInLab) trimRetainedParsers();
       return {
         snapshot: (expected: EditorState) => current() && editors.get(id)?.state === expected
           ? state.tabs.find(tab => tab.documentId === id) : undefined,
         release: () => {
           if (!current()) return;
           visibleImageViews.delete(id);
-          setViewResources(id, state.snapshot?.documentId === id ? "detach" : "pause");
+          setViewResources(id, state.snapshot?.documentId === id ? "detach" : retainInLab ? "retain" : "pause");
+          if (retainInLab) trimRetainedParsers();
         },
       };
     },

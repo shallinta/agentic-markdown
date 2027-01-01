@@ -4,7 +4,11 @@ import { createFenceModules } from "./fence-batches";
 import type { FenceLanguage } from "./fence-protocol";
 import type { FenceWorker } from "./fence-worker-client";
 
-function fixture(waitingPerModule = 1, canResume?: () => boolean) {
+function fixture(
+  waitingPerModule = 1,
+  canResume?: () => boolean,
+  shareWindowBudget = false
+) {
   let synchronous = false;
   const sent: string[][] = [];
   const replies: ((fail?: boolean) => void)[] = [];
@@ -43,7 +47,7 @@ function fixture(waitingPerModule = 1, canResume?: () => boolean) {
           },
         };
       }),
-    { waitingPerModule }
+    { waitingPerModule, shareWindowBudget }
   );
   const views = Array.from({ length: 5 }, () => create(canResume));
   const paints: unknown[] = [];
@@ -70,6 +74,7 @@ function fixture(waitingPerModule = 1, canResume?: () => boolean) {
     sent,
     replies,
     paints,
+    started: () => started,
     replyImmediately: () => {
       synchronous = true;
     },
@@ -82,6 +87,172 @@ function fixture(waitingPerModule = 1, canResume?: () => boolean) {
     },
   };
 }
+
+const fullJson = ["0".repeat(2048), "1".repeat(2048)];
+const fullScript = ["s".repeat(2048), "s".repeat(2048)];
+
+test("window allowance starts both grammars at the exact boundary, even across views", async () => {
+  const { submit, sent, replies, paints, close } = fixture(1, () => true, true);
+  submit(0, [fullJson[0]]);
+  submit(1, [fullScript[0]]);
+  await Promise.resolve();
+  expect(sent).toEqual([[fullJson[0]], [fullScript[0]]]);
+  replies[1]();
+  replies[0]();
+  expect(paints).toHaveLength(2);
+  close();
+});
+
+test("a waiting grammar owns no worker and the latest focus wins the released budget", async () => {
+  for (const active of [1, 2]) {
+    const { submit, started, focus, sent, replies, paints, close } = fixture(
+      1,
+      () => true,
+      true
+    );
+    submit(0, fullJson);
+    submit(1, fullScript);
+    submit(2, ["2"]);
+    await Promise.resolve();
+    focus(3 - active);
+    focus(active);
+    await Promise.resolve();
+    expect(started()).toBe(1);
+    expect(sent).toEqual([fullJson]);
+    replies[0]();
+    expect(sent[1]).toEqual(active === 1 ? fullScript : ["2"]);
+    replies[1]();
+    replies[2]();
+    expect(paints.map((entry) => (entry as unknown[])[0])).toEqual([
+      0,
+      active,
+      3 - active,
+    ]);
+    close();
+  }
+});
+
+test("focus alone does not bypass composition-aware retry for a deferred view", async () => {
+  for (const retry of [false, true]) {
+    const { views, submit, focus, sent, replies, close } = fixture(
+      1,
+      () => true,
+      true
+    );
+    submit(0, fullJson);
+    submit(1, fullScript);
+    submit(2, ["s2"]);
+    await Promise.resolve();
+    expect(views[2].hasDeferred()).toBe(true);
+    focus(2);
+    await Promise.resolve();
+    if (retry) views[2].retryDeferred();
+    replies[0]();
+    await Promise.resolve();
+    replies[1]();
+    replies[2]();
+    expect(sent.slice(1)).toEqual(
+      retry ? [["s2"], fullScript] : [fullScript, ["s2"]]
+    );
+    close();
+  }
+});
+
+test("a smaller newly focused job fits before the other module finishes", async () => {
+  const { submit, focus, sent, replies, close } = fixture(2, () => true, true);
+  submit(0, [fullJson[0]]);
+  submit(1, [fullScript[0], "s"]);
+  submit(2, ["s2"]);
+  await Promise.resolve();
+  expect(sent).toHaveLength(1);
+  focus(2);
+  expect(sent).toHaveLength(1);
+  await Promise.resolve();
+  expect(sent[1]).toEqual(["s2"]);
+  replies[1]();
+  expect(sent).toHaveLength(2);
+  replies[0]();
+  expect(sent[2]).toEqual([fullScript[0], "s"]);
+  replies[2]();
+  close();
+});
+
+test("window budget survives cancellation, invalid replies and automatic resumption", async () => {
+  for (const action of ["cancel", "fail", "withdraw"]) {
+    const { views, submit, sent, started, replies, paints, close } = fixture(
+      1,
+      () => true,
+      true
+    );
+    submit(0, fullJson);
+    submit(1, fullScript);
+    submit(2, ["s2"]);
+    await Promise.resolve();
+    expect(views[2].hasDeferred()).toBe(true);
+    if (action === "withdraw") {
+      views[1].cancel();
+      await Promise.resolve();
+      expect(started()).toBe(1);
+      replies[0]();
+    } else {
+      if (action === "cancel") views[0].cancel();
+      else replies[0](true);
+      replies[0]();
+      expect(paints).toHaveLength(0);
+      expect(sent[1]).toEqual(fullScript);
+      await Promise.resolve();
+      replies[1]();
+    }
+    await Promise.resolve();
+    expect(sent[sent.length - 1]).toEqual(["s2"]);
+    replies[replies.length - 1]();
+    expect(paints).toHaveLength(2);
+    expect(views[2].needsRetry()).toBe(false);
+    close();
+  }
+});
+
+test("a focus change during a live check reselects across both grammars", async () => {
+  const { submit, focus, sent, replies, close } = fixture(1, () => true, true);
+  let switchFocus = false;
+  submit(0, fullJson);
+  submit(1, fullScript, undefined, () => {
+    if (switchFocus) focus(2);
+    return true;
+  });
+  submit(2, ["2"]);
+  await Promise.resolve();
+  focus(1);
+  switchFocus = true;
+  replies[0]();
+  expect(sent[1]).toEqual(["2"]);
+  replies[1]();
+  expect(sent[2]).toEqual(fullScript);
+  replies[2]();
+  close();
+});
+
+test("a live check can enqueue the already focused owner on the other lane", async () => {
+  const { submit, focus, sent, replies, close } = fixture(1, () => true, true);
+  let enqueue = false;
+  submit(0, fullJson);
+  submit(1, fullScript, undefined, () => {
+    if (enqueue) {
+      enqueue = false;
+      submit(2, ["2"]);
+    }
+    return true;
+  });
+  await Promise.resolve();
+  focus(2);
+  enqueue = true;
+  replies[0]();
+  expect(sent[1]).toEqual(["2"]);
+  replies[1]();
+  expect(sent[2]).toEqual(fullScript);
+  replies[2]();
+  close();
+});
 
 test("a replacement during the space check retains its own notification", async () => {
   let replace = true;

@@ -9,6 +9,7 @@ import {
 } from "./fence-protocol";
 import {
   directFenceClient,
+  fenceWindow,
   sharedFenceQueue,
   type FenceClient,
   type FenceOutcome,
@@ -63,7 +64,7 @@ interface Failures {
 // callback per interested view, even while the user scrolls or edits.
 export function createFenceModules(
   load: FenceWorkerLoader = loadFenceWorker,
-  options?: { waitingPerModule: number }
+  options?: { waitingPerModule: number; shareWindowBudget?: boolean }
 ) {
   const capacity = options?.waitingPerModule;
   if (
@@ -72,12 +73,22 @@ export function createFenceModules(
   )
     throw new RangeError("Invalid fence queue capacity");
   const focus: { active?: object } = {};
+  const windowQueue = options?.shareWindowBudget
+    ? fenceWindow(focus)
+    : undefined;
+  function focusView(active?: object) {
+    if (focus.active === active) return;
+    focus.active = active;
+    // A newly focused job may fit the remaining budget. Never publish
+    // a synchronous reply from inside the editor's focus update.
+    if (windowQueue) queueMicrotask(windowQueue.pump);
+  }
   const shared = new Map<FenceModule, ReturnType<typeof sharedFenceQueue>>();
   function open(id: FenceModule, factory: Factory, owner: object) {
     if (capacity === undefined) return directFenceClient(factory);
     let lease = shared.get(id);
     if (!lease) {
-      lease = sharedFenceQueue(factory, capacity, focus);
+      lease = sharedFenceQueue(factory, capacity, focus, windowQueue);
       shared.set(id, lease);
     }
     return lease(owner);
@@ -184,10 +195,10 @@ export function createFenceModules(
     return {
       shared: capacity !== undefined,
       activate() {
-        if (capacity !== undefined) focus.active = token;
+        if (capacity !== undefined) focusView(token);
       },
       deactivate() {
-        if (focus.active === token) focus.active = undefined;
+        if (focus.active === token) focusView();
       },
       hasDeferred() {
         return deferred.size > 0;

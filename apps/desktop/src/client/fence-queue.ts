@@ -1,4 +1,8 @@
-import type { FenceLanguage, FenceRows } from "./fence-protocol";
+import {
+  FENCE_LIMIT,
+  type FenceLanguage,
+  type FenceRows,
+} from "./fence-protocol";
 import {
   createFenceWorkerClient,
   type FenceWorker,
@@ -38,12 +42,62 @@ export function directFenceClient(factory: () => FenceWorker): FenceClient {
   };
 }
 
+interface Focus {
+  active?: object;
+}
+
+interface Lane {
+  used(): number;
+  next(): object | undefined;
+  fits(owner: object, available: number): boolean;
+  dispatch(owner: object): void;
+}
+
+// Only the two module queues retain jobs. Derive the budget from their
+// running requests so cancellation and failure cannot leak a reservation.
+export function fenceWindow(focus: Focus) {
+  const lanes = new Set<Lane>();
+  let pumping = false;
+  function choose() {
+    let available = FENCE_LIMIT.total;
+    for (const lane of lanes) available -= lane.used();
+    let choice: { lane: Lane; owner: object } | undefined;
+    for (const lane of lanes) {
+      const owner = lane.next();
+      if (!owner || !lane.fits(owner, available)) continue;
+      if (owner === focus.active) return { lane, owner };
+      choice ??= { lane, owner };
+    }
+    return choice;
+  }
+  function pump() {
+    if (pumping) return;
+    pumping = true;
+    try {
+      for (;;) {
+        const choice = choose();
+        if (!choice) break;
+        const { lane, owner } = choice;
+        // Rotate ties. A live check, cancellation or synchronous reply can
+        // change both queues, so select afresh after each dispatch.
+        lane.dispatch(owner);
+        lanes.delete(lane);
+        lanes.add(lane);
+      }
+    } finally {
+      pumping = false;
+    }
+  }
+  return { lanes, pump, choose };
+}
+
 // One lane per module, one lease per interested view. The timeout belongs
 // to the running Worker only. Waiting or yielding never spends a retry.
 export function sharedFenceQueue(
   factory: () => FenceWorker,
   capacity: number,
-  focus: { active?: object }
+  focus: Focus,
+  windowQueue?: ReturnType<typeof fenceWindow>
 ) {
   const client = createFenceWorkerClient(factory);
   const queue = new Map<object, FenceJob>();
@@ -68,40 +122,66 @@ export function sharedFenceQueue(
       }
     });
   }
-  let running: { owner: object; job: FenceJob } | undefined;
+  let running: { owner: object; job: FenceJob; units: number } | undefined;
   let leases = 0;
   let pumping = false;
 
+  function nextOwner() {
+    if (running) return;
+    return focus.active && queue.has(focus.active)
+      ? focus.active
+      : queue.keys().next().value;
+  }
+  function cost(job: FenceJob) {
+    return job.texts.reduce((n, text) => n + text.length, 0);
+  }
+  function dispatch(next: object) {
+    const job = queue.get(next)!;
+    const check = job.live;
+    const live = check?.();
+    // A live check may have submitted work to the other module without
+    // changing focus. Revalidate the winner before starting the timer.
+    if (queue.get(next) !== job || job.live !== check) return;
+    if (windowQueue && windowQueue.choose()?.owner !== next) return;
+    queue.delete(next);
+    if (!live) {
+      job.settle("deferred");
+      return;
+    }
+    running = { owner: next, job, units: cost(job) };
+    run(client, job, (result) => {
+      if (running?.job !== job) return;
+      running = undefined;
+      try {
+        job.settle(result);
+      } finally {
+        pump();
+      }
+    });
+  }
+  windowQueue?.lanes.add({
+    used: () => running?.units ?? 0,
+    next: nextOwner,
+    fits: (owner, available) => cost(queue.get(owner)!) <= available,
+    dispatch(owner) {
+      try {
+        dispatch(owner);
+      } finally {
+        notifySpace();
+      }
+    },
+  });
+
   function pump() {
+    if (windowQueue) {
+      windowQueue.pump();
+      notifySpace();
+      return;
+    }
     if (pumping) return;
     pumping = true;
     try {
-      while (!running && queue.size) {
-        const next =
-          focus.active && queue.has(focus.active)
-            ? focus.active
-            : queue.keys().next().value!;
-        const job = queue.get(next)!;
-        // Checking the live document can itself cancel or replace this job.
-        const check = job.live;
-        const live = check?.();
-        if (queue.get(next) !== job || job.live !== check) continue;
-        queue.delete(next);
-        if (!live) {
-          job.settle("deferred");
-          continue;
-        }
-        running = { owner: next, job };
-        run(client, job, (result) => {
-          if (running?.job !== job) return;
-          running = undefined;
-          try {
-            job.settle(result);
-          } finally {
-            pump();
-          }
-        });
-      }
+      while (!running && queue.size) dispatch(nextOwner()!);
     } finally {
       pumping = false;
       notifySpace();

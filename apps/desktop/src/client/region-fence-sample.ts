@@ -85,6 +85,7 @@ export function createRegionFenceSample(
   };
   const extension = createEditingFenceHighlighting(observe, defer, {
     waitingPerModule: 1,
+    shareWindowBudget: true,
   });
   function visible(root: HTMLElement) {
     const probes: PaintProbe[] = [];

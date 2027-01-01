@@ -9,6 +9,7 @@ import { parser as html } from "@lezer/html";
 import { parser } from "@lezer/javascript";
 import { parser as json } from "@lezer/json";
 import { parser as python } from "@lezer/python";
+import { parser as yaml } from "@lezer/yaml";
 
 import { editorFaultSession } from "./editor-fault";
 import {
@@ -351,6 +352,8 @@ function workerLoader(responses: (() => void)[], requests?: string[][]) {
                   ms: 1,
                   rows: encodeFenceSpans(texts, (i) => {
                     const language = languages[i];
+                    if (language === "yaml")
+                      return yaml.configure({ bufferLength: 0 });
                     if (language === "html") return html;
                     if (language === "css") return css;
                     if (language === "python") return python;
@@ -1718,9 +1721,10 @@ test("editor colors JSX names and TSX types without marking literal child text",
   instance.destroy();
 });
 
-for (const [tag, code, token, unused] of [
-  ["CsS 示例", ".card { color: #39a; }", "#39a", "html"],
-  ["HtM 示例", '<b lang="zh">🙂</wrong>', "wrong", "css"],
+for (const [tag, code, token, moduleId] of [
+  ["CsS 示例", ".card { color: #39a; }", "#39a", "css"],
+  ["HtM 示例", '<b lang="zh">🙂</wrong>', "wrong", "html"],
+  ["YmL 示例", 'name: &demo "中文🙂"\ncopy: *demo', "*demo", "yaml"],
 ] as const)
   test(
     tag + " colors survive out-of-order delivery and clear on source switch",
@@ -1764,7 +1768,9 @@ for (const [tag, code, token, unused] of [
       expect(mounted.plugin.decorations.size).toBe(0);
       mounted.destroy();
       for (const [id, count] of Object.entries(sample.read())) {
-        const n = id === unused ? 0 : 1;
+        const n = [moduleId, "python", "javascript", "json"].includes(id)
+          ? 1
+          : 0;
         expect(count).toEqual({ created: n, terminated: n, sent: n });
       }
     }

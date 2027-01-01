@@ -12,6 +12,7 @@ export const fenceModuleLabels = {
   python: "Python",
   css: "CSS",
   html: "HTML",
+  yaml: "YAML",
 } satisfies Record<FenceModule, string>;
 
 export const fenceModules = Object.keys(fenceModuleLabels) as FenceModule[];

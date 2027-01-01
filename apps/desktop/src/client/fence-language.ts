@@ -23,6 +23,11 @@ const workers = {
       await import("./python-fence.worker?worker&inline");
     return () => new LocalWorker();
   },
+  yaml: async () => {
+    const { default: LocalWorker } =
+      await import("./yaml-fence.worker?worker&inline");
+    return () => new LocalWorker();
+  },
   html: async () => {
     const { default: LocalWorker } =
       await import("./html-fence.worker?worker&inline");
@@ -46,6 +51,7 @@ const languages = {
   python: { name: "Python", alias: ["py"] },
   css: { name: "CSS", alias: [] },
   html: { name: "HTML", alias: ["htm"] },
+  yaml: { name: "YAML", alias: ["yml"] },
 } satisfies Record<FenceLanguage, { name: string; alias: string[] }>;
 const aliases = new Map<string, FenceLanguage>();
 for (const id of Object.keys(languages) as FenceLanguage[]) {

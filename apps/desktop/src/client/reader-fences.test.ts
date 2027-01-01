@@ -4,6 +4,7 @@ import { parser as css } from "@lezer/css";
 import { parser as html } from "@lezer/html";
 import { parser as json } from "@lezer/json";
 import { parser as python } from "@lezer/python";
+import { parser as yaml } from "@lezer/yaml";
 
 import { parseReadingMarkdown } from "./canonical-parser";
 import { fenceParser } from "./fence-grammar";
@@ -34,6 +35,7 @@ test("reader fence colors require no static parser and load the local worker on 
     "./html-fence.worker?worker&inline",
     "./json-fence.worker?worker&inline",
     "./python-fence.worker?worker&inline",
+    "./yaml-fence.worker?worker&inline",
   ]);
   expect(imports.every((i) => i.kind === "dynamic-import")).toBe(true);
 });
@@ -269,6 +271,8 @@ function harness(
                     ms: 1,
                     rows: encodeFenceSpans(texts, (i) => {
                       if (broken.has(texts[i])) throw new Error("parse");
+                      if (languages[i] === "yaml")
+                        return yaml.configure({ bufferLength: 0 });
                       if (languages[i] === "html") return html;
                       if (languages[i] === "css") return css;
                       if (languages[i] === "python") return python;
@@ -500,6 +504,35 @@ test("reader combines independent JSON and JS colors in source order and clears 
   expect(h.pending).toHaveLength(0);
   expect(numbers()).toEqual(["7", "5"]);
   expect(h.state().terminated).toBe(1);
+  h.dispose();
+  expect(h.state().terminated).toBe(2);
+});
+
+test("YAML aliases retry together and leave scalar content and adjacent JS intact", async () => {
+  const first = 'name: &demo "中文🙂" # 注释\ncopy: *demo';
+  const second = "body: |-\n  <b>原文</b>\ntag: !!str 42";
+  const h = harness([first, "17", second], true, ["YmL 示例", "js", "YAML"]);
+  h.see();
+  await Promise.resolve();
+  h.pending.shift()!();
+  expect(h.ranges("value").map((r) => r.value)).toEqual(["17"]);
+  expect(h.ranges("name")).toEqual([]);
+  h.see();
+  await Promise.resolve();
+  expect(h.requests).toEqual([["17"], [first, second]]);
+  h.pending.shift()!();
+  expect(h.ranges("name").map((r) => r.value)).toEqual([
+    "name",
+    "&demo",
+    "copy",
+    "*demo",
+    "body",
+    "tag",
+    "!!str",
+  ]);
+  expect(h.ranges("comment").map((r) => r.value)).toEqual(["# 注释"]);
+  expect(h.ranges("string").map((r) => r.value)).toEqual(['"中文🙂"', "|-"]);
+  expect(h.samples.map((s) => s.text.data)).toEqual([first, "17", second]);
   h.dispose();
   expect(h.state().terminated).toBe(2);
 });

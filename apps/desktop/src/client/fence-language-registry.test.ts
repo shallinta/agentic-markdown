@@ -24,9 +24,16 @@ test("only exact raw alias tokens select a built-in language, with bounded looka
     expect(fenceLanguageId(info)).toBe("css");
   for (const info of ["html", "HTM", "HtML 示例", "htm\t中文"])
     expect(fenceLanguageId(info)).toBe("html");
+  for (const info of ["yaml", "YML", "YaML 示例", "yml\t中文"])
+    expect(fenceLanguageId(info)).toBe("yaml");
   expect(fenceLanguageId("TsX 中文")).toBe("tsx");
   expect(fenceLanguageId("jSX\texample")).toBe("jsx");
   for (const info of [
+    "yamlx",
+    "yml/path",
+    "text/yaml",
+    "y&#109;l",
+    "yaml\u00a0title",
     "xhtml",
     "html5",
     "html/path",

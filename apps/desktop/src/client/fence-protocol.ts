@@ -8,7 +8,7 @@ export const FENCE_DIALECTS = {
   jsx: "jsx",
   tsx: "ts jsx",
 } as const;
-const standalone = ["json", "python", "css", "html"] as const;
+const standalone = ["json", "python", "css", "html", "yaml"] as const;
 export type FenceLanguage =
   keyof typeof FENCE_DIALECTS | (typeof standalone)[number];
 export function isScriptDialect(
@@ -93,6 +93,24 @@ function splitsPair(text: string, at: number) {
   );
 }
 
+// Check parser output before packing and again at the message boundary.
+export function validFenceRange(
+  text: string,
+  from: number,
+  to: number,
+  end: number
+) {
+  return (
+    Number.isInteger(from) &&
+    Number.isInteger(to) &&
+    from >= end &&
+    from < to &&
+    to <= text.length &&
+    !splitsPair(text, from) &&
+    !splitsPair(text, to)
+  );
+}
+
 // Derive counts only from the checked payload. Do not publish a valid prefix
 // of a malformed reply. An explicit null is a local parser failure.
 export function readFenceSpans(value: unknown, id: number, texts: string[]) {
@@ -134,12 +152,8 @@ export function readFenceSpans(value: unknown, id: number, texts: string[]) {
       const from = row[j],
         to = row[j + 1];
       if (
-        from < end ||
-        from >= to ||
-        to > text.length ||
         row[j + 2] >= FENCE_STYLES.length ||
-        splitsPair(text, from) ||
-        splitsPair(text, to)
+        !validFenceRange(text, from, to, end)
       )
         return;
       end = to;

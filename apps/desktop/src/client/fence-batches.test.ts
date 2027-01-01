@@ -5,12 +5,23 @@ import { classHighlighter, highlightTree } from "@lezer/highlight";
 import { parser as html } from "@lezer/html";
 import { parser } from "@lezer/json";
 import { parser as python } from "@lezer/python";
+import { parser as yaml } from "@lezer/yaml";
 
 import { createFenceModules } from "./fence-batches";
 import { FENCE_STYLES, readFenceSpans } from "./fence-protocol";
 import type { FenceWorker } from "./fence-worker-client";
 
 for (const [language, grammar, texts] of [
+  [
+    "yaml",
+    yaml.configure({ bufferLength: 0 }),
+    [
+      '%YAML 1.2\r\n---\r\nname: &demo "中文🙂" # 注释\r\ncopy: *demo\r\n...',
+      "tag: !!str 42\nbody: |-\n  <b>原文</b>\n  第二行\nlist: [true, null, 1]",
+      "map: { 'key': \"unfinished",
+      "[".repeat(256) + "值" + "]".repeat(256),
+    ],
+  ],
   [
     "html",
     html,
@@ -92,6 +103,28 @@ for (const [language, grammar, texts] of [
     }
   );
 }
+
+test("YAML keeps keys after leading comments and isolates split emoji offsets", async () => {
+  const worker = new Worker(new URL("./yaml-fence.worker.ts", import.meta.url));
+  const texts = ["法]: *x 🚀!", ' # 注释\nkey: "string"\n...'];
+  try {
+    const payload = await new Promise<unknown>((resolve, reject) => {
+      worker.onerror = reject;
+      worker.onmessage = (e) => resolve(e.data);
+      worker.postMessage({ id: 1, texts, languages: ["yaml", "yaml"] });
+    });
+    const checked = readFenceSpans(payload, 1, texts)!;
+    expect(checked.result.failures).toBe(1);
+    expect(checked.rows[0]).toBeNull();
+    const row = checked.rows[1]!;
+    const actual: string[] = [];
+    for (let i = 0; i < row.length; i += 3)
+      actual.push(texts[1].slice(row[i], row[i + 1]));
+    expect(actual).toEqual(["# 注释", "key", ":", '"string"', "..."]);
+  } finally {
+    worker.terminate();
+  }
+});
 
 test("pending JSON import is shared without retaining stale views or delaying JS", async () => {
   const pending = Promise.withResolvers<() => FenceWorker>();

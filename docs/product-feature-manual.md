@@ -22,7 +22,7 @@
 
 [长文切换](iterations/F-039m-async-tree-ownership.md)（普通窗口 alpha.393 已代验）。在长文末尾输入内容，切到含超长行的文档再回来，仍能看到文末的修改。按 ⌘Z 可以撤销刚才的输入。
 
-[分栏实验窗口的缓存采样](iterations/F-039t-shared-editor-cache-snapshot.md)（alpha.402）。点击「采样缓存」可查看语法树、图片保留和图片展示的估算字节数，另列编辑预留和在途上限。文档变化后再点一次刷新。普通窗口没有此按钮。
+[分栏实验窗口的缓存采样](iterations/F-039t-shared-editor-cache-snapshot.md)（alpha.402）。点击「采样缓存」可查看语法树、图片保留和图片展示的估算字节数，另列编辑预留和在途上限。文档变化后再点一次刷新。普通窗口没有此按钮。 [长文与大图同屏验证](iterations/F-039u-long-document-image-budget.md)中，压到只剩标题栏的文档若仍处于活动状态，其语法树继续计入「活动及可见树」，切到其他文档后再采样可查看变化。
 
 [多标签回归](iterations/F-039s-multitab-tree-budget.md)（alpha.400）。实测打开五篇文档后，切回首篇可以撤销临时编辑。正常退出并重启，重新授权原目录后，五篇已保存文档按原顺序恢复，仍选中退出前的标签。此轮未更改缓存策略。
 

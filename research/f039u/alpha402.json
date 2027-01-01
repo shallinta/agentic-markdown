@@ -1,0 +1,115 @@
+{
+  "treeBudget": 1048576,
+  "imageBudget": 25165824,
+  "documents": [
+    {
+      "name": "main",
+      "paragraphs": 2000,
+      "documentBytes": 518063,
+      "pngBytes": 116,
+      "treeBytes": 961616,
+      "retained": 4408,
+      "display": 4096
+    },
+    {
+      "name": "orange",
+      "paragraphs": 2100,
+      "documentBytes": 543965,
+      "pngBytes": 41322,
+      "treeBytes": 1000816,
+      "retained": 12398192,
+      "display": 12288000
+    },
+    {
+      "name": "blue",
+      "paragraphs": 2050,
+      "documentBytes": 531013,
+      "pngBytes": 10115,
+      "treeBytes": 981216,
+      "retained": 2976096,
+      "display": 2949120
+    }
+  ],
+  "samples": {
+    "main": {
+      "trees": 961616,
+      "retained": 4408,
+      "display": 4096,
+      "total": 970120,
+      "treeOver": 0,
+      "imageRemaining": 25157320
+    },
+    "blue": {
+      "trees": 981216,
+      "retained": 2976096,
+      "display": 2949120,
+      "total": 6906432,
+      "treeOver": 0,
+      "imageRemaining": 19240608
+    },
+    "orange": {
+      "trees": 1000816,
+      "retained": 12398192,
+      "display": 12288000,
+      "total": 25687008,
+      "treeOver": 0,
+      "imageRemaining": 479632
+    },
+    "pair": {
+      "trees": 1962432,
+      "retained": 12402600,
+      "display": 12292096,
+      "total": 26657128,
+      "treeOver": 913856,
+      "imageRemaining": 471128
+    },
+    "pairBlueWaiting": {
+      "trees": 1982032,
+      "retained": 12398192,
+      "display": 12288000,
+      "total": 26668224,
+      "treeOver": 933456,
+      "imageRemaining": 479632
+    },
+    "blueWaiting": {
+      "trees": 2943648,
+      "retained": 12402600,
+      "display": 12292096,
+      "total": 27638344,
+      "treeOver": 1895072,
+      "imageRemaining": 471128
+    },
+    "collapsed": {
+      "trees": 1942832,
+      "retained": 2980504,
+      "display": 2953216,
+      "total": 7876552,
+      "treeOver": 894256,
+      "imageRemaining": 19232104
+    },
+    "orangeWaiting": {
+      "trees": 2943648,
+      "retained": 2980504,
+      "display": 2953216,
+      "total": 8877368,
+      "treeOver": 1895072,
+      "imageRemaining": 19232104
+    },
+    "activeCollapsed": {
+      "trees": 2943648,
+      "retained": 2980504,
+      "display": 2953216,
+      "total": 8877368,
+      "treeOver": 1895072,
+      "imageRemaining": 19232104
+    },
+    "closed": {
+      "trees": 0,
+      "retained": 0,
+      "display": 0,
+      "total": 0,
+      "treeOver": 0,
+      "imageRemaining": 25165824
+    }
+  }
+}

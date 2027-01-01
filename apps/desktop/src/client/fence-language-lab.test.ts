@@ -30,7 +30,7 @@ import {
 } from "./heading-folding";
 import { headingStructureSteps } from "./heading-structure";
 import { createRawEditorState } from "./raw-buffer";
-import { createRegionFenceSample } from "./region-fence-sample";
+import { createRegionFenceSample, repaintThree } from "./region-fence-sample";
 
 test("iterative standalone JavaScript spans match Lezer, including nested styles and unfinished expressions", () => {
   for (const text of [
@@ -127,6 +127,7 @@ function mount(
   const plugin = (
     lab.plugin as unknown as {
       create(editorView: typeof view): {
+        probe?: Parameters<typeof repaintThree>[0][number];
         decorations: DecorationSet;
         resume(): void;
         docViewUpdate(): void;
@@ -488,6 +489,148 @@ test("region sample counts one worker per grammar across editors and snapshots r
   expect(sample.read().json).toEqual(sample.read().javascript);
   expect(before.json.sent).toBe(1);
   expect(after.javascript.terminated).toBe(0);
+});
+
+test("region probe saturates a warm lane in one turn without a focus retry", async () => {
+  const queue = controlled();
+  const replies: (() => void)[] = [];
+  const sent: string[][] = [];
+  const sample = createRegionFenceSample(
+    workerLoader(replies, sent),
+    queue.defer
+  );
+  const [plugin] = sample.extension;
+  const views = ["11", "22", "33"].map((text) => ({
+    ...editor(fence(text)),
+    inView: true,
+    compositionStarted: false,
+    update(transactions: unknown[]) {
+      expect(transactions).toEqual([]);
+    },
+  }));
+  const mounted = views.map((view) => mount({ plugin }, view));
+  const probes = mounted.map((item) => item.plugin.probe!);
+  const run = (group = probes) => repaintThree(group, () => sent.length);
+  expect(run()).toBeUndefined();
+  for (const task of queue.tasks.splice(0)) {
+    task();
+    await Promise.resolve();
+    await Promise.resolve();
+    replies.shift()!();
+  }
+  expect(run(probes.slice(0, 2))).toBeUndefined();
+  expect(run([probes[0], probes[1], probes[1]])).toBeUndefined();
+  views[2].compositionStarted = true;
+  expect(run()).toBeUndefined();
+  views[2].compositionStarted = false;
+  views[2].inView = false;
+  expect(run()).toBeUndefined();
+  views[2].inView = true;
+  const oldRanges = views[2].visibleRanges;
+  views[2].visibleRanges = [];
+  expect(run()).toBeUndefined();
+  views[2].visibleRanges = oldRanges;
+  expect(sent.flat()).toEqual(["11", "22", "33"]);
+  const states = views.map((view) => view.state);
+  for (let i = 0; i < 2; i++) {
+    const receipt = run();
+    expect(receipt).toEqual({ sent: 1, deferred: [3], marks: [0, 0, 0] });
+    expect(run()).toBeUndefined();
+    expect(queue.tasks).toHaveLength(0);
+    for (let j = 0; j < 3; j++) {
+      expect(replies).toHaveLength(1);
+      replies.shift()!();
+      await Promise.resolve();
+    }
+    expect(probes.map((probe) => probe.marks())).toEqual([1, 1, 1]);
+    expect(receipt?.marks).toEqual([0, 0, 0]);
+    expect(sent.slice(-3).flat()).toEqual(["11", "22", "33"]);
+    views.forEach((view, index) => expect(view.state).toBe(states[index]));
+  }
+  for (const item of mounted) item.destroy();
+  expect(run()).toBeUndefined();
+  expect(sample.read().javascript).toEqual({
+    created: 1,
+    terminated: 1,
+    sent: 9,
+  });
+});
+
+test("region probe rejects a view lost during an earlier repaint without reviving its worker", async () => {
+  for (const cause of ["destroy", "composition", "scroll", "self"]) {
+    const queue = controlled();
+    const replies: (() => void)[] = [];
+    const sent: string[][] = [];
+    const sample = createRegionFenceSample(
+      workerLoader(replies, sent),
+      queue.defer
+    );
+    const [plugin] = sample.extension;
+    let interrupt: (() => void) | undefined;
+    const views = ["11", "22", "33"].map((text, i) => ({
+      ...editor(fence(text)),
+      inView: true,
+      compositionStarted: false,
+      update() {
+        if (i === 0) interrupt?.();
+      },
+    }));
+    const items = views.map((view) => mount({ plugin }, view));
+    for (const task of queue.tasks.splice(0)) {
+      task();
+      await Promise.resolve();
+      await Promise.resolve();
+      replies.shift()!();
+    }
+    interrupt = () => {
+      interrupt = undefined;
+      if (cause === "destroy") items[2].destroy();
+      if (cause === "composition") views[2].compositionStarted = true;
+      if (cause === "scroll") views[2].visibleRanges = [];
+      if (cause === "self") items[0].destroy();
+    };
+    const probes = items.map((item) => item.plugin.probe!);
+    expect(repaintThree(probes, () => sent.length)).toBeUndefined();
+    while (replies.length) {
+      replies.shift()!();
+      await Promise.resolve();
+    }
+    expect(sent.slice(3).flat()).toEqual(
+      cause === "self" ? ["11"] : ["11", "22"]
+    );
+    if (cause !== "self") items[0].destroy();
+    items[1].destroy();
+    if (cause !== "destroy") items[2].destroy();
+    expect(sample.read().javascript.terminated).toBe(1);
+  }
+});
+
+test("region probe refuses mixed grammars and is absent from direct clients", async () => {
+  const queue = controlled();
+  const replies: (() => void)[] = [];
+  const load = workerLoader(replies);
+  const sample = createRegionFenceSample(load, queue.defer);
+  const [plugin] = sample.extension;
+  const items = ["~~~json\n1\n~~~", fence("2") + "\n\n" + fence("3")].map(
+    (text) => {
+      const view = { ...editor(text), inView: true, update: () => undefined };
+      return mount({ plugin }, view);
+    }
+  );
+  for (const task of queue.tasks.splice(0)) task();
+  await Promise.resolve();
+  await Promise.resolve();
+  for (const reply of replies) reply();
+  for (const item of items) {
+    expect(item.plugin.decorations.size).toBeGreaterThan(0);
+    expect(item.plugin.probe?.ready()).toBe(false);
+    item.destroy();
+  }
+  const direct = mount({
+    plugin: createEditingFenceHighlighting(load, queue.defer)[0],
+  });
+  expect(direct.plugin.probe).toBeUndefined();
+  direct.destroy();
 });
 
 function focusHarness(waitingPerModule = 1) {

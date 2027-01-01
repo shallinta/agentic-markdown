@@ -1,3 +1,5 @@
+import { EditorView } from "@codemirror/view";
+
 import type { FenceWorkerLoader } from "./fence-batches";
 import { loadFenceWorker } from "./fence-language";
 import { createEditingFenceHighlighting } from "./fence-language-lab";
@@ -5,6 +7,37 @@ import type { FenceWorker } from "./fence-worker-client";
 
 function counters() {
   return { created: 0, terminated: 0, sent: 0 };
+}
+
+interface PaintProbe {
+  ready(): boolean;
+  repaint(): (() => boolean) | undefined;
+  deferred(): boolean;
+  marks(): number;
+}
+
+// DOM order is main, upper side, lower side. Never keep a reference to
+// an editor between button events or attribute a later sample to an old view.
+export function repaintThree(probes: PaintProbe[], sent: () => number) {
+  if (
+    probes.length !== 3 ||
+    new Set(probes).size !== 3 ||
+    !probes.every((probe) => probe.ready())
+  )
+    return;
+  const before = sent();
+  const checks: (() => boolean)[] = [];
+  for (const probe of probes) {
+    const current = probe.repaint();
+    if (!current?.()) return;
+    checks.push(current);
+  }
+  if (!checks.every((current) => current())) return;
+  return {
+    sent: sent() - before,
+    deferred: probes.flatMap((probe, i) => (probe.deferred() ? [i + 1] : [])),
+    marks: probes.map((probe) => probe.marks()),
+  };
 }
 
 // One sample per region lab window. Never retain workers or message bodies
@@ -50,10 +83,27 @@ export function createRegionFenceSample(
       };
     };
   };
+  const extension = createEditingFenceHighlighting(observe, defer, {
+    waitingPerModule: 1,
+  });
+  function visible(root: HTMLElement) {
+    const probes: PaintProbe[] = [];
+    for (const element of root.querySelectorAll<HTMLElement>(".cm-editor")) {
+      const probe = EditorView.findFromDOM(element)?.plugin(
+        extension[0]
+      )?.probe;
+      if (probe) probes.push(probe);
+    }
+    return probes;
+  }
   return {
-    extension: createEditingFenceHighlighting(observe, defer, {
-      waitingPerModule: 1,
-    }),
+    extension,
+    repaint(root: HTMLElement) {
+      return repaintThree(visible(root), () => totals.javascript.sent);
+    },
+    marks(root: HTMLElement) {
+      return visible(root).map((probe) => probe.marks());
+    },
     read: () => ({
       javascript: { ...totals.javascript },
       json: { ...totals.json },

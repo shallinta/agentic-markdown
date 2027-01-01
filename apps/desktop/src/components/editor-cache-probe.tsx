@@ -20,6 +20,7 @@ type Sample = ReturnType<typeof sampleEditorCaches> & {
   highlights?: ReturnType<SourceHighlightSample["read"]>;
   fences?: ReturnType<FenceLanguageLab["read"]>;
   region?: ReturnType<RegionFenceSample["read"]>;
+  marks?: number[];
   parsed?: ReturnType<FenceLanguageLab["parsed"]>;
   background?: ReturnType<FenceLanguageLab["background"]>;
   timing?: ReturnType<TabSwitchTiming["read"]>;
@@ -48,25 +49,47 @@ export function EditorCacheProbe({
   buttonClass: string;
 }) {
   const [sample, setSample] = useState<Sample>();
+  const [receipt, setReceipt] = useState("");
   return (
     <div className="flex min-w-0 flex-[1_1_15rem] items-center gap-2">
+      {regionFences && (
+        <button
+          type="button"
+          className={buttonClass + " shrink-0"}
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={(event) => {
+            const root = event.currentTarget.closest("main");
+            const result = root && regionFences.repaint(root);
+            setSample(undefined);
+            setReceipt(
+              result
+                ? `上次触发时发送 ${result.sent} · 延后序号 ${result.deferred.join("/") || "无"} · 区间 ${result.marks.join("/")}`
+                : "请先显示三篇各有一处已着色 JS 代码的文档，结束输入后再试"
+            );
+          }}
+        >
+          三篇同时着色
+        </button>
+      )}
       <button
         type="button"
         className={buttonClass + " shrink-0"}
         onMouseDown={(event) => event.preventDefault()}
-        onClick={() =>
+        onClick={(event) => {
+          const root = event.currentTarget.closest("main");
           setSample({
             ...sampleEditorCaches(controller, images),
             reuse: parserReuse?.read(),
             highlights: sourceHighlights?.read(),
             fences: fences?.read(),
             region: regionFences?.read(),
+            marks: root ? regionFences?.marks(root) : undefined,
             parsed: fences?.parsed(),
             background: fences?.background(),
             timing: switchTiming?.read(),
             decisions: parserDecisions?.read(),
-          })
-        }
+          });
+        }}
       >
         采样缓存
       </button>
@@ -74,6 +97,8 @@ export function EditorCacheProbe({
         className="min-w-0 overflow-x-auto text-xs whitespace-nowrap tabular-nums"
         tabIndex={0}
       >
+        {receipt && `${receipt} · `}
+        {sample?.marks && `采样区间 ${sample.marks.join("/") || "无"} · `}
         {sample?.region &&
           `围栏线程创建/终止/发送 脚本 ${sample.region.javascript.created}/${sample.region.javascript.terminated}/${sample.region.javascript.sent} · JSON ${sample.region.json.created}/${sample.region.json.terminated}/${sample.region.json.sent} · `}
         {sample?.reuse &&

@@ -268,9 +268,9 @@ function createFenceSession(
         edit: undefined as Redraw | undefined,
         client: undefined as
           ReturnType<typeof createFenceWorkerClient> | undefined,
-        queue() {
+        queue(immediate = false) {
           const current = generation;
-          cancel = defer(() => {
+          const run = () => {
             const parser = registry.engine("javascript");
             if (current !== generation) return;
             cancel = undefined;
@@ -369,10 +369,16 @@ function createFenceSession(
                 bodies.map((body) => body.language)
               );
             } else if (parser) publish(measure(texts, parser));
-          });
+          };
+          if (immediate) run();
+          else cancel = defer(run);
         },
       };
-      function request(target?: VisibleEditor, scroll = false) {
+      function request(
+        target?: VisibleEditor,
+        scroll = false,
+        immediate = false
+      ) {
         const retain = scroll && !!decorations.size;
         const bodies: Body[] | undefined = modules || retain ? [] : undefined;
         const demand = target && scanVisible(target, bodies, !observe);
@@ -418,7 +424,7 @@ function createFenceSession(
         slot.marks = decorations.size;
         delayed = false;
         if (modules) {
-          if (bodies?.some((body) => !body.painted)) slot.queue();
+          if (bodies?.some((body) => !body.painted)) slot.queue(immediate);
           return;
         }
         if (!next) {
@@ -433,7 +439,45 @@ function createFenceSession(
       }
       if (modules?.shared && view.hasFocus) modules.activate();
       request(view);
+      let destroyed = false;
+      function currentScript() {
+        if (
+          destroyed ||
+          !view.inView ||
+          view.compositionStarted ||
+          cancel ||
+          requested?.length !== 1 ||
+          requested[0].language !== "javascript"
+        )
+          return false;
+        const visible: Body[] = [];
+        scanVisible(view, visible, true);
+        return visible.length === 1 && sameBody(visible[0], requested[0]);
+      }
+      function ready() {
+        return (
+          currentScript() && !!requested?.[0].painted && decorations.size > 0
+        );
+      }
       return {
+        // The region lab issues all three warm requests in one button event.
+        // Only bypass the debounce, never the shared queue or the Worker.
+        probe: modules?.shared
+          ? {
+              ready,
+              repaint() {
+                // Updating another view can tear this one down synchronously.
+                if (!ready()) return;
+                const turn = generation + 1;
+                request(view, false, true);
+                if (destroyed || generation !== turn) return;
+                view.update([]);
+                return () => generation === turn && currentScript();
+              },
+              deferred: () => modules.hasDeferred(),
+              marks: () => decorations.size,
+            }
+          : undefined,
         get decorations() {
           return decorations;
         },
@@ -497,6 +541,7 @@ function createFenceSession(
           };
         },
         destroy() {
+          destroyed = true;
           modules?.deactivate();
           request();
         },

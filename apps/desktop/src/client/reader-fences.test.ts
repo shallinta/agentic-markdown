@@ -385,3 +385,25 @@ test("a missing JSON module does not prevent JS colors and fresh visibility retr
   expect(h.state().loads).toBe(3);
   h.dispose();
 });
+
+test("reader keeps a stable mixed batch and drops both workers on leaving", async () => {
+  const h = harness(["42", "7"], false, ["json", "js"]);
+  h.see();
+  await Promise.resolve();
+  for (let i = 0; i < 20; i++) h.see();
+  h.pending.shift()!();
+  for (let i = 0; i < 20; i++) h.see();
+  h.pending.shift()!();
+  for (let i = 0; i < 20; i++) h.see();
+  expect(h.requests).toEqual([["42"], ["7"]]);
+  expect(h.state().terminated).toBe(0);
+  h.see(false);
+  expect(h.state().terminated).toBe(2);
+  expect(h.highlights.size).toBe(0);
+  h.see();
+  expect(h.requests).toHaveLength(4);
+  h.dispose();
+  for (const reply of h.pending) reply();
+  expect(h.state()).toEqual({ loads: 2, terminated: 4, disconnected: true });
+  expect(h.highlights.size).toBe(0);
+});

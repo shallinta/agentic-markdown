@@ -208,6 +208,7 @@ function createFenceSession(
   const plugin = ViewPlugin.define(
     (view) => {
       const modules = createView?.();
+      let requested: Body[] | undefined;
       let generation = 0;
       let decorations = Decoration.none;
       let delayed = false;
@@ -238,6 +239,7 @@ function createFenceSession(
             cancel = undefined;
             const bodies: Body[] = [];
             scanVisible(view, bodies, !observe);
+            if (modules) requested = bodies;
             if (!bodies.length) {
               modules?.cancel();
               slot.client?.cancel(true);
@@ -320,9 +322,28 @@ function createFenceSession(
           });
         },
       };
-      function request(target?: VisibleEditor, retain = false) {
+      function request(target?: VisibleEditor, scroll = false) {
+        const retain = scroll && !!decorations.size;
         const bodies: Body[] | undefined = modules || retain ? [] : undefined;
         const demand = target && scanVisible(target, bodies, !observe);
+        // Only a pure scroll preserves the meaning of these offsets. Keep
+        // the original timer, import or worker even before the first paint.
+        if (modules && bodies) {
+          const previous = requested;
+          if (
+            scroll &&
+            previous?.length === bodies.length &&
+            bodies.every(
+              ({ from, to, language }, i) =>
+                from === previous[i].from &&
+                to === previous[i].to &&
+                language === previous[i].language
+            ) &&
+            !modules.needsRetry()
+          )
+            return;
+          requested = bodies;
+        }
         const next = modules ? !!bodies?.length : !!demand;
         const keep = retain ? bodies : undefined;
         generation++;
@@ -368,12 +389,11 @@ function createFenceSession(
           return decorations;
         },
         resume() {
-          // Only this generation was deferred. A changed document or
-          // viewport has already cancelled it. Keep valid colors in place
-          // until the retry can refresh the view.
+          // Two composition sessions may finish before the same retry runs.
+          // A new document or batch already cancelled the old timer.
           if (delayed) {
             delayed = false;
-            slot.queue();
+            if (!cancel) slot.queue();
           }
         },
         update(update: ViewUpdate) {
@@ -397,10 +417,7 @@ function createFenceSession(
             syntaxTree(update.startState) !== syntaxTree(update.state) ||
             update.state.field(editorFaultSession, false)?.fault;
           if (!invalid && !update.viewportChanged) return;
-          request(
-            update.view,
-            typeof color === "string" && !invalid && !!decorations.size
-          );
+          request(update.view, typeof color === "string" && !invalid);
         },
         docViewUpdate() {
           if (!pending) return;

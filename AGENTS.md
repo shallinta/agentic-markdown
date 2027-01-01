@@ -1,5 +1,9 @@
 # AGENTS.md
 
+## F-024l alpha.441 滚动时复用代码高亮（2027-01-01）
+
+普通 WK 已验单独打开和文件树打开两条路径的键盘滚动、混合高亮、切换标签与返回文末。首次连接超时后已重连补验。独立最终复核通过。下一片 F-024m 核对可见批次部分变化时能否保留未变代码块的解析工作。见 [F-024l 迭代](docs/iterations/F-024l-fence-worker-reuse.md)。
+
 ## F-024k alpha.440 JSON 代码块独立按需加载（2027-01-01）
 
 普通 WK 已验编辑和独立阅读的 JSON、TSX 混排、源码往返及折叠查找。缺少 JSON 模块的副本中，两窗均保留 JSON 原文和相邻 TSX 颜色。独立最终复核通过。下一片 F-024l 验证连续滚动和切换文档时语法 Worker 的复用与释放。见 [F-024k 迭代](docs/iterations/F-024k-independent-json-fences.md)。

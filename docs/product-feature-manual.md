@@ -8,6 +8,10 @@
 
 实验台可检查当前文档数需要的最低高度。测试恰好容纳时显示占位实测，测试少 1 px 时提示空间不足，原布局保持。见[F-034d 迭代](iterations/F-034d-secondary-pane-minimum-height.md)。
 
+## 滚动查看代码（F-024l）
+
+[F-024l](iterations/F-024l-fence-worker-reuse.md)（alpha.441，已代验）。在编辑模式下滚动时，如果可见的代码块没变，正在进行的高亮会继续。某种语言解析失败时，其他语言仍能完成着色。切换文档后只显示当前文档的颜色。
+
 ## 查看 JSON 代码（F-024k）
 
 [F-024k](iterations/F-024k-independent-json-fences.md)（alpha.440，已代验）。在顶层短代码块的起始围栏后写 `json`，大小写均可。在编辑模式和独立阅读窗中，键名、字符串和数值等会按语法着色，数字与布尔值共用一种颜色。JSON 和 JavaScript 系列代码可以混排，某种语言加载失败时仍可看原文。源码模式保持原样。

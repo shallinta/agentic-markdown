@@ -13,6 +13,7 @@ import {
 } from "./fence-worker-client";
 
 type Factory = () => FenceWorker;
+type Listener = (factory?: Factory) => void;
 export type FenceWorkerLoader = (id: FenceModule) => Promise<Factory>;
 
 // One import per module and window. A pending import retains at most one
@@ -22,10 +23,10 @@ export function createFenceModules(load: FenceWorkerLoader = loadFenceWorker) {
     FenceModule,
     {
       factory?: Factory;
-      waiting: Set<(factory: Factory) => void>;
+      waiting: Set<Listener>;
     }
   >();
-  function acquire(id: FenceModule, start: (factory: Factory) => void) {
+  function acquire(id: FenceModule, start: Listener) {
     const entry = modules.get(id);
     if (entry?.factory) {
       start(entry.factory);
@@ -35,17 +36,17 @@ export function createFenceModules(load: FenceWorkerLoader = loadFenceWorker) {
     waiting.add(start);
     if (!entry) {
       modules.set(id, { waiting });
+      const settle = (factory?: Factory) => {
+        if (factory) modules.set(id, { factory, waiting });
+        else modules.delete(id);
+        for (const notify of waiting) notify(factory);
+        waiting.clear();
+      };
       try {
-        void load(id).then(
-          (factory) => {
-            modules.set(id, { factory, waiting });
-            for (const notify of waiting) notify(factory);
-            waiting.clear();
-          },
-          () => modules.delete(id)
-        );
+        void load(id).then(settle, () => settle());
       } catch {
-        modules.delete(id);
+        settle();
+        return;
       }
     }
     return () => waiting.delete(start);
@@ -56,9 +57,11 @@ export function createFenceModules(load: FenceWorkerLoader = loadFenceWorker) {
       FenceModule,
       ReturnType<typeof createFenceWorkerClient>
     >();
-    const pending = new Set<() => void>();
+    const pending = new Map<FenceModule, () => void>();
+    let retry = false;
     function cancel(keep: readonly FenceLanguage[] = []) {
-      for (const release of pending) release();
+      retry = false;
+      for (const release of pending.values()) release();
       pending.clear();
       for (const [id, client] of clients) {
         const retain = keep.some((language) => fenceModule(language) === id);
@@ -68,6 +71,17 @@ export function createFenceModules(load: FenceWorkerLoader = loadFenceWorker) {
     }
     return {
       cancel,
+      needsRetry() {
+        // A failed neighbour must not restart work that is still arriving.
+        if (pending.size) return false;
+        let failed = retry;
+        for (const client of clients.values()) {
+          const { state } = client.read();
+          if (state === "解析中") return false;
+          if (state === "失败") failed = true;
+        }
+        return failed;
+      },
       run(
         texts: string[],
         languages: FenceLanguage[],
@@ -90,13 +104,19 @@ export function createFenceModules(load: FenceWorkerLoader = loadFenceWorker) {
             .map((_, i) => i)
             .filter((i) => fenceModule(languages[i]) === id);
           const release = acquire(id, (factory) => {
+            pending.delete(id);
             if (!live()) return;
+            if (!factory) {
+              retry = true;
+              return;
+            }
             const client = clients.get(id) ?? createFenceWorkerClient(factory);
             clients.set(id, client);
             client.run(
               indices.map((i) => texts[i]),
               (_, result) => {
                 if (!live()) return;
+                if (result.includes(null)) retry = true;
                 indices.forEach((index, i) => {
                   rows[index] = result[i];
                 });
@@ -106,7 +126,7 @@ export function createFenceModules(load: FenceWorkerLoader = loadFenceWorker) {
               indices.map((i) => languages[i])
             );
           });
-          if (release) pending.add(release);
+          if (release) pending.set(id, release);
         }
       },
     };

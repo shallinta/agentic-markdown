@@ -386,6 +386,8 @@ test("ordinary highlighting loads only for visible eligible bodies and rejects l
   await Promise.resolve();
   responses.shift()!();
   expect(active.plugin.decorations.size).toBe(6);
+  active.visible(false);
+  view.visibleRanges = [{ from: 0, to: text.length }];
   active.change(state, true);
   queue.tasks.shift()!();
   await Promise.resolve();
@@ -1091,4 +1093,202 @@ test("composition retry does not blink a still visible mixed fence", async () =>
   replies.shift()!();
   expect(m.plugin.decorations.size).toBe(2);
   m.destroy();
+});
+
+test("two composition ends share a single scheduled retry for a mixed batch", async () => {
+  const queue = controlled();
+  const replies: (() => void)[] = [];
+  const [plugin] = createEditingFenceHighlighting(
+    workerLoader(replies),
+    queue.defer
+  );
+  const view = {
+    ...editor("~~~json\n42\n~~~\n\n~~~js\n7\n~~~"),
+    compositionStarted: false,
+    update() {
+      return;
+    },
+  };
+  const m = mount({ plugin }, view);
+  queue.tasks.shift()!();
+  await Promise.resolve();
+  for (const send of replies.splice(0)) {
+    view.compositionStarted = true;
+    send();
+    view.compositionStarted = false;
+    m.plugin.resume();
+  }
+  expect(queue.tasks).toHaveLength(1);
+  expect(m.plugin.decorations.size).toBe(0);
+  queue.tasks.shift()!();
+  for (const send of replies) send();
+  expect(m.plugin.decorations.size).toBe(2);
+  m.destroy();
+});
+
+test("scrolling within a mixed batch preserves timers and real workers until the view leaves", async () => {
+  const queue = controlled();
+  const stats = { imports: 0, created: 0, sent: 0, stopped: 0 };
+  const [plugin] = createEditingFenceHighlighting((id) => {
+    stats.imports++;
+    return Promise.resolve(() => {
+      const worker = new Worker(
+        new URL(
+          id === "json" ? "./json-fence.worker.ts" : "./fence-parser.worker.ts",
+          import.meta.url
+        )
+      );
+      stats.created++;
+      const send = worker.postMessage.bind(worker);
+      const stop = worker.terminate.bind(worker);
+      worker.postMessage = (request: unknown) => {
+        stats.sent++;
+        send(request);
+      };
+      worker.terminate = () => {
+        stats.stopped++;
+        stop();
+      };
+      return worker;
+    });
+  }, queue.defer);
+  const text = "~~~json\n42\n~~~\n\n~~~js\n7\n~~~";
+  const painted = Promise.withResolvers<void>();
+  const view = {
+    ...editor(text),
+    update() {
+      scroll();
+      if (mounted.plugin.decorations.size === 2) painted.resolve();
+    },
+  };
+  const mounted = mount({ plugin }, view);
+  function scroll() {
+    for (let i = 0; i < 20; i++) {
+      view.visibleRanges = [{ from: i % 5, to: text.length - (i % 3) }];
+      mounted.change(view.state, true);
+    }
+  }
+  try {
+    scroll();
+    expect(queue.tasks).toHaveLength(1);
+    queue.tasks.shift()!();
+    scroll();
+    await Promise.resolve();
+    scroll();
+    await painted.promise;
+    scroll();
+    expect(queue.tasks).toHaveLength(0);
+    expect(stats).toEqual({ imports: 2, created: 2, sent: 2, stopped: 0 });
+    view.visibleRanges = [{ from: 0, to: text.indexOf("~~~js\n") }];
+    mounted.change(view.state, true);
+    expect(stats.stopped).toBe(1);
+    expect(mounted.plugin.decorations.size).toBe(1);
+    queue.tasks.shift()!();
+    expect(stats).toEqual({ imports: 2, created: 2, sent: 3, stopped: 1 });
+    mounted.visible(false);
+    expect(stats.stopped).toBe(2);
+    expect(mounted.plugin.decorations.size).toBe(0);
+  } finally {
+    mounted.destroy();
+  }
+  const second = mount({ plugin }, editor(text));
+  queue.tasks.shift()!();
+  second.destroy();
+  expect(stats).toEqual({ imports: 2, created: 4, sent: 5, stopped: 4 });
+});
+
+test("an unchanged visible batch retries failed imports, workers and parser rows", async () => {
+  const queue = controlled();
+  const replies: (() => void)[] = [];
+  let loads = 0,
+    starts = 0;
+  const [plugin] = createEditingFenceHighlighting(() => {
+    if (++loads === 1) throw new Error("unavailable");
+    if (loads === 2) return Promise.reject(new Error("missing"));
+    return Promise.resolve((): FenceWorker => {
+      if (++starts === 1) throw new Error("worker failed");
+      return {
+        onmessage: null,
+        onerror: null,
+        onmessageerror: null,
+        terminate() {
+          return;
+        },
+        postMessage({ id }) {
+          const send = this.onmessage!;
+          replies.push(() =>
+            send(
+              new MessageEvent("message", {
+                data: {
+                  id,
+                  ms: 1,
+                  rows: [id === 2 ? null : new Uint16Array([0, 2, 0])],
+                },
+              })
+            )
+          );
+        },
+      };
+    });
+  }, queue.defer);
+  const view = {
+    ...editor(),
+    update() {
+      return;
+    },
+  };
+  const mounted = mount({ plugin }, view);
+  for (let i = 0; i < 5; i++) {
+    expect(queue.tasks).toHaveLength(1);
+    queue.tasks.shift()!();
+    await Promise.resolve();
+    replies.shift()?.();
+    mounted.change(view.state, true);
+  }
+  expect(queue.tasks).toHaveLength(0);
+  expect(mounted.plugin.decorations.size).toBe(1);
+  expect(loads).toBe(3);
+  expect(starts).toBe(2);
+  mounted.destroy();
+});
+
+test("a failed JSON load never restarts a pending JS import or parse on scroll", async () => {
+  const queue = controlled();
+  const replies: (() => void)[] = [];
+  const js = Promise.withResolvers<() => FenceWorker>();
+  let loads = 0;
+  const [plugin] = createEditingFenceHighlighting((id) => {
+    if (id === "javascript") return js.promise;
+    if (++loads === 1) throw new Error("missing JSON");
+    return workerLoader(replies)();
+  }, queue.defer);
+  const view = {
+    ...editor("~~~json\n42\n~~~\n\n~~~js\n7\n~~~"),
+    update() {
+      return;
+    },
+  };
+  const mounted = mount({ plugin }, view);
+  const scroll = () => {
+    for (let i = 0; i < 4; i++) {
+      view.visibleRanges[0].from = i % 2;
+      mounted.change(view.state, true);
+    }
+    expect(queue.tasks).toHaveLength(0);
+  };
+  queue.tasks.shift()!();
+  scroll();
+  js.resolve(await workerLoader(replies)());
+  await js.promise;
+  scroll();
+  expect(replies).toHaveLength(1);
+  replies.shift()!();
+  expect(mounted.plugin.decorations.size).toBe(1);
+  mounted.change(view.state, true);
+  queue.tasks.shift()!();
+  await Promise.resolve();
+  expect(loads).toBe(2);
+  for (const reply of replies) reply();
+  expect(mounted.plugin.decorations.size).toBe(2);
+  mounted.destroy();
 });

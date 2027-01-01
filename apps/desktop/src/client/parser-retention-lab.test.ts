@@ -20,6 +20,7 @@ import { createDocumentController } from "./documents";
 import { createEditingImagePool } from "./editing-image-pool";
 import { editingImageField, editingImagesEffect } from "./editing-images";
 import { editorFaultSession, reportEditorFault } from "./editor-fault";
+import { restartParserForFaultTest } from "./editor-mode";
 import { prepareEditorViewState } from "./editor-view-sync";
 import { headingToggleTransaction } from "./heading-folding";
 import {
@@ -481,14 +482,20 @@ test("single-view grace reuses the actual indexed 300-heading pair only after a 
         expect(decisions.read().some((row) => row.includes("暂留1"))).toBe(
           enabled && count === 300
         );
+        if (enabled && count === 300) {
+          await Bun.sleep(280);
+          expect(state(a).facet(language)).not.toBeNull();
+        }
         publishComplete(t, b);
-        await Bun.sleep(300);
-        if (enabled && count === 300)
-          expect(
-            decisions
-              .read()
-              .some((row) => row.startsWith("延后") && row.endsWith("保留1"))
-          ).toBe(true);
+        await Promise.resolve();
+        const published = decisions
+          .read()
+          .filter((row) => row.startsWith("解析就绪"));
+        expect(published.length).toBe(enabled && count === 300 ? 1 : 0);
+        if (published.length)
+          expect(published[0]).toContain(
+            `8483/8483 ${cost(state(b))}B 后台核算 1/1 8783/8783 ${cost(state(a))}B 超额0 保留1`
+          );
         c.activateTab(a);
         expect(syntaxTree(state(a)) === tree).toBe(keep);
         expect(state(a).field(headingStructureState) === structure).toBe(keep);
@@ -515,15 +522,15 @@ test("incomplete target times out despite subsequent edits and preserves the dep
     ).toBe(true);
     await c.select();
     expect(state(a).facet(language)).not.toBeNull();
-    await Bun.sleep(145);
-    expect(
-      c.updateEditor(
-        b,
-        state(b).update({ changes: { from: 0, insert: "修改" } })
-      )
-    ).toBe(true);
-    expect(syntaxTree(state(b)).length).toBeLessThan(state(b).doc.length);
-    await Bun.sleep(135);
+    for (const insert of ["改", "修"]) {
+      await Bun.sleep(250);
+      expect(state(a).facet(language)).not.toBeNull();
+      expect(
+        c.updateEditor(b, state(b).update({ changes: { from: 0, insert } }))
+      ).toBe(true);
+      expect(syntaxTree(state(b)).length).toBeLessThan(state(b).doc.length);
+    }
+    await Bun.sleep(420);
     expect(state(a).facet(language)).toBeNull();
     expect(state(a).field(rawText)).toBe("草稿" + body);
     c.activateTab(a);
@@ -545,7 +552,7 @@ test("temporary admission caps one departing parser at half budget and rechecks 
       await c.select();
       expect(!!state(a).facet(language)).toBe(bytes === 2 * half);
       publishComplete(t, b);
-      await Bun.sleep(300);
+      await Promise.resolve();
       expect(state(a).facet(language)).toBeNull();
       expect(state(b).field(headingStructureState)).not.toBeNull();
     } finally {
@@ -568,7 +575,7 @@ test("only the departing tab can wait, and a new activation cancels the previous
     c.activateTab(b);
     expect(state(d).facet(language)).toBeNull();
     const before = decisions.read();
-    await Bun.sleep(270);
+    await Bun.sleep(900);
     expect(decisions.read()).toEqual(before);
     expect(state(b).facet(language)).not.toBeNull();
   } finally {
@@ -588,7 +595,7 @@ test("protected operation delays expiry without renewing grace, disposal cancels
     if (dispose) c.dispose();
     else c.setEditorInputBlocked(true);
     try {
-      await Bun.sleep(300);
+      await Bun.sleep(900);
       expect(decisions.read()).toEqual(before);
       if (!dispose) {
         expect(state(a)).toBe(saved);
@@ -598,6 +605,121 @@ test("protected operation delays expiry without renewing grace, disposal cancels
     } finally {
       if (!dispose) c.dispose();
     }
+  }
+});
+
+test("queued publication rechecks respect protection, new activations and disposal", async () => {
+  for (const action of ["block", "switch", "dispose"]) {
+    const decisions = createParserDecisions();
+    const t = setup(limit, body, false, decisions, true, blue, green);
+    const { a, b, c, d, state } = t;
+    try {
+      await c.select();
+      await c.select();
+      const before = decisions.read();
+      publishComplete(t, b);
+      expect(decisions.read()).toEqual(before);
+      if (action === "block") c.setEditorInputBlocked(true);
+      else if (action === "dispose") c.dispose();
+      else c.activateTab(a);
+      const after = decisions.read();
+      await Promise.resolve();
+      expect(decisions.read()).toEqual(after);
+      if (action === "block") {
+        expect(after).toEqual(before);
+        c.setEditorInputBlocked(false);
+        expect(decisions.read().length).toBe(before.length + 1);
+        expect(state(a).facet(language)).not.toBeNull();
+      } else if (action === "switch") {
+        await c.select();
+        expect(syntaxTree(state(d)).length).toBeLessThan(green.length);
+        expect(state(a).facet(language)).not.toBeNull();
+      }
+    } finally {
+      if (action !== "dispose") c.dispose();
+    }
+  }
+});
+
+test("background updates and partial tree publication cannot end an active grace period", async () => {
+  const decisions = createParserDecisions();
+  const t = setup(limit, body, false, decisions, true, blue);
+  const { a, b, c, state } = t;
+  try {
+    await c.select();
+    await c.select();
+    const before = decisions.read();
+    publishComplete(t, a);
+    const s = state(b);
+    expect(ensureSyntaxTree(s, 4500, 1000)).not.toBeNull();
+    expect(c.updateEditor(b, s.update({}))).toBe(true);
+    expect(syntaxTree(state(b)).length).toBeLessThan(s.doc.length);
+    await Promise.resolve();
+    expect(decisions.read()).toEqual(before);
+    publishComplete(t, b);
+    await Promise.resolve();
+    const rows = decisions.read();
+    expect(rows[rows.length - 1]).toStartWith("解析就绪");
+  } finally {
+    c.dispose();
+  }
+});
+
+test("an intervening parser restart keeps the original pending check alive", async () => {
+  const decisions = createParserDecisions();
+  const t = setup(limit, body, false, decisions, true, blue);
+  const { a, b, c, state } = t;
+  try {
+    await c.select();
+    await c.select();
+    const before = decisions.read();
+    publishComplete(t, b);
+    expect(
+      c.updateEditor(
+        b,
+        state(b).update({ effects: restartParserForFaultTest() })
+      )
+    ).toBe(true);
+    expect(syntaxTree(state(b)).length).toBeLessThan(blue.length);
+    await Promise.resolve();
+    expect(decisions.read()).toEqual(before);
+    expect(state(a).facet(language)).not.toBeNull();
+    await Bun.sleep(900);
+    expect(state(a).facet(language)).toBeNull();
+    expect(decisions.read().length).toBe(before.length + 1);
+  } finally {
+    c.dispose();
+  }
+});
+
+test("releasing protection checks the latest tree without expiring a newer partial parse", async () => {
+  const decisions = createParserDecisions();
+  const t = setup(limit, body, false, decisions, true, blue);
+  const { a, b, c, state } = t;
+  try {
+    await c.select();
+    await c.select();
+    const before = decisions.read();
+    publishComplete(t, b);
+    const token = await c.beginTrashProtection();
+    expect(token).not.toBeNull();
+    c.suspendTrashProtection(token!);
+    expect(
+      c.updateEditor(
+        b,
+        state(b).update({ effects: restartParserForFaultTest() })
+      )
+    ).toBe(true);
+    c.releaseTrashProtection(token!);
+    expect(syntaxTree(state(b)).length).toBeLessThan(blue.length);
+    expect(decisions.read()).toEqual(before);
+    expect(state(a).facet(language)).not.toBeNull();
+    publishComplete(t, b);
+    await Promise.resolve();
+    expect(decisions.read().length).toBe(before.length + 1);
+    expect(state(a).facet(language)).not.toBeNull();
+  } finally {
+    c.dispose();
   }
 });
 

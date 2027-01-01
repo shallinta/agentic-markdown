@@ -22,6 +22,16 @@ import { measureMarkdownTrees } from "./markdown-tree-inventory";
 const labUnits = 16 * 1024;
 type Estimates = WeakMap<Tree | HeadingStructure, number>;
 
+// An updated parse context alone does not publish the tree to the editor.
+export function hasPublishedParse(state: EditorState) {
+  const tree = syntaxTree(state);
+  return (
+    tree.type.isTop &&
+    tree.length === state.doc.length &&
+    syntaxTreeAvailable(state, state.doc.length)
+  );
+}
+
 function cost(state: EditorState, estimates?: Estimates, stats?: CostStats) {
   const tree = syntaxTree(state);
   if (stats) {
@@ -39,11 +49,7 @@ function cost(state: EditorState, estimates?: Estimates, stats?: CostStats) {
     if (stats) stats.excluded++;
     return Infinity;
   }
-  if (
-    !tree.type.isTop ||
-    tree.length !== state.doc.length ||
-    !syntaxTreeAvailable(state, state.doc.length)
-  ) {
+  if (!hasPublishedParse(state)) {
     if (stats) stats.incomplete++;
     return Infinity;
   }
@@ -80,7 +86,7 @@ function costStats() {
   };
 }
 type CostStats = ReturnType<typeof costStats>;
-export type TrimTrigger = "active" | "tabs" | "idle" | "other";
+export type TrimTrigger = "active" | "tabs" | "idle" | "published" | "other";
 
 interface Decision {
   trigger: TrimTrigger;
@@ -114,6 +120,7 @@ function formatDecision({
     active: "激活",
     tabs: "标签变化",
     idle: "延后",
+    published: "解析就绪",
     other: "其他",
   }[trigger];
   return `${label} 保护 ${describe(pinned)} 后台核算 ${background.checked}/${total} ${describe(background)} 超额${overBudget} ${provisional ? "暂留" : "保留"}${kept}`;

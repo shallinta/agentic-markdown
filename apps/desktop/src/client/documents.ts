@@ -59,7 +59,7 @@ import {
 import type { HeadingAction } from "./heading-folding";
 import { MARKDOWN_DERIVED_TOTAL_BUDGET } from "./markdown-cache-cost";
 import { measureMarkdownTrees } from "./markdown-tree-inventory";
-import { parserCostChanged, trimLabParsers, type ParserDecisions, type TrimTrigger } from "./parser-retention-lab";
+import { hasPublishedParse, parserCostChanged, trimLabParsers, type ParserDecisions, type TrimTrigger } from "./parser-retention-lab";
 import { createRawEditorState, editorOffset, rawText, sourceSearchPresentation } from "./raw-buffer";
 import { incrementalSave } from "./save-channel";
 import { createSearchStore } from "./source-search-store";
@@ -967,12 +967,14 @@ export function createDocumentController(
   let hasRetainedParser = false;
   let trimPending = false;
   let gracePending = false;
+  let publicationBlocked = false;
   let trimTimer: ReturnType<typeof setTimeout> | undefined;
   function cancelParserTrim() {
     clearTimeout(trimTimer);
     trimTimer = undefined;
     trimPending = false;
     gracePending = false;
+    publicationBlocked = false;
   }
   function canTrimParsers() {
     return !metadataDisposed && !state.busy && !state.frozen && !trashGate && !editorInputBlocked;
@@ -984,7 +986,27 @@ export function createDocumentController(
     clearTimeout(trimTimer);
     trimPending = true;
     gracePending = grace;
-    trimTimer = setTimeout(() => trimRetainedParsers("idle"), 200);
+    trimTimer = setTimeout(() => trimRetainedParsers("idle"), grace ? 800 : 200);
+  }
+  function onParserCostChange(documentId: string, editor: EditorState) {
+    if (!gracePending) return scheduleParserTrim();
+    const pending = trimTimer;
+    if (pending === undefined || documentId !== state.snapshot?.documentId || !hasPublishedParse(editor)) return;
+    // Finish this dispatch before changing any editor. Rotation or disposal
+    // cancels the timer, invalidating all queued checks for this admission.
+    queueMicrotask(() => {
+      if (!gracePending || trimTimer !== pending || state.snapshot?.documentId !== documentId) return;
+      checkPublishedParser();
+    });
+  }
+  function checkPublishedParser() {
+    // Keep the original deadline if protection intervenes. A new edit can
+    // invalidate the complete parse before the operation releases its guard.
+    publicationBlocked = !canTrimParsers();
+    if (publicationBlocked) return;
+    const id = state.snapshot?.documentId;
+    const latest = id && editors.get(id)?.state;
+    if (latest && hasPublishedParse(latest)) trimRetainedParsers("published");
   }
   function scheduleGraceCheck() {
     scheduleParserTrim(true);
@@ -1078,6 +1100,7 @@ export function createDocumentController(
     syncRecentTabOrder(previousTabs, previousId);
     if (retainInLab && (previousId !== nextId || previousTabs !== next.tabs))
       trimRetainedParsers(previousId !== nextId ? "active" : "tabs", previousId);
+    else if (publicationBlocked) checkPublishedParser();
     else if (trimPending && trimTimer === undefined && canTrimParsers()) {
       if (gracePending) trimRetainedParsers("idle");
       else scheduleParserTrim();
@@ -3115,7 +3138,7 @@ export function createDocumentController(
         revision: editor.revision + (rawChanged ? 1 : 0),
       });
       if (hasRetainedParser && !metadataDisposed && parserCostChanged(editor.state, transaction.state))
-        scheduleParserTrim();
+        onParserCostChange(documentId, transaction.state);
       if (dispatchAttempt?.documentId === documentId && dispatchAttempt.transaction === transaction)
         dispatchAttempt.applied = true;
       if (!isSafeSource(editor.state) && isSafeSource(transaction.state))

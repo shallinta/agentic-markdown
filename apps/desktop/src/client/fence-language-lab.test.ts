@@ -665,6 +665,100 @@ test("region probe admits exactly the window allowance and resumes both scripts 
   }
 });
 
+test("editing a busy region releases both neighbours and ignores late versions", async () => {
+  // Two JSON blocks exceed the remaining window allowance by one unit.
+  // Repeat with one script lane to exercise displacement of its waiting view.
+  for (const language of ["json", "js"]) {
+    const queue = controlled();
+    const replies: (() => void)[] = [];
+    const sent: string[][] = [];
+    const sample = createRegionFenceSample(
+      workerLoader(replies, sent),
+      queue.defer
+    );
+    const [plugin] = sample.extension;
+    const body = (text: string) => text.padEnd(2048);
+    const pane = (text: string, hasFocus = false) => {
+      const view = {
+        ...editor(text),
+        hasFocus,
+        inView: true,
+        update: () => undefined,
+      };
+      const item = mount({ plugin }, view);
+      queue.tasks.shift()!();
+      return { ...item, view };
+    };
+    const active = pane(
+      `~~~${language}\n0\n~~~\n\n~~~${language}\n${body("9")}\n~~~`,
+      true
+    );
+    const upper = pane(fence(body("11")));
+    const lower = pane(fence(body("22")));
+    await Promise.resolve();
+    await Promise.resolve();
+    const marks = () =>
+      [active, upper, lower].map((item) => item.plugin.decorations.size);
+    const order = () => sent.map((texts) => texts[0].trim());
+    const change = (insert: string) => {
+      const { state } = active.view;
+      const { from, to } = state.doc.line(2);
+      const tr = state.update({ changes: { from, to, insert } });
+      active.view.visibleRanges = [{ from: 0, to: tr.state.doc.length }];
+      active.change(tr.state, false, false, [tr]);
+    };
+    expect(order()).toEqual(["0"]);
+    const stale = [replies.shift()!];
+    change("1");
+    await Promise.resolve();
+    expect(order()).toEqual(["0", "11"]);
+    // The expired callbacks are deliberately invoked despite cancellation.
+    for (const digit of "234") change(digit);
+    for (const task of queue.tasks.splice(0)) task();
+    expect(queue.cancelled()).toBe(3);
+    for (const digit of "567") {
+      change(digit);
+      await Promise.resolve();
+      queue.tasks.shift()!();
+    }
+    expect(order()).toEqual(["0", "11"]);
+    replies.shift()!();
+    await Promise.resolve();
+    expect(order()).toEqual(["0", "11", "7"]);
+    expect(marks()).toEqual([0, 1, 0]);
+    stale.push(replies.shift()!);
+    change('"新"');
+    await Promise.resolve();
+    queue.tasks.shift()!();
+    expect(order()).toEqual(["0", "11", "7", "22"]);
+    replies.shift()!();
+    await Promise.resolve();
+    expect(marks()).toEqual([0, 1, 1]);
+    expect(order()).toEqual(["0", "11", "7", "22", '"新"']);
+    stale[1]();
+    expect(marks()).toEqual([0, 1, 1]);
+    replies.shift()!();
+    expect(marks()).toEqual([2, 1, 1]);
+    const latest = active.plugin.decorations;
+    stale[0]();
+    expect(active.plugin.decorations).toBe(latest);
+    const first = latest.iter();
+    expect(active.view.state.sliceDoc(first.from, first.to)).toBe('"新"');
+    const style = (first.value?.spec as { class?: string } | undefined)?.class;
+    expect(style).toContain("tok-string");
+    expect(replies).toHaveLength(0);
+    expect(queue.tasks).toHaveLength(0);
+    for (const item of [active, upper, lower]) item.destroy();
+    const { javascript, json } = sample.read();
+    expect(javascript.sent).toBe(language === "js" ? 5 : 2);
+    expect(json.sent).toBe(language === "json" ? 3 : 0);
+    expect(javascript.created).toBe(language === "js" ? 3 : 1);
+    expect(json.created).toBe(language === "json" ? 3 : 0);
+    expect(javascript.created).toBe(javascript.terminated);
+    expect(json.created).toBe(json.terminated);
+  }
+});
+
 test("region probe refuses mixed grammars, unpainted blocks and a third block, and is absent from direct clients", async () => {
   const queue = controlled();
   const replies: (() => void)[] = [];

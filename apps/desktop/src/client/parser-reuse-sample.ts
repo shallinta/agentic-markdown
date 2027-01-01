@@ -26,13 +26,19 @@ export function createMainParserLab(
     mode !== "fence-worker" &&
     mode !== "fence-color" &&
     mode !== "fence-reuse" &&
+    mode !== "fence-bounded" &&
     mode !== "grace-multi"
   )
     return undefined;
   const retain = mode !== "baseline";
   const images = createMainImageSample(retain, readInflight);
   const highlights = createSourceHighlightSample();
-  const color = mode === "fence-reuse" ? "reuse" : mode === "fence-color";
+  const color =
+    mode === "fence-bounded"
+      ? "bounded"
+      : mode === "fence-reuse"
+        ? "reuse"
+        : mode === "fence-color";
   const background = mode === "fence-worker" || !!color;
   const fences = createFenceLanguageLab(
     background ? loadFenceWorker : undefined,
@@ -47,6 +53,7 @@ export function createMainParserLab(
       "fence-worker": "围栏后台解析",
       "fence-color": "围栏着色实验",
       "fence-reuse": "围栏翻页复用",
+      "fence-bounded": "围栏密度实验",
       "grace-multi": "多篇暂留",
     }[mode],
     sample: createParserReuseSample(),

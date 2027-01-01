@@ -3,6 +3,33 @@ import { Decoration, EditorView } from "@codemirror/view";
 
 import { FENCE_STYLES, type FenceRows } from "./fence-spans";
 
+// Lab only. Count spans intersecting line content, including a comment
+// continued from a previous line. LF itself has no visible content.
+const LINE_MARK_LIMIT = 256;
+export function boundedFenceRows(texts: readonly string[], rows: FenceRows) {
+  let limited = 0;
+  const accepted = rows.map((row, index) => {
+    if (!row || row.length <= 3 * LINE_MARK_LIMIT) return row;
+    const text = texts[index];
+    let first = 0;
+    for (let start = 0; start < text.length;) {
+      const lf = text.indexOf("\n", start);
+      const end = lf === -1 ? text.length : lf;
+      while (first < row.length && row[first + 1] <= start) first += 3;
+      // Ordered, nonoverlapping triples: if mark 257 starts before
+      // this line ends, decline the whole block without slicing tokens.
+      const extra = first + 3 * LINE_MARK_LIMIT;
+      if (extra < row.length && row[extra] < end) {
+        limited++;
+        return null;
+      }
+      start = end + 1;
+    }
+    return row;
+  });
+  return { rows: accepted, limited };
+}
+
 // The class names come only from the fixed, local grammar table.
 const marks = new Map<number, Decoration>();
 function tokenMark(id: number) {

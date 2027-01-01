@@ -11,7 +11,7 @@ import {
   safeSourceEffects,
   switchEditorMode,
 } from "./editor-mode";
-import { fenceColors } from "./fence-colors";
+import { boundedFenceRows, fenceColors } from "./fence-colors";
 import { createFenceLanguageLab, needsJavaScript } from "./fence-language-lab";
 import { measure, visitJavaScriptSpans } from "./fence-measurement";
 import { encodeFenceSpans } from "./fence-spans";
@@ -286,7 +286,7 @@ test("verified rows map from LF offsets, including BOM, emoji, a failed neighbou
   ).toBe(4096);
 });
 
-function colorHarness(color: true | "reuse", text?: string) {
+function colorHarness(color: true | "reuse" | "bounded", text?: string) {
   const queue = controlled();
   const responses: (() => void)[] = [];
   const lab = createFenceLanguageLab(
@@ -332,10 +332,73 @@ function colorHarness(color: true | "reuse", text?: string) {
   return { lab, queue, responses, mounted, view, updates: () => updates };
 }
 
-test("only the reuse experiment keeps eligible colors across a pure scroll", async () => {
+test("density counts spans intersecting each LF line, including multiline comments", () => {
+  const line = "1+".repeat(128);
+  const texts = [
+    line + "\n\n" + line,
+    "0+/*\n\n*/" + line,
+    "/*\n*/" + line.slice(0, -1),
+  ];
+  const rows = encodeFenceSpans(texts, parser);
+  expect(rows.map((row) => row!.length / 3)).toEqual([512, 259, 256]);
+  const result = boundedFenceRows([...texts, ""], [...rows, null]);
+  expect(result.limited).toBe(1);
+  expect(result.rows).toEqual([rows[0], null, rows[2], null]);
+});
+
+test("bounded coloring declines a whole dense fence while keeping adjacent marks and raw counts", async () => {
+  const first = fence("1+".repeat(128) + "1");
+  const text = first + "\n\n" + fence("3+4");
+  for (const mode of ["bounded", "reuse"] as const) {
+    const { lab, queue, responses, mounted, view } = colorHarness(mode, text);
+    await Promise.resolve();
+    queue.tasks.shift()!();
+    mounted.change(view.state.update({ selection: { anchor: 19 } }).state);
+    responses.shift()!();
+    expect(lab.parsed()).toMatchObject({ blocks: 2, spans: 260, failures: 0 });
+    expect(lab.background()).toMatchObject({
+      limited: mode === "bounded" ? 1 : 0,
+      marks: mode === "bounded" ? 3 : 260,
+      headOffset: 13,
+    });
+    if (mode === "bounded")
+      expect(mounted.plugin.decorations.iter().from).toBe(first.length + 8);
+    mounted.change(
+      view.state.update({ changes: { from: 262, to: 263 } }).state
+    );
+    expect(lab.background()).toMatchObject({
+      limited: 0,
+      marks: 0,
+      headOffset: undefined,
+    });
+    queue.tasks.shift()!();
+    responses.shift()!();
+    expect(lab.background()).toMatchObject({ limited: 0, marks: 259 });
+    mounted.destroy();
+  }
+});
+
+test("an all-dense batch leaves the empty view alone", async () => {
+  const { lab, queue, responses, mounted, updates } = colorHarness(
+    "bounded",
+    fence("1+".repeat(1024))
+  );
+  await Promise.resolve();
+  queue.tasks.shift()!();
+  responses.shift()!();
+  expect(lab.background()).toMatchObject({
+    limited: 1,
+    marks: 0,
+    bytes: 12288,
+  });
+  expect(updates()).toBe(0);
+  mounted.destroy();
+});
+
+test("only the reuse and bounded experiments keep eligible colors across a pure scroll", async () => {
   const first = fence("1+2");
   const text = first + "\n\n" + fence("3+4");
-  for (const color of [true, "reuse"] as const) {
+  for (const color of [true, "reuse", "bounded"] as const) {
     const { lab, queue, responses, mounted, view } = colorHarness(color, text);
     view.visibleRanges = [{ from: 6, to: 8 }];
     await Promise.resolve();
@@ -346,7 +409,7 @@ test("only the reuse experiment keeps eligible colors across a pure scroll", asy
     view.visibleRanges = [{ from: 0, to: text.length }];
     mounted.change(view.state, true);
     mounted.plugin.docViewUpdate();
-    const kept = color === "reuse" ? 3 : 0;
+    const kept = color === true ? 0 : 3;
     expect(marks()).toBe(kept);
     expect(lab.background()?.redraw?.scroll).toMatchObject({ before: 3, kept });
     queue.tasks.shift()!();

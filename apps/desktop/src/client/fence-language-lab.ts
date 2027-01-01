@@ -16,7 +16,7 @@ import {
 import { asyncMarkdownSession } from "./async-markdown";
 import { editorFaultSession } from "./editor-fault";
 import { getEditorMode, isSafeSource } from "./editor-mode-state";
-import { fenceColors } from "./fence-colors";
+import { boundedFenceRows, fenceColors } from "./fence-colors";
 import {
   empty,
   FENCE_LIMIT,
@@ -171,13 +171,15 @@ interface Redraw {
 export function createFenceLanguageLab(
   load: () => Promise<Engine> = javascriptLoader(),
   defer = schedule,
-  color: boolean | "reuse" = false
+  color: boolean | "reuse" | "bounded" = false
 ) {
   const active = new Set<{
     queue(): void;
     result: Measurement;
     bytes: number;
     marks: number;
+    limited: number;
+    headOffset: number | undefined;
     updateMs: number;
     scroll?: Redraw;
     edit?: Redraw;
@@ -220,6 +222,8 @@ export function createFenceLanguageLab(
         result: empty(),
         bytes: 0,
         marks: 0,
+        limited: 0,
+        headOffset: undefined as number | undefined,
         updateMs: 0,
         scroll: undefined as Redraw | undefined,
         edit: undefined as Redraw | undefined,
@@ -255,10 +259,18 @@ export function createFenceLanguageLab(
                 }
                 const start = performance.now();
                 pending = undefined;
-                decorations = fenceColors(bodies, rows);
+                const head = view.state.selection.main.head;
+                slot.headOffset = head - view.state.doc.lineAt(head).from;
+                const batch =
+                  color === "bounded"
+                    ? boundedFenceRows(texts, rows)
+                    : { rows, limited: 0 };
+                slot.limited = batch.limited;
+                const previous = decorations.size;
+                decorations = fenceColors(bodies, batch.rows);
                 slot.marks = decorations.size;
                 // Refresh the view-local marks without a document transaction.
-                view.update([]);
+                if (previous || slot.marks) view.update([]);
                 if (generation === current)
                   slot.updateMs = performance.now() - start;
               }
@@ -277,6 +289,8 @@ export function createFenceLanguageLab(
         slot.client?.cancel(!next);
         slot.result = empty();
         slot.bytes = 0;
+        slot.limited = 0;
+        slot.headOffset = undefined;
         slot.updateMs = 0;
         // A pure viewport change cannot change token offsets. Only retain
         // whole bodies that fit the NEW batch, including its aggregate cap.
@@ -334,7 +348,9 @@ export function createFenceLanguageLab(
             update.state.field(editorFaultSession, false)?.fault;
           if (!invalid && !update.viewportChanged) return;
           const keep =
-            color === "reuse" && !invalid && decorations.size
+            (color === "reuse" || color === "bounded") &&
+            !invalid &&
+            decorations.size
               ? ([] as Body[])
               : undefined;
           request(scanVisible(update.view, keep), keep);
@@ -383,6 +399,8 @@ export function createFenceLanguageLab(
         ms: 0,
         bytes: 0,
         color: !!color,
+        limited: 0,
+        headOffset: single?.headOffset,
         redraw:
           color && single
             ? { edit: single.edit, scroll: single.scroll }
@@ -390,8 +408,9 @@ export function createFenceLanguageLab(
         marks: 0,
         updateMs: 0,
       };
-      for (const { client, bytes, marks, updateMs } of active) {
+      for (const { client, bytes, marks, updateMs, limited } of active) {
         if (!client) continue;
+        total.limited += limited;
         total.bytes += bytes;
         total.marks += marks;
         total.updateMs += updateMs;

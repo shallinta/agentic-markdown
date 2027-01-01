@@ -84,6 +84,8 @@ alpha.369 起，主窗口打开独立文件后可记录已保存的标签，包�
 
 后台恢复流程会检查重选后文件是否又被改写。选错文件或取消时，不会把这次选择加入最近记录。普通「打开文件」仍会记录成功打开的文件。恢复入口尚未在界面提供。见[F-037as 迭代](iterations/F-037as-guard-standalone-recovery-snapshots.md)。
 
+混合会话的后台读取按原标签顺序返回整组文档。中途取消会释放本次已经取得的授权，原来打开的文件不受影响。普通窗口仍只支持自动恢复目录标签。见[F-037at 迭代](iterations/F-037at-mixed-session-group-recovery.md)。
+
 alpha.351 开始随滚动位置保存可确认的 Markdown 内容块摘要，无需额外操作。重新授权并恢复主区文档时，即使在原位置前插入了内容，也能回到仍可辨认的原段落。原段落已删除时，优先定位到可辨认的邻近块，再按源码坐标和滚动比例回退。alpha.352 支持单篇恢复，alpha.353 扩展到成组标签。若组内有多篇正文变化，优先处理原活动标签，共用计算时限用完后，其余标签按源码坐标或比例恢复。见[F-037aa 迭代](iterations/F-037aa-checkpoint-markdown-block-anchors.md)、[F-037ab 迭代](iterations/F-037ab-restore-single-tab-by-markdown-block.md)、[F-037ac 迭代](iterations/F-037ac-restore-group-tabs-by-markdown-block.md)。
 
 ## 主窗原生全屏（F-038a）

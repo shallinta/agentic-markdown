@@ -51,11 +51,17 @@ export async function selectStandaloneForRecovery(
   } catch {
     return { status: "unknown" };
   }
-  if (response.protocolVersion !== 1 || response.requestId !== requestId)
-    return { status: "unknown" };
+  const matches =
+    response.protocolVersion === 1 && response.requestId === requestId;
   if (!response.ok || !response.snapshot)
     return {
-      status: !admitted() ? "stale" : response.ok ? "cancelled" : "unavailable",
+      status: !matches
+        ? "unknown"
+        : !admitted()
+          ? "stale"
+          : response.ok
+            ? "cancelled"
+            : "unavailable",
     };
   const { snapshot } = response;
   if (!documents.ownsRecoverySnapshot(snapshot, requestId))
@@ -85,6 +91,10 @@ export async function selectStandaloneForRecovery(
     })();
     return releasing;
   };
+  if (!matches) {
+    await release();
+    return { status: "unknown" };
+  }
   const current = () => {
     try {
       live =

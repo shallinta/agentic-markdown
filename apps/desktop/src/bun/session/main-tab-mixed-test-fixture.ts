@@ -55,16 +55,21 @@ export function mixedTestSession({
   roots,
   files,
   explicitPath,
+  pickFile,
+  onTiming,
 }: {
   settingsDir: string;
   roots: readonly [string, string];
   files: string[];
   explicitPath: string;
+  pickFile?: () => Promise<string | null>;
+  onTiming?: Parameters<typeof createDocumentService>[0]["onTiming"];
 }) {
   let pickedFile = explicitPath;
   let pickedFolder: string = roots[0];
   const documents = createDocumentService({
-    pickFile: () => Promise.resolve(pickedFile),
+    pickFile: pickFile ?? (() => Promise.resolve(pickedFile)),
+    onTiming,
   });
   const roster = createRootRosterService(
     settingsDir,

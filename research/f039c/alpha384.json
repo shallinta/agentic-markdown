@@ -1,0 +1,211 @@
+{
+  "version": "0.1.0-alpha.384",
+  "build": "39uk37i5hhdwd",
+  "bun": "1.4.0",
+  "profiles": [
+    {
+      "count": 1,
+      "builds": 1,
+      "imagesBuilt": 1,
+      "inactiveChecks": 0,
+      "undos": 1,
+      "afterOpen": {
+        "active": {
+          "trees": 1,
+          "treeAccountedBytes": 1616,
+          "parseSessions": 1,
+          "headings": 2,
+          "codeBlocks": 1,
+          "imageDecorations": 1,
+          "shownImages": 1,
+          "folds": 1
+        },
+        "background": {
+          "trees": 0,
+          "treeAccountedBytes": 0,
+          "parseSessions": 0,
+          "headings": 0,
+          "codeBlocks": 0,
+          "imageDecorations": 0,
+          "shownImages": 0,
+          "folds": 0
+        }
+      },
+      "afterReturn": {
+        "active": {
+          "trees": 1,
+          "treeAccountedBytes": 1616,
+          "parseSessions": 1,
+          "headings": 2,
+          "codeBlocks": 1,
+          "imageDecorations": 1,
+          "shownImages": 1,
+          "folds": 1
+        },
+        "background": {
+          "trees": 0,
+          "treeAccountedBytes": 0,
+          "parseSessions": 0,
+          "headings": 0,
+          "codeBlocks": 0,
+          "imageDecorations": 0,
+          "shownImages": 0,
+          "folds": 0
+        }
+      }
+    },
+    {
+      "count": 5,
+      "builds": 9,
+      "imagesBuilt": 5,
+      "inactiveChecks": 20,
+      "undos": 2,
+      "afterOpen": {
+        "active": {
+          "trees": 1,
+          "treeAccountedBytes": 1616,
+          "parseSessions": 1,
+          "headings": 2,
+          "codeBlocks": 1,
+          "imageDecorations": 1,
+          "shownImages": 1,
+          "folds": 1
+        },
+        "background": {
+          "trees": 0,
+          "treeAccountedBytes": 0,
+          "parseSessions": 0,
+          "headings": 0,
+          "codeBlocks": 0,
+          "imageDecorations": 0,
+          "shownImages": 0,
+          "folds": 4
+        }
+      },
+      "afterReturn": {
+        "active": {
+          "trees": 1,
+          "treeAccountedBytes": 1616,
+          "parseSessions": 1,
+          "headings": 2,
+          "codeBlocks": 1,
+          "imageDecorations": 1,
+          "shownImages": 1,
+          "folds": 1
+        },
+        "background": {
+          "trees": 0,
+          "treeAccountedBytes": 0,
+          "parseSessions": 0,
+          "headings": 0,
+          "codeBlocks": 0,
+          "imageDecorations": 0,
+          "shownImages": 0,
+          "folds": 4
+        }
+      }
+    },
+    {
+      "count": 20,
+      "builds": 39,
+      "imagesBuilt": 20,
+      "inactiveChecks": 95,
+      "undos": 7,
+      "afterOpen": {
+        "active": {
+          "trees": 1,
+          "treeAccountedBytes": 1616,
+          "parseSessions": 1,
+          "headings": 2,
+          "codeBlocks": 1,
+          "imageDecorations": 0,
+          "shownImages": 0,
+          "folds": 1
+        },
+        "background": {
+          "trees": 0,
+          "treeAccountedBytes": 0,
+          "parseSessions": 0,
+          "headings": 0,
+          "codeBlocks": 0,
+          "imageDecorations": 0,
+          "shownImages": 0,
+          "folds": 19
+        }
+      },
+      "afterReturn": {
+        "active": {
+          "trees": 1,
+          "treeAccountedBytes": 1616,
+          "parseSessions": 1,
+          "headings": 2,
+          "codeBlocks": 1,
+          "imageDecorations": 1,
+          "shownImages": 1,
+          "folds": 1
+        },
+        "background": {
+          "trees": 0,
+          "treeAccountedBytes": 0,
+          "parseSessions": 0,
+          "headings": 0,
+          "codeBlocks": 0,
+          "imageDecorations": 0,
+          "shownImages": 0,
+          "folds": 19
+        }
+      }
+    },
+    {
+      "count": 50,
+      "builds": 99,
+      "imagesBuilt": 50,
+      "inactiveChecks": 245,
+      "undos": 17,
+      "afterOpen": {
+        "active": {
+          "trees": 1,
+          "treeAccountedBytes": 1616,
+          "parseSessions": 1,
+          "headings": 2,
+          "codeBlocks": 1,
+          "imageDecorations": 0,
+          "shownImages": 0,
+          "folds": 1
+        },
+        "background": {
+          "trees": 0,
+          "treeAccountedBytes": 0,
+          "parseSessions": 0,
+          "headings": 0,
+          "codeBlocks": 0,
+          "imageDecorations": 0,
+          "shownImages": 0,
+          "folds": 49
+        }
+      },
+      "afterReturn": {
+        "active": {
+          "trees": 1,
+          "treeAccountedBytes": 1616,
+          "parseSessions": 1,
+          "headings": 2,
+          "codeBlocks": 1,
+          "imageDecorations": 1,
+          "shownImages": 1,
+          "folds": 1
+        },
+        "background": {
+          "trees": 0,
+          "treeAccountedBytes": 0,
+          "parseSessions": 0,
+          "headings": 0,
+          "codeBlocks": 0,
+          "imageDecorations": 0,
+          "shownImages": 0,
+          "folds": 49
+        }
+      }
+    }
+  ]
+}

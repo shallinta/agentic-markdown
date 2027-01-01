@@ -201,6 +201,78 @@ for (const mixed of [false, true])
     }
   );
 
+for (const mixed of [false, true])
+  test(
+    "ordinary picker cancellation preserves the exact paused request, mixed=" +
+      String(mixed),
+    async () => {
+      const t = await setup(false, mixed, true);
+      try {
+        const roots = mixed ? 1 : 0;
+        if (mixed) await t.reselectRoot();
+        t.choices.push(
+          () => Promise.resolve(null),
+          () => Promise.resolve(t.f.explicitPath),
+          () => Promise.resolve(null),
+          () => Promise.resolve(t.f.files[1])
+        );
+        await t.controller.select();
+        expect(t.recovery.canReselectStandalone(roots)).toBe(true);
+        expect(await t.recovery.reselectStandalone(roots, 2)).toBe("pending");
+        const progress = t.recovery.fileProgress();
+        expect(progress?.selected).toBe(1);
+        const dialog = t.controller.select();
+        expect(t.recovery.canReselectStandalone(roots)).toBe(false);
+        expect(await t.recovery.reselectStandalone(roots, 2)).toBeUndefined();
+        await dialog;
+        expect(t.recovery.fileProgress()).toBe(progress);
+        expect(t.fresh.documents.locations()).toEqual([]);
+        expect(await readFile(t.path)).toEqual(t.bytes);
+        expect(await t.recovery.reselectStandalone(roots, 2)).toBe("restored");
+        expect(t.controller.getSnapshot().tabs).toHaveLength(roots + 2);
+        expect(t.picks).toBe(4);
+      } finally {
+        await t.close();
+      }
+    }
+  );
+
+test("ordinary open retires a paused request and rescan during picker invalidates roots", async () => {
+  for (const rescan of [false, true]) {
+    const t = await setup(false, true, true);
+    try {
+      const root = await t.reselectRoot();
+      t.choices.push(
+        () => Promise.resolve(t.f.explicitPath),
+        async () => {
+          if (!rescan) return t.f.files[0];
+          await t.folders.rescan(root.root);
+          return null;
+        }
+      );
+      expect(await t.recovery.reselectStandalone(1, 2)).toBe("pending");
+      const progress = t.recovery.fileProgress()!;
+      await t.controller.select();
+      expect(t.recovery.fileProgress()).toBeUndefined();
+      expect(t.recovery.canReselectStandalone(1)).toBe(false);
+      expect(t.controller.getSnapshot().tabs).toHaveLength(rescan ? 0 : 1);
+      expect(
+        (
+          await t.rpc.request({
+            ...request(),
+            requestId: progress.requestId,
+            op: "continue",
+            step: progress.step,
+          })
+        ).status
+      ).toBe("rejected");
+      expect(t.picks).toBe(2);
+    } finally {
+      await t.close();
+    }
+  }
+});
+
 test("step receipts reject replay, injected paths, premature adoption and late continuation", async () => {
   const t = await setup(false, false, true);
   try {

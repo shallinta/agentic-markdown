@@ -9,7 +9,7 @@ import type { createDocumentController, PrimaryTabLastClose } from "./documents"
 import type { createFolderWorkspace, WorkspaceSelectionReceipt } from "./workspace";
 
 type Documents = Pick<ReturnType<typeof createDocumentController>,
-  "canRestorePrimaryTab" | "adoptRecoveredPrimaryTab" | "adoptRecoveredPrimaryGroup" | "runWorkspaceAction" | "subscribe">;
+  "canRestorePrimaryTab" | "waitingForStartupPicker" | "adoptRecoveredPrimaryTab" | "adoptRecoveredPrimaryGroup" | "runWorkspaceAction" | "subscribe">;
 type Folders = Pick<ReturnType<typeof createFolderWorkspace>, "getSnapshot" | "select" | "selectWithReceipt" | "subscribe">;
 interface Intent { cancel?: () => void }
 type RootParticipant = Extract<MainTabRecoveryRequest, { op: "open-multi" }>["roots"][number];
@@ -69,8 +69,16 @@ export function createMainTabRecovery(
   }
   function beginCollection() {
     const check = () => {
-      if (collection === gathered && (!available() || !rootsCurrent(gathered) ||
-          (!gathered.adoptingSingle && !documents.canRestorePrimaryTab()))) cancel();
+      if (collection !== gathered) return;
+      if (!available() || !rootsCurrent(gathered)) return cancel();
+      if (gathered.adoptingSingle || documents.canRestorePrimaryTab()) return;
+      // A paused collection has no in-flight delivery. Preserve it while the
+      // ordinary picker is open, but never let an old read resume afterwards.
+      if (documents.waitingForStartupPicker() && !gathered.selecting) {
+        stopAttempt();
+        if (gathered.roots.length || gathered.pending) return;
+      }
+      cancel();
     };
     const offFolders = folders.subscribe(check);
     const offDocuments = documents.subscribe(check);

@@ -296,6 +296,10 @@ export function createDocumentController(
     }
   }
   let generation = 0;
+  // Advance only on a confirmed empty picker result. Never rewind generation:
+  // outstanding search, editor and recovery operations still need to expire.
+  let recoveryGeneration = 0;
+  let startupPicker: DocumentRequest | undefined;
   let pending: DocumentRequest | null = null;
   let removalGate = false;
   let folderRemovalGate = false;
@@ -1032,9 +1036,10 @@ export function createDocumentController(
       sameRetainedIdentity(entry, peers[0]) &&
       !state.tabs.some((peer) => sharesDocumentLocation(entry, peer));
   }
-  const pristinePrimaryTabRecovery = () => generation === 0 && !metadataDisposed &&
-    !state.snapshot && !state.tabs.length && !state.entries.length && !state.busy && !state.frozen &&
+  const emptyForRecovery = () => !metadataDisposed &&
+    !state.snapshot && !state.tabs.length && !state.entries.length && !state.frozen &&
     !state.removalPending && !state.folderRemovalPending && !saving.size && !editorInputBlocked && canLeaveEditor();
+  const pristinePrimaryTabRecovery = () => generation === recoveryGeneration && !state.busy && emptyForRecovery();
 
   function prepareRecoveredEditor(snapshot: DocumentSnapshot, mode: RecoveredPrimaryTab["mode"], parserPaused = false) {
     const initial = createRawEditorState(snapshot.text, [], false, { parserPaused });
@@ -1068,10 +1073,12 @@ export function createDocumentController(
     const previous = state.snapshot;
     const target = entry ?? previous;
     if (!select && !target) return;
+    const ordinaryPicker = select && !open && !recovery && purpose === "user" && pristinePrimaryTabRecovery();
     const current = ++generation;
     cancelPending();
     const params = request();
     if (!recovery) pending = params;
+    if (ordinaryPicker) startupPicker = params;
     const start = performance.now();
     publish({ ...state, busy: true, error: null });
     try {
@@ -1118,6 +1125,8 @@ export function createDocumentController(
       const snapshot = response.snapshot;
       if (!snapshot) {
         if (!select) throw new Error("empty-read");
+        if (startupPicker === params && pending === params && emptyForRecovery())
+          recoveryGeneration = current;
         publish({ ...state, busy: false });
         return;
       }
@@ -1325,6 +1334,7 @@ export function createDocumentController(
         });
       }
     } finally {
+      if (startupPicker === params) startupPicker = undefined;
       if (pending === params) pending = null;
       // Replacement confirmation owns this lock only inside a selecting request.
       if (select && !recovery && current === generation && state.frozen) endDiscard();
@@ -2508,6 +2518,7 @@ export function createDocumentController(
     canSelectFolder: () =>
       !state.frozen && !state.busy && !saving.size && canLeaveEditor(),
     canRestorePrimaryTab: pristinePrimaryTabRecovery,
+    waitingForStartupPicker: () => state.busy && !!startupPicker && pending === startupPicker && emptyForRecovery(),
     async adoptRecoveredPrimaryTab(
       snapshot: DocumentSnapshot,
       mode: "editing" | "source",

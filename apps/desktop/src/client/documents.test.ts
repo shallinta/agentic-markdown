@@ -413,6 +413,67 @@ test("recovery source offsets retain BOM and map CRLF without splitting line sep
     expect(recoveredViewportEditorOffset(raw, from)).toBeUndefined();
 });
 
+test("repeated ordinary picker cancellations keep startup recovery without rewinding activation", async () => {
+  const { controller, transport } = setup();
+  try {
+    transport.selectDocument = request => Promise.resolve(result(request, null));
+    for (const expected of [1, 2]) {
+      const dialog = controller.select();
+      expect(controller.waitingForStartupPicker()).toBe(true);
+      expect(controller.canRestorePrimaryTab()).toBe(false);
+      await dialog;
+      expect(controller.waitingForStartupPicker()).toBe(false);
+      expect(controller.canRestorePrimaryTab()).toBe(true);
+      expect(controller.getContentSearchActivation()).toBe(expected);
+    }
+    await controller.selectWith(request => Promise.resolve(result(request, null)));
+    expect(controller.canRestorePrimaryTab()).toBe(false);
+    await controller.select();
+    expect(controller.canRestorePrimaryTab()).toBe(false);
+  } finally { controller.dispose(); }
+});
+
+test("stale or untrusted cancellation cannot reopen a retired startup session", async () => {
+  for (const scenario of ["clear", "replacement", "invalid", "failure"] as const) {
+    const { controller, value, transport } = setup();
+    const gate = deferred<void>();
+    try {
+      transport.selectDocument = async request => {
+        await gate.promise;
+        if (scenario === "failure") return { ...request, ok: false, error: "CANCELLED" };
+        return result(scenario === "invalid" ? { ...request, requestId: "other" } : request, null);
+      };
+      const dialog = controller.select();
+      if (scenario === "clear") await controller.clear();
+      if (scenario === "replacement") {
+        transport.selectDocument = request => Promise.resolve(result(request, value));
+        await controller.select();
+      }
+      gate.resolve();
+      await dialog;
+      expect(controller.canRestorePrimaryTab()).toBe(false);
+      expect(controller.waitingForStartupPicker()).toBe(false);
+      expect(controller.getSnapshot().snapshot).toBe(scenario === "replacement" ? value : null);
+    } finally { controller.dispose(); }
+  }
+});
+
+test("ordinary cancellation cannot revive an in-flight directory delivery", async () => {
+  const f = recoveryFixture();
+  try {
+    const restoring = f.recovery.reselect(f.expectedRootId);
+    const opening = await f.entered.promise;
+    f.transport.selectDocument = request => Promise.resolve(result(request, null));
+    await f.controller.select();
+    expect(await f.finished.promise).toBe(false);
+    f.reply.resolve({ protocolVersion: 1, requestId: opening.requestId, status: "ready", snapshot: f.saved, mode: "source", pinned: true });
+    await restoring;
+    expect(f.controller.getSnapshot().tabs).toHaveLength(0);
+    expect(f.controller.canRestorePrimaryTab()).toBe(true);
+    expect(f.requests).toHaveLength(2);
+  } finally { f.dispose(); }
+});
+
 test("competing document open rejects a late recovery and releases through the recovery receipt only", async () => {
   const fixture = recoveryFixture();
   const { controller, saved, entered, reply, finished, requests, recovery, expectedRootId } = fixture;
@@ -875,6 +936,17 @@ test("multi-root recovery retains valid selections across cancellation and rejec
     expect(f.requests.filter(request => request.op === "group-item").map(request => request.index)).toEqual([0, 1, 2]);
     expect(f.controller.getSnapshot().tabs).toEqual(f.expected.map(root => root.tab));
     expect(f.controller.getSnapshot().snapshot).toBe(f.expected[1].tab);
+  } finally { f.dispose(); }
+});
+
+test("ordinary cancellation preserves the first root before selecting the second", async () => {
+  const f = multiRootRecoveryFixture(2);
+  try {
+    await f.reselect(0);
+    f.transport.selectDocument = request => Promise.resolve(result(request, null));
+    await f.controller.select();
+    await f.reselect(1);
+    expect(f.controller.getSnapshot().tabs).toEqual(f.expected.slice(0, 2).map(root => root.tab));
   } finally { f.dispose(); }
 });
 

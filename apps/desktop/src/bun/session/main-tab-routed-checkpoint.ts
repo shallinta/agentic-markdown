@@ -162,6 +162,13 @@ export function createRoutedMainTabCheckpoint(
             else if (!binding.scope || binding.verifyStandalone)
               return { status: "rejected", reason: "unavailable" };
           }
+          // A lost adoption message must not turn the last directory tab of
+          // a mixed group into an unrelated manual open.
+          if (
+            !mixedActive &&
+            captured.bindings.some((binding) => binding?.mixedRecovery)
+          )
+            return { status: "rejected", reason: "not-owned" };
           const initial =
             !standalone && !mixedActive ? await startup : undefined;
           if (!proof()) return { status: "rejected", reason: "stale" };
@@ -170,9 +177,7 @@ export function createRoutedMainTabCheckpoint(
           const first = await mixed.write(input, proof, undefined, {
             // The renderer may have received the recovered tab even when
             // finish(true) never arrives. Protect it from the grant onward.
-            requireOwned:
-              mixedActive ||
-              captured.bindings.some((binding) => binding?.recoveredStandalone),
+            requireOwned: mixedActive,
             initial: initial?.status === "valid" ? initial : undefined,
           });
           mixedActive ||= first.status === "committed" && mixed.hasOwnership();

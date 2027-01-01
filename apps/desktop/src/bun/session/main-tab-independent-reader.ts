@@ -16,12 +16,19 @@ export function createIndependentTabReader(
   const store = createMixedMainTabCheckpointMetadataStore(directory);
   return {
     close: () => store.close(),
-    async read(current: () => boolean, signal: AbortSignal) {
+    async read(
+      current: () => boolean,
+      signal: AbortSignal,
+      roots: Parameters<
+        ReturnType<typeof createMixedMainTabGroupReader>["read"]
+      >[0] = []
+    ) {
       const record = await store.readObserved();
       if (
         record.status !== "valid" ||
-        record.data.tabs.length !== 1 ||
-        record.data.tabs[0].kind !== "standalone" ||
+        record.data.tabs.filter((row) => row.kind === "standalone").length !==
+          1 ||
+        (record.data.tabs.length === 1) !== (roots.length === 0) ||
         signal.aborted ||
         !current() ||
         !record.exactCurrent()
@@ -31,13 +38,25 @@ export function createIndependentTabReader(
         ...dependencies,
         store: { readObserved: () => Promise.resolve(record) },
       });
-      const group = await reader.read([], current, signal);
+      const group = await reader.read(roots, current, signal);
       if (group.status !== "ready") return group;
+      const ownership = deliveredMixedRecord(
+        record,
+        group.tabs.map((item) => item.snapshot)
+      );
+      if (roots.length)
+        return {
+          ...group,
+          standaloneIndex: record.data.tabs.findIndex(
+            (row) => row.kind === "standalone"
+          ),
+          ownership,
+        };
       const item = group.tabs[0];
       return {
         status: "ready" as const,
         ...item,
-        ownership: deliveredMixedRecord(record, [item.snapshot]),
+        ownership,
         current: () => group.current(),
         verifyDelivery: () => group.verifyDelivery(),
         release: () => group.release(),

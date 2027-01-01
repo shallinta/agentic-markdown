@@ -224,7 +224,7 @@ export interface TrustedWorkspaceService extends WorkspaceService {
   rootMutationGeneration(): number;
   openMainTabCandidate(
     input: { root: string; generation: number; entry: string; fingerprint: string; requestId: string },
-    proof: { retainRecoveryStamp?: boolean; check(): void; verify(check: () => void): Promise<void> }
+    proof: { retainRecoveryStamp?: boolean; mixedRecovery?: true; check(): void; verify(check: () => void): Promise<void> }
   ): Promise<DocumentResponse>;
   captureMainTabCandidates(rootHandle: string, generation: number): {
     path: string;
@@ -2473,6 +2473,7 @@ export function createWorkspaceService({
         return await openWorkspaceFile(root, entry, file, envelope, {
           maxBytes: MAX_DOCUMENT_BYTES,
           retainRecoveryStamp: proof.retainRecoveryStamp,
+          mixedRecovery: proof.mixedRecovery,
           check,
           async verify(authorization, _snapshot, current) {
             await proof.verify(current);

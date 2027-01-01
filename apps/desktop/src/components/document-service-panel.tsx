@@ -117,7 +117,7 @@ export function useDocumentWorkspace(beforeDiscard?: () => Promise<void>) {
       const rpc = electrobun.rpc;
       if (!rpc) return Promise.reject(new Error("RPC unavailable"));
       // A native file picker needs the same timeout as an ordinary open.
-      if (request.op === "open-standalone") return rpc.request.mainTabRecovery(request);
+      if (request.op === "open-standalone" || request.op === "open-mixed") return rpc.request.mainTabRecovery(request);
       return rpc.request.mainTabRecovery(request, { maxRequestTime: request.op === "finish" ? 4000 : 12000 });
     },
     () => {
@@ -126,11 +126,17 @@ export function useDocumentWorkspace(beforeDiscard?: () => Promise<void>) {
     }));
   useEffect(() => mainTabRecovery.cancel, [mainTabRecovery]);
   const [restoringFile, setRestoringFile] = useState(false);
+  const [pendingSelections, setPendingSelections] = useState(0);
+  const preparingSession = pendingSelections > 0 || restoringFile;
+  const canRestoreFile = !!rootRoster.state.sessionHint && !preparingSession &&
+    mainTabRecovery.canReselectStandalone(rootRoster.state.sessionHint.rootCount);
   const restoreStandalone = async () => {
     if (restoringFile) return;
     setRestoringFile(true);
     try {
-      const outcome = await mainTabRecovery.reselectStandalone();
+      const hint = rootRoster.model.getSnapshot().sessionHint;
+      if (!hint || hint.pendingRootIds.length || hint.standaloneCount !== 1) return;
+      const outcome = await mainTabRecovery.reselectStandalone(hint.rootCount);
       if (!outcome && controller.canRestorePrimaryTab())
         toast.error("未能恢复标签。请重新选择上次的原文件，或使用「打开文件」。");
     } finally {
@@ -141,7 +147,8 @@ export function useDocumentWorkspace(beforeDiscard?: () => Promise<void>) {
     const roster = rootRoster.model.getSnapshot();
     const root = roster.pending.find((candidate) => candidate.id === id);
     if (roster.busy || roster.readOnly || !root) return;
-    void mainTabRecovery.reselect(id, root.path);
+    setPendingSelections(value => value + 1);
+    void mainTabRecovery.reselect(id, root.path).finally(() => setPendingSelections(value => value - 1));
   };
   useEffect(() => {
     const flags = globalThis as typeof globalThis & { __AGENTIC_MARKDOWN_EDITOR_FAULT_LAB__?: boolean };
@@ -574,6 +581,8 @@ export function useDocumentWorkspace(beforeDiscard?: () => Promise<void>) {
     rootOrder,
     rootRoster,
     reselectWorkspaceRoot,
+    canRestoreFile,
+    preparingSession,
     restoringFile,
     restoreStandalone,
     controller,
@@ -1040,7 +1049,8 @@ export function DocumentServicePanel({ workspace }: { workspace: Workspace }) {
       <PendingWorkspaceRoots
         state={workspace.rootRoster.state}
         showSessionHint={controller.canRestorePrimaryTab()}
-        restoreStandalone={!workspace.folderState.roots.length && !workspace.folderState.error &&
+        preparingSession={workspace.preparingSession}
+        restoreStandalone={workspace.canRestoreFile &&
           isCommandEnabled("selectDocument") ? () => { void workspace.restoreStandalone(); } : undefined}
         disabled={state.busy || state.frozen || workspace.folderState.busy || workspace.restoringFile}
         canReselect={isCommandEnabled("selectFolder")}

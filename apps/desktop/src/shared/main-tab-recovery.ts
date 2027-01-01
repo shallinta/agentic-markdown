@@ -8,20 +8,19 @@ import {
 import { validRootRosterId } from "./root-roster";
 import { WORKSPACE_MAX_ROOTS } from "./workspace";
 
+type RecoveryRoots = readonly {
+  root: string;
+  generation: number;
+  expectedRootId: string;
+}[];
 export type MainTabRecoveryRequest = {
   protocolVersion: 1;
   requestId: string;
 } & (
   | { op: "open-standalone" }
   | { op: "open"; root: string; generation: number; expectedRootId: string }
-  | {
-      op: "open-multi";
-      roots: readonly {
-        root: string;
-        generation: number;
-        expectedRootId: string;
-      }[];
-    }
+  | { op: "open-multi"; roots: RecoveryRoots }
+  | { op: "open-mixed"; roots: RecoveryRoots }
   | { op: "finish"; adopted: boolean }
   | { op: "group-item"; index: number }
 );
@@ -36,7 +35,12 @@ export type MainTabRecoveryResponse = {
       pinned: boolean;
       viewport?: MainTabCheckpointViewport;
     }
-  | { status: "group"; count: number; activeIndex: number }
+  | {
+      status: "group";
+      count: number;
+      activeIndex: number;
+      standaloneIndex?: number;
+    }
   | {
       status: "group-item";
       index: number;
@@ -62,11 +66,11 @@ export function validMainTabRecoveryRequest(
     return false;
   if (v.op === "open-standalone")
     return Object.keys(v).sort().join() === "op,protocolVersion,requestId";
-  if (v.op === "open-multi") {
+  if (v.op === "open-multi" || v.op === "open-mixed") {
     if (
       Object.keys(v).sort().join() !== "op,protocolVersion,requestId,roots" ||
       !Array.isArray(v.roots) ||
-      v.roots.length < 2 ||
+      v.roots.length < (v.op === "open-mixed" ? 1 : 2) ||
       v.roots.length > WORKSPACE_MAX_ROOTS
     )
       return false;
@@ -116,14 +120,21 @@ export function validMainTabRecoveryRequest(
 export function validMainTabRecoveryResponse(
   v: unknown,
   requestId: string,
-  standalone = false
+  source: boolean | "mixed" | "standalone-item" = false
 ): v is MainTabRecoveryResponse {
   if (!object(v) || v.protocolVersion !== 1 || v.requestId !== requestId)
     return false;
   if (v.status === "group")
     return (
-      Object.keys(v).sort().join() ===
-        "activeIndex,count,protocolVersion,requestId,status" &&
+      (source === "mixed"
+        ? Object.keys(v).sort().join() ===
+            "activeIndex,count,protocolVersion,requestId,standaloneIndex,status" &&
+          Number.isSafeInteger(v.standaloneIndex) &&
+          Number(v.standaloneIndex) >= 0 &&
+          Number(v.standaloneIndex) < Number(v.count)
+        : source === false &&
+          Object.keys(v).sort().join() ===
+            "activeIndex,count,protocolVersion,requestId,status") &&
       Number.isSafeInteger(v.count) &&
       Number(v.count) >= 2 &&
       Number(v.count) <= MAIN_TAB_METADATA_MAX_TABS &&
@@ -147,8 +158,10 @@ export function validMainTabRecoveryResponse(
           Number(v.index) >= 0 &&
           Number(v.index) < MAIN_TAB_METADATA_MAX_TABS)) &&
       isDocumentSnapshot(v.snapshot) &&
-      v.snapshot.explicitStandalone === standalone &&
-      (!standalone || v.status === "ready") &&
+      source !== "mixed" &&
+      v.snapshot.explicitStandalone === (source !== false) &&
+      (source === false ||
+        v.status === (source === true ? "ready" : "group-item")) &&
       (v.mode === "editing" || v.mode === "source") &&
       typeof v.pinned === "boolean"
     );
@@ -157,6 +170,6 @@ export function validMainTabRecoveryResponse(
     (v.status === "finished" ||
       v.status === "rejected" ||
       v.status === "unknown" ||
-      (standalone && v.status === "cancelled"))
+      ((source === true || source === "mixed") && v.status === "cancelled"))
   );
 }

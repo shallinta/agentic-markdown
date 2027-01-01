@@ -202,6 +202,7 @@ export function createMixedMainTabGroupReader(deps: Dependencies) {
             { root, generation, entry, fingerprint, requestId },
             {
               retainRecoveryStamp: true,
+              mixedRecovery: true,
               check,
               verify(verifyOpen) {
                 verifyOpen();

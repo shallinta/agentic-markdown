@@ -96,12 +96,14 @@ export function createMainTabRecovery(
     });
   }
 
-  async function recover(intent: Intent, gathered: Collection, current: () => boolean) {
+  async function recover(intent: Intent, gathered: Collection, current: () => boolean, mixed = false) {
     const requestId = crypto.randomUUID();
     const envelope = { protocolVersion: 1, requestId } as const;
     const multi = gathered.roots.length > 1;
     const standalone = gathered.roots.length === 0;
-    const open = standalone
+    const open = mixed
+      ? { ...envelope, op: "open-mixed", roots: [...gathered.roots] } as const
+      : standalone
       ? { ...envelope, op: "open-standalone" } as const
       : multi
       ? { ...envelope, op: "open-multi", roots: [...gathered.roots] } as const
@@ -114,7 +116,7 @@ export function createMainTabRecovery(
         // A lost cleanup reply must not permanently disable the next picker.
         // Retry only the same idempotent cancellation, never an unknown release.
         finishing = Promise.resolve().then(acknowledge)
-          .catch(() => standalone && !adopted ? acknowledge() : undefined)
+          .catch(() => !adopted && (standalone || mixed || current()) ? acknowledge() : undefined)
           .catch(() => undefined);
         if (!adopted) previousCleanup = finishing.then(isFinished);
       }
@@ -123,10 +125,11 @@ export function createMainTabRecovery(
     const isFinished = (reply: unknown) => validMainTabRecoveryResponse(reply, requestId) && reply.status === "finished";
     intent.cancel = () => { void finish(false); };
     const eligible = () => !finishing && current() && documents.canRestorePrimaryTab();
-    async function groupItem(index: number) {
+    async function groupItem(index: number, standaloneIndex?: number) {
       if (!eligible()) return;
       const item = await send({ ...envelope, op: "group-item", index });
-      if (eligible() && validMainTabRecoveryResponse(item, requestId) && item.status === "group-item" && item.index === index)
+      if (eligible() && validMainTabRecoveryResponse(item, requestId, index === standaloneIndex ? "standalone-item" : false) &&
+          item.status === "group-item" && item.index === index)
         return item;
     }
     const registerAdoption = (items: readonly Target[]) => {
@@ -143,15 +146,16 @@ export function createMainTabRecovery(
     let adopted = false;
     try {
       const reply = await send(open);
-      if (!eligible() || !validMainTabRecoveryResponse(reply, requestId, standalone)) return;
-      if (standalone && reply.status === "cancelled") return "cancelled" as const;
+      if (!eligible() || !validMainTabRecoveryResponse(reply, requestId, mixed ? "mixed" : standalone)) return;
+      if ((standalone || mixed) && reply.status === "cancelled") return "cancelled" as const;
       if (reply.status === "ready" && !multi) {
         gathered.adoptingSingle = true;
         adopted = await documents.adoptRecoveredPrimaryTab(reply.snapshot, reply.mode, reply.pinned, current,
           () => registerAdoption([reply.snapshot]), reply.viewport, standalone);
       } else if (!standalone && reply.status === "group") {
-        adopted = await documents.adoptRecoveredPrimaryGroup(reply.count, reply.activeIndex, groupItem,
-          () => !finishing && current(), registerAdoption);
+        adopted = await documents.adoptRecoveredPrimaryGroup(reply.count, reply.activeIndex,
+          index => groupItem(index, reply.standaloneIndex),
+          () => !finishing && current(), registerAdoption, reply.standaloneIndex);
       }
       if (adopted) return "restored" as const;
     } finally {
@@ -161,25 +165,31 @@ export function createMainTabRecovery(
     }
   }
 
+  function canReselectStandalone(expectedRoots = 0) {
+    const workspace = folders.getSnapshot();
+    if (active || !available() || !documents.canRestorePrimaryTab() || workspace.busy ||
+        workspace.error || workspace.roots.length !== expectedRoots) return false;
+    return expectedRoots === 0 ? !collection : !!collection && !collection.selecting &&
+      rootsCurrent(collection) && workspace.roots.every(root => root.status === "complete");
+  }
   return {
     cancel,
-    async reselectStandalone() {
-      const workspace = folders.getSnapshot();
-      if (active || collection || !available() || !documents.canRestorePrimaryTab() ||
-          workspace.busy || workspace.error || workspace.roots.length) return;
-      const gathered = beginCollection();
+    canReselectStandalone,
+    async reselectStandalone(expectedRoots = 0) {
+      if (!canReselectStandalone(expectedRoots)) return;
+      const gathered = collection ?? beginCollection();
       const intent: Intent = {};
       active = intent;
       const current = () => active === intent && collection === gathered && available() &&
         !folders.getSnapshot().busy && rootsCurrent(gathered);
       try {
         if (previousCleanup && !(await previousCleanup)) return;
-        return await recover(intent, gathered, current);
+        return await recover(intent, gathered, current, expectedRoots > 0);
       } catch {
         return;
       } finally {
         if (active === intent) active = undefined;
-        if (collection === gathered) stopCollection();
+        if (collection === gathered && !expectedRoots) stopCollection();
       }
     },
     settlementForRecord(this: void, target: Target) {

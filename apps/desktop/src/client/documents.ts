@@ -2540,10 +2540,13 @@ export function createDocumentController(
       activeIndex: number,
       read: (index: number) => Promise<RecoveredPrimaryTab | undefined>,
       current: () => boolean,
-      onAdopt: (tabs: readonly DocumentSnapshot[]) => void
+      onAdopt: (tabs: readonly DocumentSnapshot[]) => void,
+      standaloneIndex?: number
     ) {
       if (!Number.isSafeInteger(count) || count < 2 || count > CLEAN_PRIMARY_TAB_CAPTURE_LIMIT ||
           !Number.isSafeInteger(activeIndex) || activeIndex < 0 || activeIndex >= count) return false;
+      if (standaloneIndex !== undefined && (!Number.isSafeInteger(standaloneIndex) || standaloneIndex < 0 || standaloneIndex >= count))
+        return false;
       const eligible = () => current() && pristinePrimaryTabRecovery();
       const started = performance.now();
       const tabs: DocumentSnapshot[] = [];
@@ -2557,7 +2560,7 @@ export function createDocumentController(
         const tab = await read(index);
         if (!tab || !eligible()) return false;
         const { snapshot, mode, pinned, viewport } = tab;
-        if (!isDocumentSnapshot(snapshot) || snapshot.explicitStandalone !== false || !snapshot.locationId || !snapshot.displayPath ||
+        if (!isDocumentSnapshot(snapshot) || snapshot.explicitStandalone !== (index === standaloneIndex) || !snapshot.locationId || !snapshot.displayPath ||
             tabs.some(peer => sharesDocumentLocation(peer, snapshot)) || (seenUnpinned && pinned)) return false;
         seenUnpinned ||= !pinned;
         const stateStarted = performance.now();

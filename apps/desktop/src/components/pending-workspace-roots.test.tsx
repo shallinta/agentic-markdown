@@ -87,7 +87,8 @@ test("restore requires an eligible empty window and exactly one independent file
     rootCount = 0,
     standaloneCount = 1,
     showSessionHint = true,
-    disabled = false
+    disabled = false,
+    pendingRootIds: string[] = []
   ) =>
     renderToStaticMarkup(
       <PendingWorkspaceRoots
@@ -95,7 +96,7 @@ test("restore requires an eligible empty window and exactly one independent file
           pending: [],
           readOnly: false,
           busy: false,
-          sessionHint: { rootCount, standaloneCount, pendingRootIds: [] },
+          sessionHint: { rootCount, standaloneCount, pendingRootIds },
         }}
         showSessionHint={showSessionHint}
         disabled={disabled}
@@ -111,6 +112,8 @@ test("restore requires an eligible empty window and exactly one independent file
   expect(render(0, 1, true, true)).toContain('disabled=""');
   expect(render(0, 1, false)).toBe("");
   expect(render(0, 2)).not.toContain(label);
-  expect(render(1, 1)).not.toContain(label);
-  expect(render(1, 1)).toContain("逐个打开");
+  expect(render(1, 1)).toContain(label);
+  expect(render(2, 1)).toContain("一起恢复所有标签");
+  expect(render(2, 1, true, false, [entry.id])).not.toContain(label);
+  expect(render(1, 2)).toContain("逐个打开");
 });

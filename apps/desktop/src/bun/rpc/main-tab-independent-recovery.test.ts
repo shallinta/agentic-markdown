@@ -18,6 +18,7 @@ import {
   request,
 } from "../session/main-tab-mixed-test-fixture";
 import { createRoutedMainTabCheckpoint } from "../session/main-tab-routed-checkpoint";
+import { createSingleMainTabRecoveryReader } from "../session/main-tab-single-recovery";
 
 import { createMainTabCheckpointRPC } from "./main-tab-checkpoint";
 import { createMainTabRecoveryRPC } from "./main-tab-recovery";
@@ -25,13 +26,17 @@ import { createMainTabRecoveryRPC } from "./main-tab-recovery";
 const allowed = () => true;
 const ready = { data: { detail: PACKAGED_VIEW_URL } };
 const opening = () => ({ ...request(), op: "open-standalone" as const });
-async function setup(dropCleanup = false) {
+async function setup(dropCleanup = false, mixed = false) {
   const f = await fixture();
   const dir = f.settingsDir;
   const path = join(dir, "main-tab-session-mixed-checkpoint.json");
   const writer = createRoutedMainTabCheckpoint(dir, f);
   const saved = await f.openExplicit();
   const input = { tabs: [inputTab(saved, "source", true)], activeIndex: 0 };
+  if (mixed) {
+    input.tabs.push(inputTab(await f.openFolderTab(0)));
+    input.activeIndex = 1;
+  }
   expect(await writer.write(input, allowed)).toEqual({ status: "committed" });
   const bytes = await readFile(path);
   const choices: (() => Promise<string | null>)[] = [];
@@ -54,17 +59,27 @@ async function setup(dropCleanup = false) {
   const rpc = createMainTabRecoveryRPC(
     true,
     allowed,
-    () => {
-      throw Error("directory reader");
-    },
+    () => createSingleMainTabRecoveryReader(dir, fresh),
     () => checkpoint.prepareClaim(),
     undefined,
     undefined,
     () => reader
   );
-  const folders = createFolderWorkspace(() =>
-    Promise.reject(Error("unexpected directory selection"))
-  );
+  const folders = createFolderWorkspace(async (r) => {
+    const reply = await fresh.workspace.request(r);
+    if (r.op === "select") {
+      for (let i = 0; i < 500; i++) {
+        const state = await fresh.workspace.request({
+          ...request(),
+          op: "state",
+        });
+        if (state.ok && state.roots[0]?.status === "complete") break;
+        await Bun.sleep(2);
+      }
+      await fresh.roster.drain();
+    }
+    return reply;
+  });
   const controller = createDocumentController({
     selectDocument: (r) => fresh.documents.select(r),
     cancelDocument: (r) => fresh.documents.cancel(r),
@@ -99,6 +114,18 @@ async function setup(dropCleanup = false) {
     rpc,
     checkpoint,
     recovery,
+    folders,
+    async reselectRoot() {
+      const proof = await f.roster.confirmExpansionIdentity(f.roots[0]);
+      if (!proof) throw Error("missing root");
+      await recovery.reselect(proof.id, f.roots[0]);
+      const root = folders.getSnapshot().roots[0];
+      return {
+        root: root.handle,
+        generation: root.generation,
+        expectedRootId: proof.id,
+      };
+    },
     get picks() {
       return picks;
     },
@@ -114,6 +141,148 @@ async function setup(dropCleanup = false) {
     },
   };
 }
+
+test("mixed selection waits for an explicit action and can retry before atomic group adoption", async () => {
+  const t = await setup(true, true);
+  try {
+    expect(t.recovery.canReselectStandalone(1)).toBe(false);
+    await t.reselectRoot();
+    expect(t.picks).toBe(0);
+    expect(t.recovery.canReselectStandalone(1)).toBe(true);
+    expect(t.recovery.canReselectStandalone(0)).toBe(false);
+    const sizes: number[] = [];
+    t.controller.subscribe(() =>
+      sizes.push(t.controller.getSnapshot().tabs.length)
+    );
+    t.choices.push(
+      () => Promise.resolve(null),
+      () => Promise.resolve(t.f.files[1]),
+      () => Promise.resolve(t.f.explicitPath)
+    );
+    expect(await t.recovery.reselectStandalone(1)).toBe("cancelled");
+    expect(await t.recovery.reselectStandalone(1)).toBeUndefined();
+    expect(t.fresh.documents.locations()).toHaveLength(0);
+    expect(t.controller.getSnapshot().tabs).toHaveLength(0);
+    expect(await readFile(t.path)).toEqual(t.bytes);
+    expect(await t.recovery.reselectStandalone(1)).toBe("restored");
+    expect(t.picks).toBe(3);
+    expect(sizes).not.toContain(1);
+    const { tabs, snapshot } = t.controller.getSnapshot();
+    expect(tabs.map((tab) => tab.explicitStandalone)).toEqual([true, false]);
+    expect(snapshot).toBe(tabs[1]);
+    expect(t.controller.isTabPinned(tabs[0].documentId)).toBe(true);
+    expect(t.controller.getMode(tabs[0].documentId)).toBe("source");
+    expect(await readFile(t.path)).toEqual(t.bytes);
+    expect(await t.owner.prune(tabs[0], allowed)).toEqual({
+      status: "committed",
+    });
+    expect(JSON.parse(await readFile(t.path, "utf8"))).toMatchObject({
+      data: { tabs: [{ kind: "root" }] },
+    });
+    expect(await t.owner.clear(allowed)).toEqual({ status: "committed" });
+  } finally {
+    await t.close();
+  }
+});
+
+test("a rescan invalidates the previous mixed selection before opening a picker", async () => {
+  const t = await setup(false, true);
+  try {
+    const root = await t.reselectRoot();
+    await t.folders.rescan(root.root);
+    expect(t.recovery.canReselectStandalone(1)).toBe(false);
+    expect(await t.recovery.reselectStandalone(1)).toBeUndefined();
+    expect(t.picks).toBe(0);
+    expect(await readFile(t.path)).toEqual(t.bytes);
+  } finally {
+    await t.close();
+  }
+});
+
+test("a mixed group rejects changed record between items and releases both authorizations", async () => {
+  const t = await setup(false, true);
+  try {
+    const root = await t.reselectRoot();
+    const req = { ...request(), op: "open-mixed", roots: [root] };
+    expect(validMainTabRecoveryRequest({ ...req, roots: [] })).toBe(false);
+    expect(
+      validMainTabRecoveryRequest({ ...req, path: t.f.explicitPath })
+    ).toBe(false);
+    expect(validMainTabRecoveryRequest({ ...req, roots: [root, root] })).toBe(
+      false
+    );
+    t.choices.push(() => Promise.resolve(t.f.explicitPath));
+    const result = await t.rpc.request(req);
+    expect(result).toMatchObject({
+      status: "group",
+      count: 2,
+      standaloneIndex: 0,
+    });
+    expect(validMainTabRecoveryResponse(result, req.requestId)).toBe(false);
+    expect(
+      validMainTabRecoveryResponse(
+        { ...result, standaloneIndex: 2 },
+        req.requestId,
+        "mixed"
+      )
+    ).toBe(false);
+    const intent = { protocolVersion: 1, requestId: req.requestId };
+    const first = await t.rpc.request({
+      ...intent,
+      op: "group-item",
+      index: 0,
+    });
+    expect(validMainTabRecoveryResponse(first, req.requestId)).toBe(false);
+    expect(
+      validMainTabRecoveryResponse(first, req.requestId, "standalone-item")
+    ).toBe(true);
+    expect(
+      (await t.rpc.request({ ...intent, op: "finish", adopted: true })).status
+    ).toBe("rejected");
+    const newer = Buffer.concat([t.bytes, Buffer.from("\n")]);
+    await writeFile(t.path, newer);
+    expect(
+      (await t.rpc.request({ ...intent, op: "group-item", index: 1 })).status
+    ).toBe("rejected");
+    expect(t.fresh.documents.locations()).toHaveLength(0);
+    expect(await readFile(t.path)).toEqual(newer);
+  } finally {
+    await t.close();
+  }
+});
+
+test("a mixed directory survivor cannot replace the checkpoint without adoption", async () => {
+  const t = await setup(false, true);
+  try {
+    const root = await t.reselectRoot();
+    t.choices.push(() => Promise.resolve(t.f.explicitPath));
+    const intent = request();
+    expect(
+      (await t.rpc.request({ ...intent, op: "open-mixed", roots: [root] }))
+        .status
+    ).toBe("group");
+    await t.rpc.request({ ...intent, op: "group-item", index: 0 });
+    const survivor = await t.rpc.request({
+      ...intent,
+      op: "group-item",
+      index: 1,
+    });
+    if (survivor.status !== "group-item") throw Error(survivor.status);
+    expect(
+      (
+        await t.owner.write(
+          { tabs: [inputTab(survivor.snapshot)], activeIndex: 0 },
+          allowed
+        )
+      ).status
+    ).toBe("rejected");
+    expect(await readFile(t.path)).toEqual(t.bytes);
+    await t.rpc.request({ ...intent, op: "finish", adopted: false });
+    expect(t.fresh.documents.locations()).toHaveLength(0);
+  } finally {
+    await t.close();
+  }
+});
 
 test("standalone picker can retry after cancellation and same-name mismatch, then restore without rewriting history", async () => {
   const t = await setup();

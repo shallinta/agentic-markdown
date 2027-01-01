@@ -51,7 +51,7 @@ interface Identity {
 }
 interface Grant extends SingleFileAuthorization {
   explicitStandalone?: boolean;
-  recoveredStandalone?: true;
+  mixedRecovery?: true;
   searchPrepared?: boolean;
   handle: string;
   path: string;
@@ -92,7 +92,7 @@ export interface FolderMutationLease {
   release(): void;
 }
 interface ContentSearchBinding {
-  recoveredStandalone?: true;
+  mixedRecovery?: true;
   handle: string;
   path: string;
   fingerprint: string;
@@ -205,6 +205,7 @@ export interface TrustedDocumentService extends DocumentService {
     proof?: {
       maxBytes: number;
       retainRecoveryStamp?: boolean;
+      mixedRecovery?: true;
       check(this: void): void;
       verify(
         authorization: SingleFileAuthorization,
@@ -1128,7 +1129,7 @@ export function createDocumentService({
               handle: randomUUID(),
               identityKey: `${authorization.path}:${authorization.fingerprint}`,
               explicitStandalone: true,
-              ...(recovery ? { searchPrepared: true, recoveredStandalone: true } : {}),
+              ...(recovery ? { searchPrepared: true, mixedRecovery: true } : {}),
               assetEpoch: randomUUID(),
             };
             checkTask(task, generation);
@@ -1306,7 +1307,7 @@ export function createDocumentService({
         if (grant && path !== undefined && fingerprint !== undefined && identity && !isUncertain) {
           binding = {
             handle, path, fingerprint, ...identity, scope,
-            ...(grant.recoveredStandalone ? { recoveredStandalone: true } : {}),
+            ...(grant.mixedRecovery ? { mixedRecovery: true } : {}),
             async verify(check) {
               check();
               const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
@@ -1820,6 +1821,7 @@ export function createDocumentService({
                 existing.explicitStandalone
             ),
             ...(proof ? { searchPrepared: true } : {}),
+            ...(proof?.mixedRecovery ? { mixedRecovery: true } : {}),
             assetEpoch: randomUUID(),
             scope,
           };

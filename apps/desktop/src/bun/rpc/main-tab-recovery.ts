@@ -313,10 +313,11 @@ export function createMainTabRecoveryRPC(
             target.epoch === epoch &&
             available();
           let result: SingleMainTabRecoveryResult | MainTabGroupRecoveryResult | Independent;
-          if (input.op === "open-standalone") {
+          if (input.op === "open-standalone" || input.op === "open-mixed") {
             if (!createIndependentReader) return response(requestId, "rejected");
             independentReader ??= createIndependentReader();
-            result = await independentReader.read(current, target.openAbort.signal);
+            result = await independentReader.read(current, target.openAbort.signal,
+              input.op === "open-mixed" ? input.roots : []);
             if (result.status === "cancelled") return response(requestId, "cancelled");
           } else if (input.op === "open-multi") {
             if (!createMultiReader) return response(requestId, "rejected");
@@ -366,6 +367,7 @@ export function createMainTabRecoveryRPC(
               status: "group",
               count: result.tabs.length,
               activeIndex: result.activeIndex,
+              ...("standaloneIndex" in result ? { standaloneIndex: result.standaloneIndex } : {}),
             };
           return {
             protocolVersion: 1,

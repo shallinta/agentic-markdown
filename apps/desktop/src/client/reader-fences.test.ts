@@ -84,6 +84,7 @@ function harness(values: string[], failFirst = false, labels: string[] = []) {
   const requests: string[][] = [];
   let created = 0;
   let failRange = false;
+  const broken = new Set<string>();
   const targets: object[] = [];
   const win = {
     CSS: { highlights },
@@ -187,9 +188,12 @@ function harness(values: string[], failFirst = false, labels: string[] = []) {
                   data: {
                     id,
                     ms: 1,
-                    rows: encodeFenceSpans(texts, (i) =>
-                      languages[i] === "json" ? json : fenceParser(languages[i])
-                    ),
+                    rows: encodeFenceSpans(texts, (i) => {
+                      if (broken.has(texts[i])) throw new Error("parse");
+                      return languages[i] === "json"
+                        ? json
+                        : fenceParser(languages[i]);
+                    }),
                   },
                 })
               )
@@ -202,6 +206,7 @@ function harness(values: string[], failFirst = false, labels: string[] = []) {
   )!;
   return {
     samples,
+    broken,
     highlights,
     pending,
     requests,
@@ -402,6 +407,41 @@ test("a missing JSON module does not prevent JS colors and fresh visibility retr
     h.highlights.get("agentic-code-value")?.ranges.map((r) => r.value)
   ).toEqual(["42", "17"]);
   expect(h.state().loads).toBe(3);
+  h.dispose();
+});
+
+test("persistent row failures stay isolated across reader fold, scroll and mixed retries", async () => {
+  const h = harness(["11", "22", "33", "44"], false, [
+    "js",
+    "js",
+    "json",
+    "ts",
+  ]);
+  h.broken.add("22");
+  h.show(0, 1, 2);
+  await Promise.resolve();
+  for (let i = 0; i < 8; i++) {
+    while (h.pending.length) h.pending.shift()!();
+    h.toggle();
+  }
+  expect(h.requests.filter((batch) => batch.includes("22"))).toHaveLength(3);
+  expect(h.requests.filter((batch) => batch.includes("11"))).toHaveLength(1);
+  const values = () =>
+    h.highlights.get("agentic-code-value")?.ranges.map((r) => r.value);
+  expect(values()).toEqual(["11", "33"]);
+  h.samples[1].pre.hidden = true;
+  h.toggle();
+  h.samples[1].pre.hidden = false;
+  h.toggle();
+  h.show();
+  h.show(1, 3);
+  expect(h.requests[h.requests.length - 1]).toEqual(["44"]);
+  h.failNextRange();
+  h.pending.shift()!();
+  h.toggle();
+  h.pending.shift()!();
+  expect(values()).toEqual(["44"]);
+  expect(h.requests.filter((batch) => batch.includes("22"))).toHaveLength(3);
   h.dispose();
 });
 

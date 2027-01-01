@@ -208,7 +208,7 @@ export function bindReaderFences(
     if (
       batch.length === next.length &&
       next.every((item, i) => batch[i] === item) &&
-      !client.needsRetry(painted.size < next.length)
+      !client.needsRetry(next.map((item) => !painted.has(item)))
     )
       return;
     batch = next;
@@ -242,7 +242,11 @@ export function bindReaderFences(
         }
         paint();
       },
-      next.map((item) => painted.has(item))
+      {
+        document: tree,
+        positions: next.map((item) => item.id),
+        completed: next.map((item) => painted.has(item)),
+      }
     );
   }
   const observer = new win.IntersectionObserver((entries) => {

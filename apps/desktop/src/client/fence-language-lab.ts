@@ -334,7 +334,11 @@ function createFenceSession(
                   current === generation &&
                   !view.state.field(editorFaultSession, false)?.fault,
                 (rows, waiting) => publish(undefined, rows, waiting),
-                bodies.map((body) => !!body.painted)
+                {
+                  document: view.state.doc,
+                  positions: bodies.map((body) => body.from),
+                  completed: bodies.map((body) => !!body.painted),
+                }
               );
             } else if (typeof parser === "function") {
               slot.client ??= createFenceWorkerClient(parser);

@@ -1369,6 +1369,68 @@ test("an unchanged visible batch retries failed imports, workers and parser rows
   mounted.destroy();
 });
 
+test("failed editor blocks stay stopped across remount, but equal-length edits can recover", async () => {
+  const queue = controlled();
+  const requests: string[][] = [];
+  const [plugin] = createEditingFenceHighlighting(
+    () =>
+      Promise.resolve(() => {
+        const worker: FenceWorker = {
+          onerror: null,
+          onmessage: null,
+          onmessageerror: null,
+          terminate() {
+            return;
+          },
+          postMessage({ id, texts }) {
+            requests.push(texts);
+            this.onmessage!(
+              new MessageEvent("message", {
+                data: {
+                  id,
+                  ms: 1,
+                  rows: texts.map((value) =>
+                    value === "42" ? null : new Uint16Array([0, 2, 0])
+                  ),
+                },
+              })
+            );
+          },
+        };
+        return worker;
+      }),
+    queue.defer
+  );
+  const view = {
+    ...editor(fence("42") + "\n\n" + fence("11")),
+    update() {
+      return;
+    },
+  };
+  let mounted = mount({ plugin }, view);
+  const drain = async () => {
+    queue.tasks.shift()!();
+    await Promise.resolve();
+  };
+  for (let i = 0; i < 3; i++) {
+    await drain();
+    mounted.change(view.state, true);
+  }
+  expect(queue.tasks).toHaveLength(0);
+  expect(mounted.plugin.decorations.size).toBe(1);
+  mounted.destroy();
+  mounted = mount({ plugin }, view);
+  await drain();
+  expect(requests).toEqual([["42", "11"], ["42"], ["42"], ["11"]]);
+  mounted.change(
+    view.state.update({ changes: { from: 6, to: 8, insert: "73" } }).state
+  );
+  await drain();
+  expect(requests[requests.length - 1]).toEqual(["73", "11"]);
+  expect(mounted.plugin.decorations.size).toBe(2);
+  mounted.destroy();
+});
+
 test("a failed JSON load never restarts a pending JS import or parse on scroll", async () => {
   const queue = controlled();
   const replies: (() => void)[] = [];

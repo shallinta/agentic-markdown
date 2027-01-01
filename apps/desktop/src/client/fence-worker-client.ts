@@ -46,7 +46,8 @@ export function createFenceWorkerClient(
     run(
       texts: string[],
       publish: (result: Measurement, rows: FenceRows) => void,
-      languages: FenceLanguage[]
+      languages: FenceLanguage[],
+      onFailure?: () => void
     ) {
       cancel();
       if (!validTexts(texts) || !validFenceLanguages(languages, texts.length)) {
@@ -61,6 +62,7 @@ export function createFenceWorkerClient(
         if (!current()) return;
         release();
         state = "失败";
+        onFailure?.();
       };
       try {
         const source = (worker ??= factory());

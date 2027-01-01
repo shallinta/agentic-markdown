@@ -1,5 +1,9 @@
 # AGENTS.md
 
+## F-039ar alpha.420 四篇轮换计时（2027-01-01）
+
+真实 WK 六组共 72 次切换。多篇暂留组 24 次均复用，三种策略挂载中位数均为 14 ms。保留默认切走暂停。下一片 F-039as 核对普通窗口的缓存配额边界。见 [F-039ar 迭代](docs/iterations/F-039ar-main-multi-tab-timing.md)。
+
 ## F-039aq alpha.420 活动文档解析期间的多篇暂留（2027-01-01）
 
 主窗新增 `grace-multi` 对照组。回切三篇时树和索引均从命中一篇增至三篇，后台多保留约 50 KiB 估算量。默认策略未变。下一片 F-039ar 核对多篇往返耗时。见 [F-039aq 迭代](docs/iterations/F-039aq-bounded-multi-parser-grace.md)。

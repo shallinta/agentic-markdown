@@ -129,6 +129,7 @@ function mount(
         docViewUpdate(): void;
         update(update: {
           view: typeof view;
+          focusChanged?: boolean;
           viewportChanged: boolean;
           docChanged: boolean;
           state?: typeof view.state;
@@ -142,11 +143,16 @@ function mount(
   return {
     plugin,
     destroy: () => plugin.destroy(),
-    change(state: typeof view.state, viewportChanged = false) {
+    change(
+      state: typeof view.state,
+      viewportChanged = false,
+      focusChanged = false
+    ) {
       const startState = view.state;
       view.state = state;
       plugin.update({
         view,
+        focusChanged,
         viewportChanged,
         docChanged: !startState.doc.eq(state.doc),
         startState,
@@ -346,6 +352,121 @@ function workerLoader(responses: (() => void)[], requests?: string[][]) {
       return worker;
     });
 }
+
+function focusHarness(waitingPerModule = 1) {
+  const queue = controlled();
+  const replies: (() => void)[] = [];
+  const sent: string[][] = [];
+  const [plugin] = createEditingFenceHighlighting(
+    workerLoader(replies, sent),
+    queue.defer,
+    { waitingPerModule }
+  );
+  function attach(text: string, hasFocus = false) {
+    const view = {
+      ...editor(text),
+      hasFocus,
+      compositionStarted: false,
+      update(transactions: unknown[]) {
+        expect(transactions).toEqual([]);
+      },
+    };
+    const mounted = mount({ plugin }, view);
+    queue.tasks.shift()!();
+    return {
+      ...mounted,
+      view,
+      focus(next: boolean) {
+        view.hasFocus = next;
+        mounted.change(view.state, false, true);
+      },
+    };
+  }
+  return { attach, sent, replies, queue };
+}
+
+test("focus alone retries only the missing grammar, even while the other reply is pending", async () => {
+  for (const painted of [true, false]) {
+    const { attach, sent, replies, queue } = focusHarness();
+    const first = attach(fence("1"));
+    const second = attach(fence("2"));
+    const third = attach(fence("3") + "\n\n~~~json\n42\n~~~");
+    await Promise.resolve();
+    expect(sent).toEqual([["1"], ["42"]]);
+    if (painted) replies[1]();
+    third.focus(true);
+    expect(queue.tasks).toHaveLength(1);
+    queue.tasks.shift()!();
+    expect(third.plugin.decorations.size).toBe(painted ? 1 : 0);
+    replies[0]();
+    expect(sent[2]).toEqual(["3"]);
+    replies[2]();
+    if (!painted) replies[1]();
+    expect(third.plugin.decorations.size).toBe(2);
+    second.focus(true);
+    third.focus(false);
+    queue.tasks.shift()!();
+    replies[3]();
+    expect(second.plugin.decorations.size).toBe(1);
+    expect(sent).toEqual([["1"], ["42"], ["3"], ["2"]]);
+    first.destroy();
+    second.destroy();
+    third.destroy();
+  }
+});
+
+test("focused queued editor goes first unless blurred, with no extra job", async () => {
+  for (const blur of [true, false]) {
+    const { attach, sent, replies, queue } = focusHarness(2);
+    const first = attach(fence("1"));
+    const second = attach(fence("2"));
+    const third = attach(fence("3"), true);
+    await Promise.resolve();
+    if (blur) third.focus(false);
+    replies[0]();
+    replies[1]();
+    replies[2]();
+    expect(sent).toEqual(blur ? [["1"], ["2"], ["3"]] : [["1"], ["3"], ["2"]]);
+    expect(queue.tasks).toHaveLength(0);
+    first.destroy();
+    second.destroy();
+    third.destroy();
+  }
+});
+
+test("focus retry waits for composition end and expires on blur, source switch or destroy", async () => {
+  for (const stop of ["blur", "source", "destroy", "compose"]) {
+    const { attach, sent, replies, queue } = focusHarness();
+    const first = attach(fence("1"));
+    const second = attach(fence("2"));
+    const third = attach(fence("3"));
+    await Promise.resolve();
+    third.focus(true);
+    if (stop === "blur") third.focus(false);
+    if (stop === "source")
+      third.change(
+        third.view.state.update({ effects: switchEditorMode("source") }).state
+      );
+    if (stop === "destroy") third.destroy();
+    third.view.compositionStarted = stop === "compose";
+    queue.tasks.shift()!(); // simulate even a cancelled callback arriving
+    replies[0]();
+    replies[1]();
+    expect(sent).toEqual([["1"], ["2"]]);
+    if (stop === "compose") {
+      third.view.compositionStarted = false;
+      third.plugin.resume();
+      third.plugin.resume();
+      expect(queue.tasks).toHaveLength(1);
+      queue.tasks.shift()!();
+      replies[2]();
+      expect(third.plugin.decorations.size).toBe(1);
+    } else expect(queue.cancelled()).toBe(1);
+    if (stop !== "destroy") third.destroy();
+    first.destroy();
+    second.destroy();
+  }
+});
 
 test("ordinary highlighting loads only for visible eligible bodies and rejects late colors in source", async () => {
   const queue = controlled();

@@ -134,6 +134,9 @@ export function createFenceModules(
     const clients = new Map<FenceModule, FenceClient>();
     const pending = new Map<FenceModule, () => void>();
     const flights = new Map<FenceModule, Flight>();
+    // Only the current viewport can resume. Retain the interrupted group
+    // and its split tail, never resubmit successful or failed neighbours.
+    const deferred = new Map<FenceModule, () => void>();
     let generation = 0;
     let retry = false;
     let waiting = new Set<FenceModule>();
@@ -143,6 +146,7 @@ export function createFenceModules(
     ) {
       const turn = ++generation;
       retry = false;
+      deferred.clear();
       waiting.clear();
       for (const release of pending.values()) release();
       pending.clear();
@@ -167,8 +171,32 @@ export function createFenceModules(
       reset(keep);
     }
     return {
+      shared: capacity !== undefined,
       activate() {
-        focus.active = token;
+        if (capacity !== undefined) focus.active = token;
+      },
+      deactivate() {
+        if (focus.active === token) focus.active = undefined;
+      },
+      hasDeferred() {
+        return deferred.size > 0;
+      },
+      retryDeferred() {
+        if (focus.active !== token || !deferred.size) return;
+        const turn = generation;
+        // Register the whole turn before the first possible synchronous
+        // reply. A nested retry must not claim the remaining groups twice.
+        const batch = [...deferred];
+        deferred.clear();
+        for (const [id] of batch) waiting.add(id);
+        for (const [id, resume] of batch) {
+          if (turn !== generation) return;
+          if (focus.active === token) resume();
+          else {
+            waiting.delete(id);
+            deferred.set(id, resume);
+          }
+        }
       },
       cancel,
       // Pure scroll only. An immutable document plus the exact same ranges
@@ -208,7 +236,7 @@ export function createFenceModules(
       needsRetry() {
         // A failed neighbour must not restart work that is still arriving.
         if (waiting.size) return false;
-        return retry;
+        return retry || deferred.size > 0;
       },
       run(
         texts: string[],
@@ -319,7 +347,8 @@ export function createFenceModules(
                 if (!valid()) return;
                 if (result === "deferred") {
                   waiting.delete(id);
-                  retry = true;
+                  queue.unshift(group);
+                  deferred.set(id, submit);
                   return;
                 }
                 if (!queue.length) waiting.delete(id);

@@ -176,14 +176,15 @@ export function createFenceLanguageLab(
 // experiments or view-update timing probes accompany this extension.
 export function createEditingFenceHighlighting(
   load?: FenceWorkerLoader,
-  defer = schedule
+  defer = schedule,
+  options?: Parameters<typeof createFenceModules>[1]
 ) {
   const { plugin } = createFenceSession(
     "worker",
     defer,
     "lines",
     false,
-    createFenceModules(load)
+    createFenceModules(load, options)
   );
   return [plugin, fenceColorTheme()] as const;
 }
@@ -236,6 +237,25 @@ function createFenceSession(
           }
         | undefined;
       let cancel: (() => void) | undefined;
+      let cancelFocus: (() => void) | undefined;
+      let focusAfterComposition = false;
+      function clearFocusRetry() {
+        cancelFocus?.();
+        cancelFocus = undefined;
+        focusAfterComposition = false;
+      }
+      function retryOnFocus() {
+        if (!modules?.hasDeferred() || cancelFocus || cancel) return;
+        // Keep even synchronous worker replies outside CodeMirror updates.
+        const stop = defer(() => {
+          if (cancelFocus !== stop) return;
+          cancelFocus = undefined;
+          if (!view.hasFocus) return;
+          if (view.compositionStarted) focusAfterComposition = true;
+          else modules.retryDeferred();
+        });
+        cancelFocus = stop;
+      }
       const slot = {
         result: empty(),
         bytes: 0,
@@ -371,6 +391,7 @@ function createFenceSession(
         const next = modules ? !!bodies?.length : !!demand;
         const keep = retain ? bodies : undefined;
         generation++;
+        clearFocusRetry();
         cancel?.();
         cancel = undefined;
         if (modules && scroll && bodies && next)
@@ -409,6 +430,7 @@ function createFenceSession(
         }
         if (registry.engine("javascript")) slot.queue();
       }
+      if (modules?.shared && view.hasFocus) modules.activate();
       request(view);
       return {
         get decorations() {
@@ -419,7 +441,11 @@ function createFenceSession(
           // A new document or batch already cancelled the old timer.
           if (delayed) {
             delayed = false;
+            clearFocusRetry();
             if (!cancel) slot.queue();
+          } else if (focusAfterComposition) {
+            focusAfterComposition = false;
+            retryOnFocus();
           }
         },
         update(update: ViewUpdate) {
@@ -442,8 +468,17 @@ function createFenceSession(
             update.transactions.some((tr) => tr.reconfigured) ||
             syntaxTree(update.startState) !== syntaxTree(update.state) ||
             update.state.field(editorFaultSession, false)?.fault;
-          if (!invalid && !update.viewportChanged) return;
-          request(update.view, typeof color === "string" && !invalid);
+          const focusChanged = modules?.shared && update.focusChanged;
+          if (focusChanged) {
+            if (view.hasFocus) modules.activate();
+            else {
+              modules.deactivate();
+              clearFocusRetry();
+            }
+          }
+          if (invalid || update.viewportChanged)
+            request(update.view, typeof color === "string" && !invalid);
+          if (focusChanged && view.hasFocus) retryOnFocus();
         },
         docViewUpdate() {
           if (!pending) return;
@@ -455,7 +490,10 @@ function createFenceSession(
             ms: performance.now() - start,
           };
         },
-        destroy: () => request(),
+        destroy() {
+          modules?.deactivate();
+          request();
+        },
       };
     },
     color

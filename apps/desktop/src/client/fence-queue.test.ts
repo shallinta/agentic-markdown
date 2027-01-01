@@ -5,6 +5,7 @@ import type { FenceLanguage } from "./fence-protocol";
 import type { FenceWorker } from "./fence-worker-client";
 
 function fixture(waitingPerModule = 1) {
+  let synchronous = false;
   const sent: string[][] = [];
   const replies: ((fail?: boolean) => void)[] = [];
   let started = 0,
@@ -35,6 +36,7 @@ function fixture(waitingPerModule = 1) {
                 })
               )
             );
+            if (synchronous) replies.pop()!();
           },
           terminate() {
             stopped++;
@@ -68,6 +70,9 @@ function fixture(waitingPerModule = 1) {
     sent,
     replies,
     paints,
+    replyImmediately: () => {
+      synchronous = true;
+    },
     focus: (i: number) => {
       views[i].activate();
     },
@@ -77,6 +82,66 @@ function fixture(waitingPerModule = 1) {
     },
   };
 }
+
+test("synchronous focus retry registers both grammars and releases unsent work on blur or cancel", async () => {
+  for (const next of ["continue", "blur", "cancel"]) {
+    const { views, submit, replies, sent, replyImmediately, close } = fixture();
+    submit(0, ["0", "s0"]);
+    submit(1, ["1", "s1"]);
+    const view = views[2];
+    const paints: unknown[] = [];
+    view.run(
+      ["2", "s2"],
+      ["json", "javascript"],
+      () => true,
+      (rows, waiting) => {
+        paints.push([rows.map(Boolean), [...waiting]]);
+        if (paints.length === 1) {
+          view.retryDeferred();
+          if (next === "blur") view.deactivate();
+          if (next === "cancel") view.cancel();
+        }
+      },
+      { document: view, positions: [0, 10] }
+    );
+    await Promise.resolve();
+    while (replies.length) replies.shift()!();
+    replyImmediately();
+    view.activate();
+    view.retryDeferred();
+    expect(paints[0]).toEqual([[true, false], ["javascript"]]);
+    expect(view.hasDeferred()).toBe(next === "blur");
+    expect(sent.length).toBe(next === "continue" ? 6 : 5);
+    view.activate();
+    view.retryDeferred();
+    if (next === "cancel") expect(paints).toHaveLength(1);
+    else expect(paints[1]).toEqual([[true, true], []]);
+    close();
+  }
+});
+
+test("focus resumes a deferred split group and its tail, skipping a failed neighbour", async () => {
+  const { views, submit, sent, replies, paints, focus, close } = fixture();
+  submit(2, ["2", "3"]);
+  await Promise.resolve();
+  replies[0](true);
+  submit(0, ["0"]);
+  submit(1, ["1"]);
+  submit(2, ["2", "3", "script"]);
+  await Promise.resolve();
+  replies[2](true);
+  replies[1]();
+  replies[3]();
+  focus(2);
+  views[2].retryDeferred();
+  replies[4]();
+  replies[5]();
+  expect(sent).toEqual([["2", "3"], ["0"], ["script"], ["1"], ["2"], ["3"]]);
+  expect(paints[paints.length - 1]).toEqual([2, [true, true, false], []]);
+  expect(views[2].needsRetry()).toBe(true);
+  expect(views[2].hasDeferred()).toBe(false);
+  close();
+});
 
 test("only the rejected grammar retries, without spending a Worker attempt", async () => {
   const { views, submit, sent, replies, paints, close } = fixture();

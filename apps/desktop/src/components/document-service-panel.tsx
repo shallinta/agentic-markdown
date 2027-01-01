@@ -98,7 +98,8 @@ export function useDocumentWorkspace(beforeDiscard?: () => Promise<void>) {
   const [mainImageBudget] = useState(() => createSharedEditingImageBudget());
   const [parserLab] = useState(() => createMainParserLab(
     (globalThis as typeof globalThis & { __AGENTIC_MARKDOWN_MAIN_PARSER_LAB__?: unknown })
-      .__AGENTIC_MARKDOWN_MAIN_PARSER_LAB__
+      .__AGENTIC_MARKDOWN_MAIN_PARSER_LAB__,
+    () => mainImageBudget.diagnostics().inflight
   ));
   const [controller] = useState(() => {
     const transport = createNativeDocumentTransport();

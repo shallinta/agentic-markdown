@@ -56,7 +56,7 @@
 
 [图片与解析共用预算](iterations/F-039al-shared-image-parser-budget.md)（alpha.417，仅分栏实验）。设置 `AGENTIC_MARKDOWN_PERF_LAB=1`、`AGENTIC_MARKDOWN_REGION_DOCUMENT_LAB=1` 和 `AGENTIC_MARKDOWN_PERF_PARSER_WORK=1`。点击「采样缓存」可比较大图进入视口前后的「后台独占」。空间不足时，后台标签的语法树和索引可以释放，正文、草稿与撤销记录保留。两篇都可见时优先保留，合计估算允许超过 24 MiB。读数不代表实际内存用量。此版本的普通窗口未启用此策略。
 
-[普通窗口图片计量](iterations/F-039am-main-image-accounting.md)（F-039am，alpha.418，仅主窗解析实验，已代验）。将 `AGENTIC_MARKDOWN_MAIN_PARSER_LAB` 设为 `baseline`、`retain` 或 `grace`，查看本地图片后点「采样缓存」。合计包括解析、图片保留和图片展示的估算值，在途上限单列，普通窗口没有分栏编辑预留。读数停留在上次采样，切换标签或模式后需再点一次。计量只覆盖当前编辑视图的图片池，不能据此判断系统是否已回收内存。
+[普通窗口图片计量](iterations/F-039am-main-image-accounting.md)（F-039am，alpha.418，仅主窗解析实验，已代验）。将 `AGENTIC_MARKDOWN_MAIN_PARSER_LAB` 设为 `baseline`、`retain` 或 `grace`，查看本地图片后点「采样缓存」。合计包括解析、图片保留和图片展示的估算值，在途上限单列，普通窗口没有分栏编辑预留。读数停留在上次采样，切换标签或模式后需再点一次。此版本只采集当前编辑视图的图片池，不能据此判断系统是否已回收内存。
 
 [大图加载后释放后台解析](iterations/F-039an-main-image-parser-budget.md)（F-039an，alpha.419，主窗实验，已代验）。将 `AGENTIC_MARKDOWN_MAIN_PARSER_LAB` 设为 `retain` 或 `grace`，打开两篇短文，滚动到第二篇的大图。对比前后两次「采样缓存」的「后台独占」。若图片和当前解析占用了大部分额度，后台标签会释放放不下的语法树和索引。切回时重新解析，草稿与撤销保留。24 MiB 是实验用的估算额度，当前图片和活动文档优先显示，合计可能超过该值。默认窗口和 `baseline` 沿用切走即暂停解析的行为。
 
@@ -69,6 +69,8 @@
 [四篇轮换计时](iterations/F-039ar-main-multi-tab-timing.md)（F-039ar，alpha.420，主窗实验，已代验）。用 `baseline`、`grace`、`grace-multi` 分别启动，打开同一组四篇文档。按顺序循环切换三遍，再点「采样缓存」查看最近 12 次切换。四个时间都从激活开始算，不能相加。多篇暂留组在本次轮换中全部复用，三组挂载中位数均为 14 ms。普通窗口仍在切走时暂停后台解析。
 
 [切换标签时的本地图片](iterations/F-039as-main-image-read-budget.md)（F-039as，alpha.421，已代验）。普通主窗口一次只发出一个编辑图片读取请求。切换文档时，尚未开始的旧请求会撤销。已经发出的请求结束后，再加载当前文档中的图片。不同目录下同名的图片分别读取。旧请求较慢时，新图片可能需要等待。
+
+[切到源码或关闭末篇后查看图片请求](iterations/F-039at-main-image-inflight.md)（F-039at，alpha.422，主窗实验，已代验）。在主窗解析实验中点击「采样缓存」。图片不再显示时，图片保留量和展示量归零。若之前的读取还在等待回复，「在途上限」仍会单独显示该请求的传输估算上限。请求结束后再次采样，这一项也归零。上限不计入合计，无法据此推算实际内存。
 
 [多标签回归](iterations/F-039s-multitab-tree-budget.md)（alpha.400）。实测打开五篇文档后，切回首篇可以撤销临时编辑。正常退出并重启，重新授权原目录后，五篇已保存文档按原顺序恢复，仍选中退出前的标签。此轮未更改缓存策略。
 

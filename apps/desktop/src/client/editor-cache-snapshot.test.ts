@@ -17,6 +17,7 @@ import {
   headingStructureSteps,
 } from "./heading-structure";
 import { measureMarkdownTrees } from "./markdown-tree-inventory";
+import { createMainParserLab } from "./parser-reuse-sample";
 import { createRawEditorState } from "./raw-buffer";
 import { createSharedEditingImageBudget } from "./shared-editing-image-budget";
 
@@ -127,6 +128,69 @@ test("main sample follows pool replacement and ignores late images", async () =>
     old.dispose();
     next.dispose();
   }
+});
+
+test("one main transport remains visible in source mode and after the last close", async () => {
+  for (const mode of ["baseline", "retain", "grace", "grace-multi"]) {
+    const budget = createSharedEditingImageBudget();
+    const { images } = createMainParserLab(
+      mode,
+      () => budget.diagnostics().inflight
+    )!;
+    const sample = () => sampleEditorCaches(noTrees, images);
+    const pending = { ...empty, inflightLimitBytes };
+    let finish: () => void = noop;
+    const scope = budget.attachMain(
+      "first",
+      (request) =>
+        new Promise((resolve, reject) => {
+          finish = () =>
+            mode === "grace" || mode === "baseline"
+              ? resolve(success(request))
+              : reject(new Error("late failure"));
+        })
+    );
+    let editing = true;
+    const view = images.mount(() =>
+      editing ? scope.diagnostics() : undefined
+    );
+    expect(sample()).toEqual(empty);
+    scope.acquire("a.png", noop);
+    expect(sample()).toEqual(pending);
+    editing = false;
+    scope.dispose();
+    expect(sample()).toEqual(pending);
+    view.release();
+    expect(budget.diagnostics().routes).toBe(0);
+    expect(sample()).toEqual(pending);
+    expect(images.remainingLiveBytes()).toBe(MAX_IMAGE_CACHE_BYTES);
+    finish();
+    await Bun.sleep(0);
+    expect(sample()).toEqual(empty);
+  }
+});
+
+test("transport fallback cannot charge another view's pixels or count the same read twice", () => {
+  const images = createMainImageSample(true, () => inflightLimitBytes);
+  const retained = {
+    retained: 32,
+    presentation: 48,
+    inflight: inflightLimitBytes,
+  };
+  const old = images.mount(() => retained);
+  expect(images.diagnostics()).toEqual(retained);
+  const next = images.mount(noop);
+  old.release();
+  expect(sampleEditorCaches(noTrees, images)).toEqual({
+    ...empty,
+    inflightLimitBytes,
+  });
+  expect(images.remainingLiveBytes()).toBe(MAX_IMAGE_CACHE_BYTES);
+  next.release();
+  expect(sampleEditorCaches(noTrees, images)).toEqual({
+    ...empty,
+    inflightLimitBytes,
+  });
 });
 
 test("one snapshot counts live displays, not reserved or in-flight capacity", async () => {

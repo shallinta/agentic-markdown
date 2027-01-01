@@ -12,7 +12,10 @@ import { MARKDOWN_DERIVED_TOTAL_BUDGET } from "./markdown-cache-cost";
 import { createParserDecisions } from "./parser-retention-lab";
 import { createTabSwitchTiming } from "./tab-switch-timing";
 
-export function createMainParserLab(mode: unknown) {
+export function createMainParserLab(
+  mode: unknown,
+  readInflight?: () => number
+) {
   if (
     mode !== "baseline" &&
     mode !== "retain" &&
@@ -21,7 +24,7 @@ export function createMainParserLab(mode: unknown) {
   )
     return undefined;
   const retain = mode !== "baseline";
-  const images = createMainImageSample(retain);
+  const images = createMainImageSample(retain, readInflight);
   return {
     label: {
       baseline: "切走暂停",

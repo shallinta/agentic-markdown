@@ -1,5 +1,9 @@
 # AGENTS.md
 
+## F-039at alpha.422 主窗在途图片计量（2027-01-01）
+
+实窗已验双模式图片计量和关闭末篇。未结算期由四组受控延迟测试验证。下一片 F-039au 核对多文档代码高亮资源的归属和释放。见 [F-039at 迭代](docs/iterations/F-039at-main-image-inflight.md)。
+
 ## F-039as alpha.421 普通窗口共用图片读取名额（2027-01-01）
 
 实窗已验同名图片、切换草稿、撤销和重读。独立模拟 2,000 次切换只读取首尾两篇。下一片 F-039at 核对无图片视图时的在途计量。见 [F-039as 迭代](docs/iterations/F-039as-main-image-read-budget.md)。

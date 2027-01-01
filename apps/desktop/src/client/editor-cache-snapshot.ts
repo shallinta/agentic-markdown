@@ -9,7 +9,10 @@ type ImageCosts = Pick<
 >;
 
 // One main view at a time. Never fall back to an earlier view after unmount.
-export function createMainImageSample(trackGrowth = false) {
+export function createMainImageSample(
+  trackGrowth = false,
+  readInflight?: () => number
+) {
   let current: { read(): ImageCosts | undefined } | undefined;
   const listeners = new Set<() => void>();
   return {
@@ -30,7 +33,14 @@ export function createMainImageSample(trackGrowth = false) {
         },
       };
     },
-    diagnostics: () => current?.read(),
+    diagnostics(): ImageCosts | undefined {
+      const live = current?.read();
+      if (live) return live;
+      // The workspace slot outlives the image plugin, even on an empty tab strip.
+      // Only transport can be charged without a validated editing view.
+      const inflight = readInflight?.();
+      return inflight ? { retained: 0, presentation: 0, inflight } : undefined;
+    },
     remainingLiveBytes() {
       const costs = current?.read();
       return costs

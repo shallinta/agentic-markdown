@@ -4,40 +4,85 @@ import type { SyntaxNode } from "@lezer/common";
 import { FENCE_LIMIT } from "./fence-protocol";
 import type { MappedFence } from "./mapped-fence";
 
-// Only direct top-level items with an unambiguous space-only prefix.
+const maxPrefix = 20;
+
+// Walk only the owning items. Each nested marker needs at least two
+// characters, even when several markers share the opening line.
+function listPrefix(
+  doc: Text,
+  item: SyntaxNode | null,
+  depth = 1
+): { width: number; line: number; interruptLine: number } | undefined {
+  if (depth > maxPrefix / 2 || item?.name !== "ListItem") return;
+  const list = item.parent;
+  if (list?.name !== "BulletList" && list?.name !== "OrderedList") return;
+  const parent = list.parent;
+  const outer =
+    parent?.name === "Document"
+      ? { width: 0, line: -1, interruptLine: -1 }
+      : listPrefix(doc, parent, depth + 1);
+  const mark = item.firstChild;
+  if (!outer || mark?.name !== "ListMark" || mark.to - mark.from > 10) return;
+  // Paragraph interruption applies to the entire chain of markers
+  // on the first line, never to a later sibling's own number.
+  const start = list.firstChild?.firstChild;
+  if (start?.name !== "ListMark" || start.to - start.from > 10) return;
+  const startRow = doc.lineAt(start.from);
+  const startLine = startRow.number;
+  const before = list.prevSibling;
+  const interrupts =
+    outer.interruptLine === startLine ||
+    ((before?.name === "Paragraph" || before?.name === "LinkReference") &&
+      startLine === doc.lineAt(before.to).number + 1);
+  if (
+    interrupts &&
+    ((list.name === "OrderedList" &&
+      !/^1[.)]$/.test(doc.sliceString(start.from, start.to))) ||
+      !/^ {1,4}[^ \t\r\n]/.test(
+        doc.sliceString(start.to, Math.min(startRow.to, start.to + 5))
+      ))
+  )
+    return;
+
+  const first = doc.lineAt(mark.from);
+  const column = mark.from - first.from;
+  if (
+    column < outer.width ||
+    column > outer.width + 3 ||
+    (first.from === outer.line
+      ? column !== outer.width
+      : doc.sliceString(first.from, mark.from) !== " ".repeat(column))
+  )
+    return;
+  const prefix = /^(?:[-*+]|[0-9]{1,9}[.)]) {1,4}(?=[^ \t\r\n])/.exec(
+    doc.sliceString(mark.from, Math.min(first.to, mark.to + 5))
+  );
+  if (!prefix) return;
+  const width = column + prefix[0].length;
+  if (width <= maxPrefix)
+    return {
+      width,
+      line: first.from,
+      interruptLine: interrupts ? startLine : -1,
+    };
+}
+
 export function listFence(
   doc: Text,
   fence: SyntaxNode
 ): MappedFence | undefined {
-  const item = fence.parent;
-  const list = item?.parent;
-  if (
-    fence.name !== "FencedCode" ||
-    item?.name !== "ListItem" ||
-    (list?.name !== "BulletList" && list?.name !== "OrderedList") ||
-    list.parent?.name !== "Document"
-  )
-    return;
-  // A paragraph or another fence can precede this one. Read only the
-  // owning item's marker, even when the item starts outside the viewport.
-  const mark = item.firstChild;
-  if (mark?.name !== "ListMark" || mark.to - mark.from > 10) return;
-  const first = doc.lineAt(mark.from);
-  if (mark.from - first.from > 3) return;
-  // At most four separator spaces. Check the next character too so a
-  // fifth space, tab or empty marker line cannot supply a false width.
-  const prefix = /^ {0,3}(?:[-*+]|[0-9]{1,9}[.)]) {1,4}(?=[^ \t\r\n])/.exec(
-    doc.sliceString(first.from, Math.min(first.to, mark.to + 5))
-  );
+  if (fence.name !== "FencedCode") return;
+  const prefix = listPrefix(doc, fence.parent);
   if (!prefix) return;
+  const { width, line } = prefix;
   const open = doc.lineAt(fence.from);
-  const width = prefix[0].length;
   const openWidth = fence.from - open.from;
   const close = fence.lastChild;
   if (
+    openWidth > maxPrefix ||
     openWidth < width ||
     openWidth > width + 3 ||
-    (first.from === open.from
+    (line === open.from
       ? openWidth !== width
       : doc.sliceString(open.from, fence.from) !== " ".repeat(openWidth)) ||
     close?.name !== "CodeMark" ||
@@ -52,6 +97,7 @@ export function listFence(
   if (
     to <= from ||
     to - from > (openWidth + 1) * FENCE_LIMIT.single + openWidth ||
+    closeWidth > maxPrefix ||
     closeWidth < width ||
     closeWidth > width + 3 ||
     doc.sliceString(end.from, close.from) !== " ".repeat(closeWidth)

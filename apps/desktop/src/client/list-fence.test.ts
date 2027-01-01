@@ -241,7 +241,106 @@ test("a wide indented list fence keeps the last token at the source position", (
   expect(project(source.replace("42", "420"))).toBeUndefined();
 });
 
-test("skip incomplete, nested, misaligned and ambiguous list prefixes", () => {
+test("nested lists keep code aligned across item boundaries and ordered starts", () => {
+  for (const [prefix, width] of [
+    ["- - ", 4],
+    ["- first\n  - next\n    ", 4],
+    ["- 2. ", 5],
+    ["- [a]: /root\n  1. ", 5],
+    ["- [a]: /root\n\n  2. ", 5],
+    ["- x\n\n  - 2. ", 7],
+    ["- x\n  - y\n  - 2. ", 7],
+    ["- x\n  - - 1. ", 9],
+    ["1. 外层\n   - 内层\n\n       ", 5],
+    ["- a\n  1. b\n  2. ", 5],
+    ["- a\n  1. b\n     1. ", 8],
+    ["- a\n  1. b\n\n     2. ", 8],
+    ["- a\n  - b\n    - c\n        ", 6],
+    ["- a\n  - b\n   ", 2],
+    ["- ".repeat(10), 20],
+  ] as const) {
+    const pad = " ".repeat(width);
+    const source = [
+      prefix + "~~~js",
+      pad + "/* 茶🙂",
+      "",
+      pad + "    x */",
+      pad + "42",
+      pad + "~~~",
+    ].join("\n");
+    const { text, body } = project(source)!;
+    const root = parseReadingMarkdown(source);
+    let code = root.children[root.children.length - 1];
+    while (code && (code.type === "list" || code.type === "listItem"))
+      code = code.children[code.children.length - 1];
+    expect(code?.type === "code" && code.value).toBe(text);
+    const spans = mappedSpans(body, encodeFenceSpans([text], parser)[0]!);
+    expect(body.from + spans[spans.length - 3]).toBe(source.indexOf("42"));
+  }
+});
+
+test("only a literal one can start an ordered list within a paragraph", () => {
+  for (const marker of ["2.", "001.", "01)"]) {
+    const pad = " ".repeat(6 + marker.length);
+    const source =
+      "- a\n  1. b\n     " + marker + " ~~~js\n" + pad + "42\n" + pad + "~~~";
+    expect(JSON.stringify(parseReadingMarkdown(source))).toContain(
+      marker + " ~~~js"
+    );
+    expect(project(source)).toBeUndefined();
+  }
+});
+
+test("an empty first item cannot interrupt a paragraph for a later sibling", () => {
+  for (const gap of ["", "  ", "\t", " \t "]) {
+    const source =
+      "- a\n  1. b\n     1." + gap + "\n     2. ~~~js\n        42\n        ~~~";
+    expect(JSON.stringify(parseReadingMarkdown(source))).toContain("2. ~~~js");
+    expect(project(source)).toBeUndefined();
+  }
+});
+
+test("a paragraph interruption reaches all markers on the first line", () => {
+  const afterDefinition = "- [a]: /root\n  2. ~~~js\n     42\n     ~~~";
+  expect(project(afterDefinition)).toBeUndefined();
+  for (const [prefix, width] of [
+    ["- 2. ", 7],
+    ["1. 2. ", 8],
+    ["- - 2. ", 9],
+    ["- 2. one\n    3. ", 7],
+  ] as const) {
+    const pad = " ".repeat(width);
+    const source = "- x\n  " + prefix + "~~~js\n" + pad + "42\n" + pad + "~~~";
+    expect(JSON.stringify(parseReadingMarkdown(source))).not.toContain(
+      '"value":"42"'
+    );
+    expect(project(source)).toBeUndefined();
+  }
+});
+
+test("nested lists preserve wide source offsets within the prefix budget", () => {
+  const pad = " ".repeat(20);
+  const source =
+    "   123456789.    -  ~~~js\n" +
+    (pad + "\n").repeat(4094) +
+    pad +
+    "42\n" +
+    pad +
+    "~~~";
+  const { text, body } = project(source)!;
+  expect(text).toBe("\n".repeat(4094) + "42");
+  const spans = mappedSpans(body, encodeFenceSpans([text], parser)[0]!);
+  expect(spans).toBeInstanceOf(Uint32Array);
+  expect(fenceColors([body], [spans]).iter().from).toBe(source.indexOf("42"));
+  expect(project(source.replace("42", "420"))).toBeUndefined();
+  expect(
+    project(
+      source.replace("-  ~~~", "-   ~~~").replaceAll("\n" + pad, "\n " + pad)
+    )
+  ).toBeUndefined();
+});
+
+test("skip incomplete, misaligned and ambiguous list prefixes", () => {
   for (const source of [
     "- ~~~js\n  x",
     "- ~~~js\n  x\n  ~~",
@@ -255,9 +354,7 @@ test("skip incomplete, nested, misaligned and ambiguous list prefixes", () => {
     " - first\n\n    ~~~js\n    x\n   \t~~~",
     "-\tfirst\n\n    ~~~js\n    x\n    ~~~",
     "-     first\n\n  ~~~js\n  x\n  ~~~",
-    "- first\n  - next\n    ~~~js\n    x\n    ~~~",
     "- first\n\n~~~js\nx\n~~~",
-    "- - ~~~js\n    x\n    ~~~",
     "> - ~~~js\n>   x\n>   ~~~",
     "- ~~~js\n  \n  ~~~",
     "- ~~~js\n  " + "x".repeat(4097) + "\n  ~~~",

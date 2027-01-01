@@ -1,0 +1,179 @@
+{
+  "version": "0.1.0-alpha.392",
+  "build": "1e8n6t775ckwp",
+  "bun": "1.4.0",
+  "profiles": [
+    {
+      "blocks": 1,
+      "bytesPerDocument": 179,
+      "rows": [
+        {
+          "phase": "three",
+          "views": 3,
+          "trees": 3,
+          "indexes": 2,
+          "treeBytes": 5664,
+          "bufferBytes": 1056,
+          "headings": 4,
+          "code": 2
+        },
+        {
+          "phase": "switch",
+          "views": 3,
+          "trees": 3,
+          "indexes": 3,
+          "treeBytes": 5664,
+          "bufferBytes": 1056,
+          "headings": 6,
+          "code": 3
+        },
+        {
+          "phase": "hide-passive",
+          "views": 2,
+          "trees": 2,
+          "indexes": 2,
+          "treeBytes": 3776,
+          "bufferBytes": 704,
+          "headings": 4,
+          "code": 2
+        },
+        {
+          "phase": "remount-passive",
+          "views": 3,
+          "trees": 3,
+          "indexes": 2,
+          "treeBytes": 5664,
+          "bufferBytes": 1056,
+          "headings": 4,
+          "code": 2
+        },
+        {
+          "phase": "refocus",
+          "views": 3,
+          "trees": 3,
+          "indexes": 3,
+          "treeBytes": 5664,
+          "bufferBytes": 1056,
+          "headings": 6,
+          "code": 3
+        },
+        {
+          "phase": "hide-active",
+          "views": 2,
+          "trees": 3,
+          "indexes": 3,
+          "treeBytes": 5664,
+          "bufferBytes": 1056,
+          "headings": 6,
+          "code": 3
+        },
+        {
+          "phase": "leave-hidden",
+          "views": 2,
+          "trees": 2,
+          "indexes": 2,
+          "treeBytes": 3776,
+          "bufferBytes": 704,
+          "headings": 4,
+          "code": 2
+        },
+        {
+          "phase": "return",
+          "views": 3,
+          "trees": 3,
+          "indexes": 3,
+          "treeBytes": 5664,
+          "bufferBytes": 1056,
+          "headings": 6,
+          "code": 3
+        }
+      ]
+    },
+    {
+      "blocks": 1024,
+      "bytesPerDocument": 165905,
+      "rows": [
+        {
+          "phase": "three",
+          "views": 3,
+          "trees": 3,
+          "indexes": 2,
+          "treeBytes": 4581840,
+          "bufferBytes": 1081344,
+          "headings": 2050,
+          "code": 2048
+        },
+        {
+          "phase": "switch",
+          "views": 3,
+          "trees": 3,
+          "indexes": 3,
+          "treeBytes": 4581840,
+          "bufferBytes": 1081344,
+          "headings": 3075,
+          "code": 3072
+        },
+        {
+          "phase": "hide-passive",
+          "views": 2,
+          "trees": 2,
+          "indexes": 2,
+          "treeBytes": 3054560,
+          "bufferBytes": 720896,
+          "headings": 2050,
+          "code": 2048
+        },
+        {
+          "phase": "remount-passive",
+          "views": 3,
+          "trees": 3,
+          "indexes": 2,
+          "treeBytes": 4581840,
+          "bufferBytes": 1081344,
+          "headings": 2050,
+          "code": 2048
+        },
+        {
+          "phase": "refocus",
+          "views": 3,
+          "trees": 3,
+          "indexes": 3,
+          "treeBytes": 4581840,
+          "bufferBytes": 1081344,
+          "headings": 3075,
+          "code": 3072
+        },
+        {
+          "phase": "hide-active",
+          "views": 2,
+          "trees": 3,
+          "indexes": 3,
+          "treeBytes": 4581840,
+          "bufferBytes": 1081344,
+          "headings": 3075,
+          "code": 3072
+        },
+        {
+          "phase": "leave-hidden",
+          "views": 2,
+          "trees": 2,
+          "indexes": 2,
+          "treeBytes": 3054560,
+          "bufferBytes": 720896,
+          "headings": 2050,
+          "code": 2048
+        },
+        {
+          "phase": "return",
+          "views": 3,
+          "trees": 3,
+          "indexes": 3,
+          "treeBytes": 4581840,
+          "bufferBytes": 1081344,
+          "headings": 3075,
+          "code": 3072
+        }
+      ]
+    }
+  ]
+}

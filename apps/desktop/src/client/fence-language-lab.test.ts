@@ -1050,6 +1050,11 @@ test("focus retry waits for composition end and expires on blur, source switch o
 for (const [kind, block, marker] of [
   ["quoted", "> ~~~js\n> /* 茶🙂\n>\n> > */\n> 12\n> ~~~", "> > */"],
   [
+    "indented quote with varying marker columns",
+    "   >    ~~~js\n >/* 茶🙂\n>   \n  >    > */\n   >  12\n >~~~",
+    "  >    > */",
+  ],
+  [
     "list",
     "- first\n- ~~~js\n  /* 茶🙂\n\n  > */\n  12\n  ~~~\n- last",
     "  > */",

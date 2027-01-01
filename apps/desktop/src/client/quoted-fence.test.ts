@@ -61,6 +61,57 @@ test("split mapped multiline tokens never touch the prefix or newline, even afte
   expect(pieces).toEqual(["/* 中文🙂", "> x */", "42"]);
 });
 
+test("quote columns and closing indentation are independent of code indentation", () => {
+  for (let left = 0; left <= 3; left++) {
+    for (let open = 0; open <= 4; open++) {
+      for (let close = 0; close <= 4; close++) {
+        const source = [
+          " ".repeat(left) + ">" + " ".repeat(open) + "~~~js",
+          "  >/* 茶🙂",
+          ">",
+          " >   ",
+          "   >     > x */",
+          "> 42",
+          " ".repeat(3 - left) + ">" + " ".repeat(close) + "~~~",
+        ].join("\r\n");
+        const { doc, body, text } = project(source)!;
+        const node = parseReadingMarkdown(source).children[0];
+        const code = node.type === "blockquote" && node.children[0];
+        expect(
+          code && code.type === "code" && code.value.replace(/\r\n/g, "\n")
+        ).toBe(text);
+        expect(body.units).toBe(text.length);
+        const row = mappedSpans(body, encodeFenceSpans([text], parser)[0]!);
+        const pieces = [];
+        for (let j = 0; j < row.length; j += 3)
+          pieces.push(
+            doc.sliceString(body.from + row[j], body.from + row[j + 1])
+          );
+        expect(pieces).toEqual(text.split("\n").filter(Boolean));
+      }
+    }
+  }
+});
+
+test("wide quote prefixes keep the last source token and enforce the decoded size limit", () => {
+  const pad = "   >    ";
+  const source =
+    pad + "~~~js\n" + (pad + "\n").repeat(4094) + pad + "42\n" + pad + "~~~";
+  const { body, text } = project(source)!;
+  expect(text).toBe("\n".repeat(4094) + "42");
+  const row = mappedSpans(body, encodeFenceSpans([text], parser)[0]!);
+  expect(body.from + row[0]).toBe(source.indexOf("42"));
+  expect(body.from + row[1]).toBe(source.indexOf("42") + 2);
+  expect(project(source.replace("42", "420"))).toBeUndefined();
+});
+
+test("indented closing lookalikes and tabs beyond the prefix belong to the code", () => {
+  expect(project(">   ~~~js\n>     ~~~\n>   \tx\n>    ~~~")?.text).toBe(
+    "  ~~~\n\tx"
+  );
+  expect(project(">    ~~~js\n>  x\n >  \n  >~~~")?.text).toBe("x\n");
+});
+
 test("only complete supported fences within the decoded limit are mapped", () => {
   for (const sample of [
     "> ~~~js\n> x",
@@ -68,8 +119,9 @@ test("only complete supported fences within the decoded limit are mapped", () =>
     "> ~~~js\n> ~~~",
     "> ~~~js\n> \n> ~~~",
     "> ~~~js\n>\tx\n> ~~~",
-    ">   ~~~js\n>   x\n>   ~~~",
-    "> ~~~js\n > x\n> ~~~",
+    ">   ~~~js\n>  \tx\n>   ~~~",
+    "> ~~~js\n > x\n>     ~~~",
+    "> ~~~js\n > x\n>\t~~~",
     "> > ~~~js\n> > x\n> > ~~~",
     "- ~~~js\n  x\n  ~~~",
     "10. ~~~js\n    x\n    ~~~",

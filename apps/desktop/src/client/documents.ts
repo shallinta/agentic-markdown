@@ -260,15 +260,17 @@ export function createDocumentController(
     activeDocumentInputOnly?: boolean;
     parserRetentionLabBytes?: number;
     sourceHighlightLab?: SourceHighlightSample;
+    fenceLanguageLab?: Extension;
     imageBudgetLab?: Pick<ReturnType<typeof createSharedEditingImageBudget>, "remainingLiveBytes" | "onGrowth">;
     parserDecisions?: ParserDecisions;
     parserGraceLab?: boolean | "multi";
   } = {}
 ) {
   const activeDocumentInputOnly = options.activeDocumentInputOnly === true;
-  const highlightProbe = options.sourceHighlightLab
-    ? sourceHighlightLab.of(options.sourceHighlightLab)
-    : [];
+  const highlightProbe = [
+    options.sourceHighlightLab ? sourceHighlightLab.of(options.sourceHighlightLab) : [],
+    options.fenceLanguageLab ?? [],
+  ];
   const labBytes = options.parserRetentionLabBytes ?? 0;
   // Retention is opt-in. A single view can keep the ordinary controller's
   // background write contract without registering any visible split views.

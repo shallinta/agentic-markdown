@@ -7,6 +7,7 @@ import type { EditorState } from "@codemirror/state";
 
 import { createMainImageSample } from "./editor-cache-snapshot";
 import { editorFaultSession, type EditorFaultSession } from "./editor-fault";
+import { createFenceLanguageLab } from "./fence-language-lab";
 import { headingStructureState } from "./heading-structure";
 import { MARKDOWN_DERIVED_TOTAL_BUDGET } from "./markdown-cache-cost";
 import { createParserDecisions } from "./parser-retention-lab";
@@ -27,6 +28,7 @@ export function createMainParserLab(
   const retain = mode !== "baseline";
   const images = createMainImageSample(retain, readInflight);
   const highlights = createSourceHighlightSample();
+  const fences = createFenceLanguageLab();
   return {
     label: {
       baseline: "切走暂停",
@@ -36,9 +38,11 @@ export function createMainParserLab(
     }[mode],
     sample: createParserReuseSample(),
     images,
+    fences,
     timing: createTabSwitchTiming(),
     options: {
       sourceHighlightLab: highlights,
+      fenceLanguageLab: fences.plugin,
       imageBudgetLab: retain ? images : undefined,
       parserGraceLab:
         mode === "grace-multi" ? ("multi" as const) : mode === "grace",

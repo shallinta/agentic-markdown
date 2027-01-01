@@ -1,6 +1,7 @@
 import { useState } from "react";
 
 import { sampleEditorCaches } from "@/client/editor-cache-snapshot";
+import type { FenceLanguageLab } from "@/client/fence-language-lab";
 import type { ParserDecisions } from "@/client/parser-retention-lab";
 import type { ParserReuseSample } from "@/client/parser-reuse-sample";
 import type { SourceHighlightSample } from "@/client/source-highlighting";
@@ -10,6 +11,7 @@ type Sample = ReturnType<typeof sampleEditorCaches> & {
   decisions?: string[];
   reuse?: ReturnType<ParserReuseSample["read"]>;
   highlights?: ReturnType<SourceHighlightSample["read"]>;
+  fences?: ReturnType<FenceLanguageLab["read"]>;
   timing?: ReturnType<TabSwitchTiming["read"]>;
 };
 
@@ -19,6 +21,7 @@ export function EditorCacheProbe({
   images,
   parserReuse,
   sourceHighlights,
+  fences,
   switchTiming,
   parserDecisions,
   buttonClass,
@@ -27,6 +30,7 @@ export function EditorCacheProbe({
   images?: Parameters<typeof sampleEditorCaches>[1];
   parserReuse?: ParserReuseSample;
   sourceHighlights?: SourceHighlightSample;
+  fences?: FenceLanguageLab;
   switchTiming?: TabSwitchTiming;
   parserDecisions?: ParserDecisions;
   buttonClass: string;
@@ -43,6 +47,7 @@ export function EditorCacheProbe({
             ...sampleEditorCaches(controller, images),
             reuse: parserReuse?.read(),
             highlights: sourceHighlights?.read(),
+            fences: fences?.read(),
             timing: switchTiming?.read(),
             decisions: parserDecisions?.read(),
           })
@@ -64,6 +69,8 @@ export function EditorCacheProbe({
           ` · 图片保留 ${sample.retainedImageBytes} · 图片展示 ${sample.presentationBytes} · 另计预留 ${sample.reservedImageBytes} · 在途上限 ${sample.inflightLimitBytes}`}
         {sample?.highlights &&
           ` · 源码高亮 实例 ${sample.highlights.active} · 区间 ${sample.highlights.ranges} · 累计创建/销毁 ${sample.highlights.created}/${sample.highlights.destroyed}`}
+        {sample?.fences &&
+          ` · JS 围栏 ${sample.fences.status} · 需求视图 ${sample.fences.active} · 加载/复用 ${sample.fences.loads}/${sample.fences.hits}`}
         {sample?.timing &&
           ` · 切换毫秒（激活/挂载/帧一/帧二） 完成 ${sample.timing.completed} · 中断 ${sample.timing.interrupted} · 最近 ${sample.timing.recent.map((row) => row.map((ms) => ms.toFixed(1)).join("/")).join(" ")}`}
         {sample?.decisions &&

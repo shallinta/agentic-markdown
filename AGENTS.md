@@ -1,5 +1,9 @@
 # AGENTS.md
 
+## F-024a alpha.424 围栏语言按需加载（2027-01-01）
+
+主窗解析实验已验首屏零请求，文末 JavaScript 模块加载一次，跨文档和切回编辑共复用两次。普通窗口未启用语言着色。下一片 F-024b 验证可见代码块的有界解析和失效隔离。见 [F-024a 迭代](docs/iterations/F-024a-fence-language-loading.md)。
+
 ## F-039au alpha.423 源码高亮的持有与释放（2027-01-01）
 
 实窗已验两篇源码切换、重读、草稿撤销和关闭。高亮插件创建与销毁各 5 次，末篇关闭后着色区间归零。下一片 F-024a 核对围栏语言模块的打包和按需加载边界。见 [F-039au 迭代](docs/iterations/F-039au-source-highlight-lifetime.md)。

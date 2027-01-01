@@ -1,9 +1,19 @@
 import { expect, test } from "bun:test";
 
 import { undoDepth } from "@codemirror/commands";
-import { foldedRanges, unfoldEffect } from "@codemirror/language";
+import {
+  ensureSyntaxTree,
+  foldedRanges,
+  syntaxTree,
+  syntaxTreeAvailable,
+  unfoldEffect,
+} from "@codemirror/language";
 import { EditorSelection, EditorState, StateEffect } from "@codemirror/state";
 
+import {
+  asyncMarkdownSession,
+  setMarkdownWorkerFactory,
+} from "./async-markdown";
 import {
   pauseEditorParser,
   resumeEditorParser,
@@ -20,13 +30,17 @@ import {
 import { headingStructureSteps } from "./heading-structure";
 import { createRawEditorState, rawText } from "./raw-buffer";
 
-function prepared() {
-  let state = createRawEditorState("# A\nbody\n## B\ninside\n# C\nlast");
+function indexed(state: EditorState) {
   const task = headingStructureSteps(state);
   let next = task.next();
   while (!next.done) next = task.next();
-  state = state.update({ effects: headingStructureReady.of(next.value) }).state;
-  return { state, sections: next.value.sections };
+  return state.update({ effects: headingStructureReady.of(next.value) }).state;
+}
+function prepared() {
+  const state = indexed(
+    createRawEditorState("# A\nbody\n## B\ninside\n# C\nlast")
+  );
+  return { state, sections: state.field(headingStructureState)!.sections };
 }
 function folds(state: EditorState) {
   const ranges: number[][] = [];
@@ -35,6 +49,55 @@ function folds(state: EditorState) {
   });
   return ranges;
 }
+test("the first viewport of a complete worker tree supports distant fold boundaries without scrolling", async () => {
+  const previous = setMarkdownWorkerFactory(
+    () =>
+      new Worker(new URL("./markdown-parser.worker.ts", import.meta.url).href)
+  );
+  const first = "# A\n\n" + ("a".repeat(255) + "\n\n").repeat(2000);
+  const text = first + "# B\n\n~~~js\nx\n~~~\n\n~~~md\ny";
+  let state = createRawEditorState(text);
+  const session = state.field(asyncMarkdownSession);
+  try {
+    session.mount(state);
+    const placeholder = syntaxTree(state);
+    const request = session.request(state.doc);
+    await request.promise;
+    expect(session.hasCompleteTree(state.doc, placeholder)).toBe(false);
+    expect(indexed(state).field(headingStructureState)?.sections).toEqual([]);
+    expect(ensureSyntaxTree(state, 103000, 1000)).toBe(request.tree!);
+    state = indexed(state.update({}).state);
+    expect(syntaxTreeAvailable(state)).toBe(false);
+    const { sections, code } = state.field(headingStructureState)!;
+    expect(sections.map(({ from, to }) => [from, to])).toEqual([
+      [3, first.length - 1],
+      [first.length + 3, text.length],
+    ]);
+    expect(code.map(({ languageLabel }) => languageLabel)).toEqual([
+      "js",
+      "md",
+    ]);
+    state = headingToggleTransaction(state, sections[0])!.state;
+    expect(folds(state)).toEqual([[3, first.length - 1]]);
+    session.destroy();
+    session.mount(state);
+    state = headingToggleTransaction(state, sections[0])!.state;
+    expect(folds(state)).toEqual([]);
+    expect(state.field(rawText)).toBe(text);
+    expect(undoDepth(state)).toBe(0);
+    expect(syntaxTreeAvailable(state)).toBe(false);
+    expect(session.snapshot().started).toBe(1);
+    const tree = syntaxTree(state);
+    state = state.update({ changes: { from: 0, to: 1, insert: "X" } }).state;
+    expect(session.hasCompleteTree(state.doc, tree)).toBe(false);
+    expect(state.field(headingStructureState)).toBeNull();
+    expect(indexed(state).field(headingStructureState)?.sections).toEqual([]);
+  } finally {
+    session.destroy();
+    setMarkdownWorkerFactory(previous);
+  }
+});
+
 test("explicit single caret fold relocates to title end without modifying raw/history", () => {
   const { state: initial, sections } = prepared();
   let state = initial.update({ selection: { anchor: 6 } }).state;

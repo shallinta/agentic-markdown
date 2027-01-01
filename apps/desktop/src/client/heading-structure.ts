@@ -11,6 +11,7 @@ import {
 } from "@codemirror/state";
 import type { SyntaxNode, Tree } from "@lezer/common";
 
+import { asyncMarkdownSession } from "./async-markdown";
 import { editorFaultSession } from "./editor-fault";
 import {
   currentFrontmatter,
@@ -90,7 +91,12 @@ export function* headingStructureSteps(
 ): Generator<void, HeadingStructure> {
   const tree = syntaxTree(state),
     doc = state.doc;
-  const full = syntaxTreeAvailable(state, doc.length);
+  // The worker parses the whole document even when CM stops at the viewport.
+  // A placeholder can have the same length, so require the exact accepted tree.
+  const full =
+    syntaxTreeAvailable(state, doc.length) ||
+    state.field(asyncMarkdownSession, false)?.hasCompleteTree(doc, tree) ===
+      true;
   const slots: (HeadingSection | null)[] = [];
   const code: CodeFoldSection[] = [];
   const stack: Frame[] = [
@@ -131,7 +137,11 @@ export function* headingStructureSteps(
         frame.open.length &&
         frame.open[frame.open.length - 1].level >= level
       )
-        close(frame.open.pop()!, line, syntaxTreeAvailable(state, node.to));
+        close(
+          frame.open.pop()!,
+          line,
+          full || syntaxTreeAvailable(state, node.to)
+        );
       for (const parent of frame.open) parent.body = true;
       frame.open.push({
         index: slots.length,
@@ -150,7 +160,7 @@ export function* headingStructureSteps(
         if (opening?.name === "CodeMark") {
           const closed =
             last?.name === "CodeMark" && last.from !== opening.from;
-          if (closed ? syntaxTreeAvailable(state, last.to) : full) {
+          if (full || (closed && syntaxTreeAvailable(state, last.to))) {
             const first = doc.lineAt(opening.from);
             let to = node.to;
             if (

@@ -137,24 +137,33 @@ export class MarkdownParseSession {
     });
     return this.latest;
   }
+  private acceptedCost(doc: Text, tree: Tree) {
+    const previous = this.accepted;
+    return previous?.doc.deref() === doc && previous.tree.deref() === tree
+      ? previous.cost
+      : undefined;
+  }
+  /** CM may have confirmed only a viewport of a complete worker result. */
+  hasCompleteTree(doc: Text, tree: Tree) {
+    return (
+      (this.latest?.doc === doc && this.latest.tree === tree) ||
+      !!this.acceptedCost(doc, tree)
+    );
+  }
   mount(state: EditorState) {
     if (
       this.factory &&
       needsBackgroundParsing(state) &&
       !syntaxTreeAvailable(state)
     ) {
-      const previous = this.accepted;
       const tree = syntaxTree(state);
       // Length alone cannot distinguish a full-size placeholder. Seed the
       // request before activation so scrolling can reuse the same tree too.
-      const reuse =
-        !this.latest &&
-        previous?.doc.deref() === state.doc &&
-        previous.tree.deref() === tree;
+      const cost = !this.latest && this.acceptedCost(state.doc, tree);
       const request = this.request(state.doc);
-      if (reuse) {
+      if (cost) {
         request.tree = tree;
-        request.cost = previous.cost;
+        request.cost = cost;
         request.resolve();
       }
     }

@@ -112,7 +112,7 @@ export function createGuardedMixedMainTabCheckpoint(
   return {
     hasOwnership: () => !closed && mixed.hasOwnership(),
     observeInitial: () => mixed.readObserved(),
-    async claimDirectory(
+    async claimDelivered(
       receipt: MixedObservation,
       sources: readonly MainTabSourceInput[],
       current: () => boolean
@@ -123,11 +123,9 @@ export function createGuardedMixedMainTabCheckpoint(
       });
       if (!input || closed || !current()) return false;
       const bound = await binder.bind(input);
-      if (
-        bound.status !== "ready" ||
-        bound.data.tabs.some((row) => row.kind !== "root")
-      )
-        return false;
+      // claimRecovered compares every source (including its kind) with the
+      // original persisted bytes, independently of the reader's projection.
+      if (bound.status !== "ready") return false;
       const claimed = await mixed.claimRecovered(
         receipt,
         bound.data,

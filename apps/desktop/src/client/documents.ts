@@ -2514,8 +2514,9 @@ export function createDocumentController(
       current: () => boolean,
       onAdopt?: () => void,
       viewport?: MainTabCheckpointViewport,
+      standalone = false,
     ) {
-      if (!current() || !pristinePrimaryTabRecovery() || !isDocumentSnapshot(snapshot) || snapshot.explicitStandalone !== false)
+      if (!current() || !pristinePrimaryTabRecovery() || !isDocumentSnapshot(snapshot) || snapshot.explicitStandalone !== standalone)
         return false;
       const started = performance.now();
       const editor = prepareRecoveredEditor(snapshot, mode);

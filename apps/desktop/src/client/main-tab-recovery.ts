@@ -100,14 +100,22 @@ export function createMainTabRecovery(
     const requestId = crypto.randomUUID();
     const envelope = { protocolVersion: 1, requestId } as const;
     const multi = gathered.roots.length > 1;
-    const open = multi
+    const standalone = gathered.roots.length === 0;
+    const open = standalone
+      ? { ...envelope, op: "open-standalone" } as const
+      : multi
       ? { ...envelope, op: "open-multi", roots: [...gathered.roots] } as const
       : { ...envelope, op: "open", ...gathered.roots[0] } as const;
     if (!validMainTabRecoveryRequest(open) || !current() || !documents.canRestorePrimaryTab()) return;
     let finishing: Promise<unknown> | undefined;
     const finish = (adopted: boolean) => {
       if (!finishing) {
-        finishing = Promise.resolve().then(() => send({ ...envelope, op: "finish", adopted })).catch(() => undefined);
+        const acknowledge = () => send({ ...envelope, op: "finish", adopted });
+        // A lost cleanup reply must not permanently disable the next picker.
+        // Retry only the same idempotent cancellation, never an unknown release.
+        finishing = Promise.resolve().then(acknowledge)
+          .catch(() => standalone && !adopted ? acknowledge() : undefined)
+          .catch(() => undefined);
         if (!adopted) previousCleanup = finishing.then(isFinished);
       }
       return finishing;
@@ -135,15 +143,17 @@ export function createMainTabRecovery(
     let adopted = false;
     try {
       const reply = await send(open);
-      if (!eligible() || !validMainTabRecoveryResponse(reply, requestId)) return;
+      if (!eligible() || !validMainTabRecoveryResponse(reply, requestId, standalone)) return;
+      if (standalone && reply.status === "cancelled") return "cancelled" as const;
       if (reply.status === "ready" && !multi) {
         gathered.adoptingSingle = true;
         adopted = await documents.adoptRecoveredPrimaryTab(reply.snapshot, reply.mode, reply.pinned, current,
-          () => registerAdoption([reply.snapshot]), reply.viewport);
-      } else if (reply.status === "group") {
+          () => registerAdoption([reply.snapshot]), reply.viewport, standalone);
+      } else if (!standalone && reply.status === "group") {
         adopted = await documents.adoptRecoveredPrimaryGroup(reply.count, reply.activeIndex, groupItem,
           () => !finishing && current(), registerAdoption);
       }
+      if (adopted) return "restored" as const;
     } finally {
       gathered.adoptingSingle = false;
       intent.cancel = undefined;
@@ -153,6 +163,25 @@ export function createMainTabRecovery(
 
   return {
     cancel,
+    async reselectStandalone() {
+      const workspace = folders.getSnapshot();
+      if (active || collection || !available() || !documents.canRestorePrimaryTab() ||
+          workspace.busy || workspace.error || workspace.roots.length) return;
+      const gathered = beginCollection();
+      const intent: Intent = {};
+      active = intent;
+      const current = () => active === intent && collection === gathered && available() &&
+        !folders.getSnapshot().busy && rootsCurrent(gathered);
+      try {
+        if (previousCleanup && !(await previousCleanup)) return;
+        return await recover(intent, gathered, current);
+      } catch {
+        return;
+      } finally {
+        if (active === intent) active = undefined;
+        if (collection === gathered) stopCollection();
+      }
+    },
     settlementForRecord(this: void, target: Target) {
       const matching = matchingAdoption(target);
       return matching?.pending ? matching.result : undefined;

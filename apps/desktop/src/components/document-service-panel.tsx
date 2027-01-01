@@ -116,6 +116,8 @@ export function useDocumentWorkspace(beforeDiscard?: () => Promise<void>) {
     (request) => {
       const rpc = electrobun.rpc;
       if (!rpc) return Promise.reject(new Error("RPC unavailable"));
+      // A native file picker needs the same timeout as an ordinary open.
+      if (request.op === "open-standalone") return rpc.request.mainTabRecovery(request);
       return rpc.request.mainTabRecovery(request, { maxRequestTime: request.op === "finish" ? 4000 : 12000 });
     },
     () => {
@@ -123,6 +125,18 @@ export function useDocumentWorkspace(beforeDiscard?: () => Promise<void>) {
       return window.location.href === PACKAGED_VIEW_URL && !flags.__AGENTIC_MARKDOWN_EDITOR_FAULT_LAB__;
     }));
   useEffect(() => mainTabRecovery.cancel, [mainTabRecovery]);
+  const [restoringFile, setRestoringFile] = useState(false);
+  const restoreStandalone = async () => {
+    if (restoringFile) return;
+    setRestoringFile(true);
+    try {
+      const outcome = await mainTabRecovery.reselectStandalone();
+      if (!outcome && controller.canRestorePrimaryTab())
+        toast.error("未能恢复标签。请重新选择上次的原文件，或使用「打开文件」。");
+    } finally {
+      setRestoringFile(false);
+    }
+  };
   const reselectWorkspaceRoot = (id: string) => {
     const roster = rootRoster.model.getSnapshot();
     const root = roster.pending.find((candidate) => candidate.id === id);
@@ -560,6 +574,8 @@ export function useDocumentWorkspace(beforeDiscard?: () => Promise<void>) {
     rootOrder,
     rootRoster,
     reselectWorkspaceRoot,
+    restoringFile,
+    restoreStandalone,
     controller,
     folders,
     folderState,
@@ -1024,7 +1040,9 @@ export function DocumentServicePanel({ workspace }: { workspace: Workspace }) {
       <PendingWorkspaceRoots
         state={workspace.rootRoster.state}
         showSessionHint={controller.canRestorePrimaryTab()}
-        disabled={state.busy || state.frozen || workspace.folderState.busy}
+        restoreStandalone={!workspace.folderState.roots.length && !workspace.folderState.error &&
+          isCommandEnabled("selectDocument") ? () => { void workspace.restoreStandalone(); } : undefined}
+        disabled={state.busy || state.frozen || workspace.folderState.busy || workspace.restoringFile}
         canReselect={isCommandEnabled("selectFolder")}
         reselect={workspace.reselectWorkspaceRoot}
         remove={(id) => { void workspace.rootRoster.model.remove(id); }}

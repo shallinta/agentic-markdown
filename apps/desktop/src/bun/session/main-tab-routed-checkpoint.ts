@@ -7,12 +7,12 @@ import {
 import type { TrustedDocumentService } from "../documents";
 
 import { createGuardedMainTabCheckpoint } from "./main-tab-checkpoint";
-import {
-  checkpointPublicationGuard,
-  type MainTabMetadataObservation,
-} from "./main-tab-metadata";
+import { checkpointPublicationGuard } from "./main-tab-metadata";
 import { createGuardedMixedMainTabCheckpoint } from "./main-tab-mixed-checkpoint";
-import { mixedRecoveryRecord } from "./main-tab-recovery-record";
+import {
+  mixedRecoveryRecord,
+  type RecoveryReceipt,
+} from "./main-tab-recovery-record";
 
 type Dependencies = Parameters<
   typeof createGuardedMixedMainTabCheckpoint
@@ -168,7 +168,11 @@ export function createRoutedMainTabCheckpoint(
           if (!standalone && !mixedActive && initial?.status !== "valid")
             return directory.write(input, proof);
           const first = await mixed.write(input, proof, undefined, {
-            requireOwned: !standalone && mixedActive,
+            // The renderer may have received the recovered tab even when
+            // finish(true) never arrives. Protect it from the grant onward.
+            requireOwned:
+              mixedActive ||
+              captured.bindings.some((binding) => binding?.recoveredStandalone),
             initial: initial?.status === "valid" ? initial : undefined,
           });
           mixedActive ||= first.status === "committed" && mixed.hasOwnership();
@@ -186,7 +190,7 @@ export function createRoutedMainTabCheckpoint(
       );
     },
     claim(
-      receipt: MainTabMetadataObservation,
+      receipt: RecoveryReceipt,
       current: () => boolean,
       sources?: readonly MainTabSourceInput[]
     ) {
@@ -198,12 +202,13 @@ export function createRoutedMainTabCheckpoint(
           if (authoritative) {
             if (
               !sources ||
-              !(await mixed.claimDirectory(authoritative, sources, check))
+              !(await mixed.claimDelivered(authoritative, sources, check))
             )
               return false;
             mixedActive = true;
             return true;
           }
+          if (receipt.status === "mixed-delivery") return false;
           const missing = checkpointPublicationGuard(
             undefined,
             resolve(dataDir, "main-tab-session-mixed-checkpoint.json"),

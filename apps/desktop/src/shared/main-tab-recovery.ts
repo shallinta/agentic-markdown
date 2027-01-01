@@ -12,6 +12,7 @@ export type MainTabRecoveryRequest = {
   protocolVersion: 1;
   requestId: string;
 } & (
+  | { op: "open-standalone" }
   | { op: "open"; root: string; generation: number; expectedRootId: string }
   | {
       op: "open-multi";
@@ -44,7 +45,7 @@ export type MainTabRecoveryResponse = {
       pinned: boolean;
       viewport?: MainTabCheckpointViewport;
     }
-  | { status: "finished" | "rejected" | "unknown" }
+  | { status: "finished" | "cancelled" | "rejected" | "unknown" }
 );
 const object = (v: unknown): v is Record<string, unknown> =>
   !!v && typeof v === "object" && !Array.isArray(v);
@@ -59,6 +60,8 @@ export function validMainTabRecoveryRequest(
     v.requestId.length > 80
   )
     return false;
+  if (v.op === "open-standalone")
+    return Object.keys(v).sort().join() === "op,protocolVersion,requestId";
   if (v.op === "open-multi") {
     if (
       Object.keys(v).sort().join() !== "op,protocolVersion,requestId,roots" ||
@@ -112,7 +115,8 @@ export function validMainTabRecoveryRequest(
 }
 export function validMainTabRecoveryResponse(
   v: unknown,
-  requestId: string
+  requestId: string,
+  standalone = false
 ): v is MainTabRecoveryResponse {
   if (!object(v) || v.protocolVersion !== 1 || v.requestId !== requestId)
     return false;
@@ -143,12 +147,16 @@ export function validMainTabRecoveryResponse(
           Number(v.index) >= 0 &&
           Number(v.index) < MAIN_TAB_METADATA_MAX_TABS)) &&
       isDocumentSnapshot(v.snapshot) &&
-      v.snapshot.explicitStandalone === false &&
+      v.snapshot.explicitStandalone === standalone &&
+      (!standalone || v.status === "ready") &&
       (v.mode === "editing" || v.mode === "source") &&
       typeof v.pinned === "boolean"
     );
   return (
     Object.keys(v).sort().join() === "protocolVersion,requestId,status" &&
-    ["finished", "rejected", "unknown"].includes(String(v.status))
+    (v.status === "finished" ||
+      v.status === "rejected" ||
+      v.status === "unknown" ||
+      (standalone && v.status === "cancelled"))
   );
 }

@@ -25,6 +25,7 @@ export function canClearPendingWorkspaceRoots(state: WorkspaceRootRosterState) {
 export function PendingWorkspaceRoots({
   state,
   showSessionHint,
+  restoreStandalone,
   disabled,
   canReselect,
   reselect,
@@ -33,6 +34,7 @@ export function PendingWorkspaceRoots({
 }: {
   state: WorkspaceRootRosterState;
   showSessionHint?: boolean;
+  restoreStandalone?: () => void;
   disabled: boolean;
   canReselect: boolean;
   reselect: (id: string) => void;
@@ -50,12 +52,21 @@ export function PendingWorkspaceRoots({
       className="flex shrink-0 flex-col gap-2"
     >
       <h2 className="text-sm font-medium">{title}</h2>
-      {hint && (
+      {hint && (hint.rootCount === 0 && hint.standaloneCount === 1 && restoreStandalone ? (
+        <div className="flex flex-wrap items-center gap-2">
+          <p className="text-muted-foreground text-sm">
+            上次打开了一个独立文件。请重新选择原文件，恢复标签和阅读位置。
+          </p>
+          <button type="button" className={buttonClass} disabled={actionsDisabled} onClick={restoreStandalone}>
+            重新选择并恢复标签
+          </button>
+        </div>
+      ) : (
         <p role="status" className="text-muted-foreground text-sm">
           {hint.rootCount > 0 && `会话中的目录已重新选择 ${hint.rootCount - hint.pendingRootIds.length}/${hint.rootCount}。`}
           {`会话中有 ${hint.standaloneCount} 个独立文件，请使用「打开文件」逐个打开。`}
         </p>
-      )}
+      ))}
       {state.failure && (
         <div className="flex flex-wrap items-center gap-2 text-sm">
           <p role="status">

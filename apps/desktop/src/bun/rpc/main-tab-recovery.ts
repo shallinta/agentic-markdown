@@ -9,7 +9,8 @@ import type {
   createMainTabMultiRootRecoveryReader,
   MainTabGroupRecoveryResult,
 } from "../session/main-tab-group-recovery";
-import type { MainTabMetadataObservation } from "../session/main-tab-metadata";
+import type { createIndependentTabReader } from "../session/main-tab-independent-reader";
+import type { RecoveryReceipt } from "../session/main-tab-recovery-record";
 import type {
   createSingleMainTabRecoveryReader,
   SingleMainTabRecoveryResult,
@@ -19,19 +20,21 @@ type MultiReader = ReturnType<typeof createMainTabMultiRootRecoveryReader>;
 type GroupReader = ReturnType<typeof createMainTabGroupRecoveryReader>;
 type Group = Extract<MainTabGroupRecoveryResult, { status: "ready" }>;
 type Reader = ReturnType<typeof createSingleMainTabRecoveryReader>;
+type IndependentReader = ReturnType<typeof createIndependentTabReader>;
+type Independent = Awaited<ReturnType<IndependentReader["read"]>>;
 type Ready = Extract<SingleMainTabRecoveryResult, { status: "ready" }>;
 interface Slot {
   id: string;
   epoch: number;
   cancelled: boolean;
   openAbort: AbortController;
-  result?: Ready | Group;
+  result?: Ready | Group | Extract<Independent, { status: "ready" }>;
   delivered?: number;
   itemPending?: boolean;
   quarantined?: boolean;
   adopted?: boolean;
   claim?: (
-    receipt: MainTabMetadataObservation,
+    receipt: RecoveryReceipt,
     current: () => boolean,
     sources?: readonly MainTabSourceInput[]
   ) => Promise<boolean>;
@@ -45,13 +48,15 @@ export function createMainTabRecoveryRPC(
   isPackagedMain: () => boolean,
   createReader: () => Reader,
   prepareClaim?: () => (
-    receipt: MainTabMetadataObservation,
+    receipt: RecoveryReceipt,
     current: () => boolean,
     sources?: readonly MainTabSourceInput[]
   ) => Promise<boolean>,
   createGroupReader?: () => GroupReader,
-  createMultiReader?: () => MultiReader
+  createMultiReader?: () => MultiReader,
+  createIndependentReader?: () => IndependentReader
 ) {
+  let independentReader: IndependentReader | undefined;
   let groupReader: GroupReader | undefined;
   let multiReader: MultiReader | undefined;
   let reader: Reader | undefined, slot: Slot | undefined;
@@ -68,7 +73,7 @@ export function createMainTabRecoveryRPC(
     | undefined;
   const response = (
     requestId: string,
-    status: "finished" | "rejected" | "unknown"
+    status: "finished" | "cancelled" | "rejected" | "unknown"
   ): MainTabRecoveryResponse => ({ protocolVersion: 1, requestId, status });
   const available = () =>
     enabled && !closed && ready && !suspensions && isPackagedMain();
@@ -107,6 +112,9 @@ export function createMainTabRecoveryRPC(
     const oldMulti = multiReader;
     multiReader = undefined;
     void oldMulti?.close().catch(() => undefined);
+    const oldIndependent = independentReader;
+    independentReader = undefined;
+    void oldIndependent?.close().catch(() => undefined);
     last = undefined;
     seen.clear();
     clean.clear();
@@ -304,8 +312,13 @@ export function createMainTabRecoveryRPC(
             !target.cancelled &&
             target.epoch === epoch &&
             available();
-          let result: SingleMainTabRecoveryResult | MainTabGroupRecoveryResult;
-          if (input.op === "open-multi") {
+          let result: SingleMainTabRecoveryResult | MainTabGroupRecoveryResult | Independent;
+          if (input.op === "open-standalone") {
+            if (!createIndependentReader) return response(requestId, "rejected");
+            independentReader ??= createIndependentReader();
+            result = await independentReader.read(current, target.openAbort.signal);
+            if (result.status === "cancelled") return response(requestId, "cancelled");
+          } else if (input.op === "open-multi") {
             if (!createMultiReader) return response(requestId, "rejected");
             multiReader ??= createMultiReader();
             result = await multiReader.read(input, current, target.openAbort.signal);

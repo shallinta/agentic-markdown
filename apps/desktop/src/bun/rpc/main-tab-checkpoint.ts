@@ -5,14 +5,15 @@ import {
   type MainTabSourceInput,
 } from "../../shared/main-tab-checkpoint";
 import type { createGuardedMainTabCheckpoint } from "../session/main-tab-checkpoint";
-import type { MainTabMetadataObservation } from "../session/main-tab-metadata";
+import type { RecoveryReceipt } from "../session/main-tab-recovery-record";
+import type { createRoutedMainTabCheckpoint } from "../session/main-tab-routed-checkpoint";
 
 type Writer = Pick<
   ReturnType<typeof createGuardedMainTabCheckpoint>,
   "write" | "clear" | "close"
 > &
   Partial<
-    Pick<ReturnType<typeof createGuardedMainTabCheckpoint>, "claim" | "prune">
+    Pick<ReturnType<typeof createRoutedMainTabCheckpoint>, "claim" | "prune">
   >;
 /** One ordinary packaged main-window lifecycle. No startup or exit writes. */
 export function createMainTabCheckpointRPC(
@@ -66,7 +67,7 @@ export function createMainTabCheckpointRPC(
     prepareClaim() {
       const ticket = generation;
       return async (
-        receipt: MainTabMetadataObservation,
+        receipt: RecoveryReceipt,
         callerCurrent: () => boolean = () => true,
         sources?: readonly MainTabSourceInput[]
       ) => {

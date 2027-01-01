@@ -34,6 +34,7 @@ import { createContentSearchRPC } from "../rpc/content-search";
 import { createMainTabCheckpointRPC } from "../rpc/main-tab-checkpoint";
 import { createMainTabRecoveryRPC } from "../rpc/main-tab-recovery";
 import { createMainTabGroupRecoveryReader, createMainTabMultiRootRecoveryReader } from "../session/main-tab-group-recovery";
+import { createIndependentTabReader } from "../session/main-tab-independent-reader";
 import { createRoutedMainTabCheckpoint } from "../session/main-tab-routed-checkpoint";
 import { createSingleMainTabRecoveryReader } from "../session/main-tab-single-recovery";
 import { UpdaterService } from "../updates";
@@ -139,7 +140,8 @@ export async function startDesktopApp(): Promise<DesktopAppRuntime> {
     () => createSingleMainTabRecoveryReader(getSettingsDir(), {workspace,roster:rootRoster,documents}),
     () => mainTabCheckpoint.prepareClaim(),
     () => createMainTabGroupRecoveryReader(getSettingsDir(), {workspace,roster:rootRoster,documents}),
-    () => createMainTabMultiRootRecoveryReader(getSettingsDir(), {workspace,roster:rootRoster,documents})
+    () => createMainTabMultiRootRecoveryReader(getSettingsDir(), {workspace,roster:rootRoster,documents}),
+    () => createIndependentTabReader(getSettingsDir(), {workspace,roster:rootRoster,documents})
   );
   const expansion = createExpansionService({
     workspace,

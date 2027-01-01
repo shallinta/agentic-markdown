@@ -81,3 +81,36 @@ test("transient I/O warning offers a manual refresh", () => {
   expect(html).toContain("重新读取记录");
   expect(html).not.toContain(' disabled=""');
 });
+
+test("restore requires an eligible empty window and exactly one independent file", () => {
+  const render = (
+    rootCount = 0,
+    standaloneCount = 1,
+    showSessionHint = true,
+    disabled = false
+  ) =>
+    renderToStaticMarkup(
+      <PendingWorkspaceRoots
+        state={{
+          pending: [],
+          readOnly: false,
+          busy: false,
+          sessionHint: { rootCount, standaloneCount, pendingRootIds: [] },
+        }}
+        showSessionHint={showSessionHint}
+        disabled={disabled}
+        canReselect
+        restoreStandalone={() => undefined}
+        reselect={() => undefined}
+        remove={() => undefined}
+        refresh={() => undefined}
+      />
+    );
+  const label = "重新选择并恢复标签";
+  expect(render()).toContain(label);
+  expect(render(0, 1, true, true)).toContain('disabled=""');
+  expect(render(0, 1, false)).toBe("");
+  expect(render(0, 2)).not.toContain(label);
+  expect(render(1, 1)).not.toContain(label);
+  expect(render(1, 1)).toContain("逐个打开");
+});

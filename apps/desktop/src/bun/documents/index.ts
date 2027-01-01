@@ -51,6 +51,7 @@ interface Identity {
 }
 interface Grant extends SingleFileAuthorization {
   explicitStandalone?: boolean;
+  recoveredStandalone?: true;
   searchPrepared?: boolean;
   handle: string;
   path: string;
@@ -91,6 +92,7 @@ export interface FolderMutationLease {
   release(): void;
 }
 interface ContentSearchBinding {
+  recoveredStandalone?: true;
   handle: string;
   path: string;
   fingerprint: string;
@@ -1126,7 +1128,7 @@ export function createDocumentService({
               handle: randomUUID(),
               identityKey: `${authorization.path}:${authorization.fingerprint}`,
               explicitStandalone: true,
-              ...(recovery ? { searchPrepared: true } : {}),
+              ...(recovery ? { searchPrepared: true, recoveredStandalone: true } : {}),
               assetEpoch: randomUUID(),
             };
             checkTask(task, generation);
@@ -1304,6 +1306,7 @@ export function createDocumentService({
         if (grant && path !== undefined && fingerprint !== undefined && identity && !isUncertain) {
           binding = {
             handle, path, fingerprint, ...identity, scope,
+            ...(grant.recoveredStandalone ? { recoveredStandalone: true } : {}),
             async verify(check) {
               check();
               const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);

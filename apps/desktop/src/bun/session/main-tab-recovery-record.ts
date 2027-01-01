@@ -19,12 +19,38 @@ type Identity = Pick<
   "handle" | "documentId" | "revision" | "hash"
 >;
 const deliveries = new WeakMap<object, Identity[]>();
+export type RecoveryReceipt =
+  MainTabMetadataObservation | { status: "mixed-delivery" };
+
+/** The RPC never serializes this receipt. Only the grants actually handed
+ * to this window may subsequently take ownership of the saved session. */
+export function deliveredMixedRecord(
+  record: MixedObservation,
+  snapshots: readonly Identity[]
+) {
+  const receipt = { status: "mixed-delivery" } as const;
+  records.set(receipt, record);
+  rememberDelivery(receipt, snapshots);
+  return receipt;
+}
+function rememberDelivery(receipt: object, snapshots: readonly Identity[]) {
+  deliveries.set(
+    receipt,
+    snapshots.map(({ handle, documentId, revision, hash }) => ({
+      handle,
+      documentId,
+      revision,
+      hash,
+    }))
+  );
+}
 export function mixedRecoveryRecord(
-  observation: MainTabMetadataObservation,
+  observation: RecoveryReceipt,
   sources?: readonly MainTabSourceInput[]
 ) {
   const record = records.get(observation);
-  if (!record) return;
+  if (!record)
+    return observation.status === "mixed-delivery" ? false : undefined;
   const expected = deliveries.get(observation);
   if (
     !expected ||
@@ -55,15 +81,7 @@ export function createDirectoryRecoveryStore(directory: string) {
       snapshots: readonly Identity[]
     ) {
       if (records.has(observation) && !deliveries.has(observation))
-        deliveries.set(
-          observation,
-          snapshots.map(({ handle, documentId, revision, hash }) => ({
-            handle,
-            documentId,
-            revision,
-            hash,
-          }))
-        );
+        rememberDelivery(observation, snapshots);
       return observation;
     },
     async readObserved(): Promise<MainTabMetadataObservation> {

@@ -1,0 +1,87 @@
+{
+  "version": "0.1.0-alpha.404",
+  "hash": "31s3dtbm383uq",
+  "treeLimit": 1048576,
+  "totalLimit": 26214400,
+  "gap": 16384,
+  "baseline": {
+    "tree": 1022496,
+    "index": 119496,
+    "total": 1141992
+  },
+  "wave": [0, 1, 0, -1, 1, 0, -1, 1, -16383, -16384, -16384, 0, 1],
+  "tree": {
+    "single": {
+      "trace": "1011011011110",
+      "pauses": 4,
+      "rebuilds": 3,
+      "foregroundRebuilds": 0
+    },
+    "hysteresis": {
+      "trace": "1000000001110",
+      "pauses": 2,
+      "rebuilds": 1,
+      "foregroundRebuilds": 0
+    },
+    "demand": {
+      "trace": "1000000000000",
+      "pauses": 1,
+      "rebuilds": 0,
+      "foregroundRebuilds": 0
+    }
+  },
+  "total": {
+    "single": {
+      "trace": "1011011011110",
+      "pauses": 4,
+      "rebuilds": 3,
+      "foregroundRebuilds": 0
+    },
+    "hysteresis": {
+      "trace": "1000000001110",
+      "pauses": 2,
+      "rebuilds": 1,
+      "foregroundRebuilds": 0
+    },
+    "demand": {
+      "trace": "1000000000000",
+      "pauses": 1,
+      "rebuilds": 0,
+      "foregroundRebuilds": 0
+    }
+  },
+  "both": {
+    "trace": "000110110111",
+    "pauses": 3,
+    "rebuilds": 3,
+    "foregroundRebuilds": 2
+  },
+  "crossing": {
+    "hysteresis": {
+      "trace": "01010111",
+      "pauses": 3,
+      "rebuilds": 3,
+      "foregroundRebuilds": 0
+    },
+    "demand": {
+      "trace": "00000011",
+      "pauses": 1,
+      "rebuilds": 1,
+      "foregroundRebuilds": 1
+    }
+  },
+  "refocus": {
+    "hysteresis": {
+      "trace": "01111",
+      "pauses": 1,
+      "rebuilds": 1,
+      "foregroundRebuilds": 0
+    },
+    "demand": {
+      "trace": "00111",
+      "pauses": 1,
+      "rebuilds": 1,
+      "foregroundRebuilds": 1
+    }
+  }
+}

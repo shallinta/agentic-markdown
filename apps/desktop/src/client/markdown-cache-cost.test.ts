@@ -5,6 +5,7 @@ import { NodeType, Tree, TreeBuffer, NodeSet } from "@lezer/common";
 import { BomAwareParser } from "./bom-aware-parser";
 import {
   estimateMarkdownTreeCost,
+  estimateMarkdownTreesCost,
   MARKDOWN_ACTIVE_TREE_BUDGET,
 } from "./markdown-cache-cost";
 import { documentMarkdownParser } from "./markdown-grammar";
@@ -21,6 +22,30 @@ test("cost counts shared child and backing store once, with estimated object cos
   expect(cost.accountedBytes).toBe(
     cost.bufferBytes + cost.estimatedObjectBytes
   );
+});
+
+test("multiple roots share nodes and backing stores but not independent copies", () => {
+  const buffer = new Uint16Array([0, 0, 1, 4]);
+  const set = new NodeSet([NodeType.none]);
+  const shared = new Tree(
+    NodeType.none,
+    [new TreeBuffer(buffer, 1, set)],
+    [0],
+    1
+  );
+  const root = (data: Uint16Array) =>
+    new Tree(NodeType.none, [shared, new TreeBuffer(data, 1, set)], [0, 1], 2);
+  const a = root(buffer.subarray(0));
+  const b = root(buffer.slice());
+  const cost = estimateMarkdownTreesCost([a, b, a, shared]);
+  expect(cost.bufferBytes).toBe(16);
+  expect(cost.estimatedObjectBytes).toBe(2 * 144 + 128 + 3 * 128);
+  expect(cost.accountedBytes).toBe(816);
+  expect(estimateMarkdownTreesCost([shared, b, a])).toEqual(cost);
+  expect(estimateMarkdownTreesCost([a, a])).toEqual(
+    estimateMarkdownTreeCost(a)
+  );
+  expect(estimateMarkdownTreesCost([]).accountedBytes).toBe(0);
 });
 
 test("dense trees can exceed soft budget without losing syntax or pretending a hard cap", () => {

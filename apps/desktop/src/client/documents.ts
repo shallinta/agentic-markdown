@@ -57,6 +57,7 @@ import {
   sourceWrappingEffect,
 } from "./editor-mode";
 import type { HeadingAction } from "./heading-folding";
+import { measureMarkdownTrees } from "./markdown-tree-inventory";
 import { createRawEditorState, editorOffset, rawText, sourceSearchPresentation } from "./raw-buffer";
 import { incrementalSave } from "./save-channel";
 import { createSearchStore } from "./source-search-store";
@@ -2985,6 +2986,7 @@ export function createDocumentController(
       publish({ ...state });
     },
     getEditor: (documentId: string) => editors.get(documentId),
+    measureMarkdownTrees: () => measureMarkdownTrees(editors.values()),
     // Only a mounted split view may retain its parser and image widgets across focus changes.
     registerVisibleImageView: (id: string) => {
       const incarnation = editors.get(id)?.state.field(editorFaultSession);

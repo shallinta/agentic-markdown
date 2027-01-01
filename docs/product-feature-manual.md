@@ -22,6 +22,8 @@
 
 [长文切换](iterations/F-039m-async-tree-ownership.md)（普通窗口 alpha.393 已代验）。在长文末尾输入内容，切到含超长行的文档再回来，仍能看到文末的修改。按 ⌘Z 可以撤销刚才的输入。
 
+[多文档内存计量](iterations/F-039q-shared-tree-accounting.md)（alpha.399）。内部诊断会对共用的语法树去重，无需额外设置。普通窗口已复验切换后草稿保留和一次撤销。本轮未调整缓存上限或自动关闭标签。
+
 [长文移区](iterations/F-039n-reuse-ready-long-document-tree.md)（实验窗口 alpha.395 已代验）。在副区编辑长文，移回主区后仍可撤销。移区前已折叠的章节会保持折叠，点击「展开标题章节」可继续查看。
 
 [长文语法刷新](iterations/F-039o-remount-parser-wakeup.md)（alpha.397）。长文刚打开就切走再回来，后台解析完成后会自动显示语法样式。慢回复用模拟场景验证，普通窗口已验证切换和撤销。

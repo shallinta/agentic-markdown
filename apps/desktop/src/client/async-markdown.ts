@@ -184,6 +184,10 @@ export class MarkdownParseSession {
       until: subscribe ? request.promise : undefined,
     };
   }
+  /** Only the strongly held result. Observing it must not enqueue a parse. */
+  get retainedTree() {
+    return this.latest?.tree;
+  }
   snapshot() {
     const cost = this.latest?.cost;
     const accountedBytes = cost?.accountedBytes ?? 0;

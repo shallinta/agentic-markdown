@@ -14,6 +14,13 @@ export const MARKDOWN_DERIVED_TOTAL_BUDGET = MARKDOWN_ACTIVE_TREE_BUDGET;
  * The same tree or backing buffer is counted once even when referenced twice.
  */
 export function estimateMarkdownTreeCost(tree: Tree): MarkdownTreeCost {
+  return estimateMarkdownTreesCost([tree]);
+}
+
+/** Share one identity ledger across roots, discarded after each sample. */
+export function estimateMarkdownTreesCost(
+  trees: Iterable<Tree>
+): MarkdownTreeCost {
   const nodes = new Set<Tree | TreeBuffer>();
   const buffers = new Set<ArrayBufferLike>();
   let bufferBytes = 0,
@@ -36,7 +43,7 @@ export function estimateMarkdownTreeCost(tree: Tree): MarkdownTreeCost {
       for (const child of node.children) visit(child);
     }
   };
-  visit(tree);
+  for (const tree of trees) visit(tree);
   return {
     bufferBytes,
     estimatedObjectBytes,

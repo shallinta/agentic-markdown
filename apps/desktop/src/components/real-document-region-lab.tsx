@@ -15,6 +15,7 @@ import { createNativeDocumentTransport, readLocalImage } from "@/lib/native-docu
 import type { WorkspaceNode } from "@/shared/workspace";
 
 import { DocumentDiscardDialog } from "./document-discard-dialog";
+import { EditorCacheProbe } from "./editor-cache-probe";
 import { MainSideLayout } from "./main-side-layout";
 import { MemoryEditor } from "./memory-editor";
 import { WorkspaceTree } from "./workspace-tree";
@@ -139,6 +140,7 @@ function RealDocumentRegionViews() {
       const current = controller.getSnapshot().snapshot;
       if (current && liveSecondaryIds?.includes(current.documentId) && isDividerFocused())
         return closeSecondary(current.documentId, current.fileName, true);
+      setReceipt("");
       return controller.closeActive();
     },
     undoDocument: ({ documentId }) => { controller.runHistory("undo", documentId); },
@@ -596,12 +598,15 @@ function RealDocumentRegionViews() {
       <section className="space-y-2 px-4 pb-3 text-sm">
         <h1 className="text-lg font-semibold">真实文件移区实验</h1>
         <p>请只选择测试文件。保存会写入磁盘，本实验最多打开三篇 Markdown，副区最多两篇。⌘⇧M 切换活动文档模式。</p>
-        <div className="flex flex-wrap gap-2" role="group" aria-label="副区实验高度">
-          {heightPresets.map((height) => (
-            <button key={height} type="button" className={buttonClass} aria-pressed={allocation.totalHeight === height}
-              disabled={!liveAllocation || liveAllocation.ids.length > 0}
-              onClick={() => changeHeight(height)}>副区高度 {height}px</button>
-          ))}
+        <div className="flex flex-wrap gap-2">
+          <div className="flex flex-wrap gap-2" role="group" aria-label="副区实验高度">
+            {heightPresets.map((height) => (
+              <button key={height} type="button" className={buttonClass} aria-pressed={allocation.totalHeight === height}
+                disabled={!liveAllocation || liveAllocation.ids.length > 0}
+                onClick={() => changeHeight(height)}>副区高度 {height}px</button>
+            ))}
+          </div>
+          <EditorCacheProbe controller={controller} images={sharedImageBudget} buttonClass={buttonClass} />
         </div>
         <div className="flex flex-wrap gap-2">
           <button type="button" className={buttonClass} disabled={!isCommandEnabled("selectDocument")}

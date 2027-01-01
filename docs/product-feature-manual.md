@@ -80,6 +80,8 @@
 
 [逐行保留代码颜色](iterations/F-024h-dense-fence-lines.md)（F-024h，alpha.433，主窗实验，已代验）。设置 `AGENTIC_MARKDOWN_MAIN_PARSER_LAB=fence-lines`，单行超过 256 个标记时只跳过该行的颜色。同一围栏内其他行仍着色。点击「采样缓存」可查看跳过的行数。普通窗口保持关闭。
 
+[围栏语言识别](iterations/F-024i-fence-language-registry.md)（F-024i，alpha.434，主窗实验，已代验）。实验窗口中的 `js` 和 `javascript` 共用一份本地语言注册项，英文大小写均可，后面可用空格或制表符附加说明。未知语言保持原文。点击「采样缓存」可查看加载与复用次数。
+
 [围栏区间传输](iterations/F-024d-fence-span-transport.md)（F-024d，alpha.429，主窗实验，已代验）。在下方后台实验中点击「采样缓存」，查看本次校验通过的区间数组字节数。每个区间 6 字节，单视图最多 24,576 字节，不含消息头和运行时开销。切源码或滚离后重新采样，当前结果清空。普通窗口未启用着色。
 
 [围栏后台解析](iterations/F-024c-fence-worker.md)（F-024c，alpha.428，主窗实验，已代验）。用 `AGENTIC_MARKDOWN_MAIN_PARSER_LAB=fence-worker` 启动测试包，打开含 JavaScript 围栏的文档，停下滚动后点击「采样缓存」。除下方解析统计外，还能看到当前后台实例、在途、完成和失败的视图数，以及 Worker 内部解析用时。切走或修改后需重新采样。尚未在普通窗口着色。

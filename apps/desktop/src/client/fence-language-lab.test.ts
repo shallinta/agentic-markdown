@@ -187,6 +187,26 @@ test("short folds suppress demand even when visibleRanges do not change", () => 
   }
 });
 
+test("a late grammar can only serve the remaining alias, not a view now showing an unknown language", async () => {
+  const pending = Promise.withResolvers<typeof parser>();
+  const queue = controlled();
+  const lab = createFenceLanguageLab(() => pending.promise, queue.defer);
+  const unknown = editor("~~~javascriptx\nlet x = 1\n~~~");
+  const first = mount(lab, unknown);
+  expect(lab.read().loads).toBe(0);
+  first.change(editor("~~~JS\n21\n~~~").state);
+  const second = mount(lab, editor("~~~JaVaScRiPt title\n123\n~~~"));
+  first.change(editor("~~~javascriptx\nlet x = 1\n~~~").state);
+  pending.resolve(parser);
+  await pending.promise;
+  expect(lab.read()).toEqual({ active: 1, loads: 1, hits: 1, status: "可用" });
+  expect(queue.tasks.length).toBe(1);
+  queue.tasks.shift()!();
+  expect(lab.parsed()).toMatchObject({ blocks: 1, units: 3 });
+  first.destroy();
+  second.destroy();
+});
+
 test("one in-flight load per window, no stale consumer after teardown", async () => {
   const pending = Promise.withResolvers<typeof parser>();
   const lab = createFenceLanguageLab(() => pending.promise);

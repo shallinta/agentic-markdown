@@ -1,8 +1,5 @@
 import {
   foldedRanges,
-  LanguageDescription,
-  LanguageSupport,
-  LRLanguage,
   syntaxTree,
   syntaxTreeAvailable,
 } from "@codemirror/language";
@@ -18,17 +15,19 @@ import { editorFaultSession } from "./editor-fault";
 import { getEditorMode, isSafeSource } from "./editor-mode-state";
 import { boundedFenceRows, fenceColors } from "./fence-colors";
 import {
+  createFenceLanguageRegistry,
+  FENCE_INFO_PREFIX,
+  fenceLanguageId,
+  type FenceLoader,
+} from "./fence-language-registry";
+import {
   empty,
   FENCE_LIMIT,
   measure,
-  type Grammar,
   type Measurement,
 } from "./fence-measurement";
 import type { FenceRows } from "./fence-spans";
-import {
-  createFenceWorkerClient,
-  type FenceWorker,
-} from "./fence-worker-client";
+import { createFenceWorkerClient } from "./fence-worker-client";
 
 type VisibleEditor = Pick<EditorView, "state" | "visibleRanges">;
 const containers = new Set([
@@ -80,9 +79,9 @@ function scanVisible({ state, visibleRanges }: VisibleEditor, bodies?: Body[]) {
         // Examine the original info token, never a sanitized display label.
         const prefix = state.sliceDoc(
           info.from,
-          Math.min(info.from + 11, info.to)
+          Math.min(info.from + FENCE_INFO_PREFIX, info.to)
         );
-        if (!/^(js|javascript)(?:[ \t]|$)/i.test(prefix)) return;
+        if (fenceLanguageId(prefix) !== "javascript") return;
         // CM can include short replacements in visibleRanges. A code or
         // ancestor heading fold hides the whole body, even on a full viewport.
         let hidden = false;
@@ -138,25 +137,6 @@ export function needsJavaScript(view: VisibleEditor) {
   return scanVisible(view);
 }
 
-function javascriptLoader() {
-  const description = LanguageDescription.of({
-    name: "JavaScript",
-    alias: ["js"],
-    async load() {
-      const { parser } = await import("@lezer/javascript");
-      return new LanguageSupport(LRLanguage.define({ parser }));
-    },
-  });
-  return async () => (await description.load()).language.parser;
-}
-
-type Engine = Grammar | (() => FenceWorker);
-export async function loadFenceWorker() {
-  const { default: LocalWorker } =
-    await import("./fence-parser.worker?worker&inline");
-  return () => new LocalWorker();
-}
-
 function schedule(run: () => void) {
   const timer = setTimeout(run, 60);
   return () => clearTimeout(timer);
@@ -169,7 +149,7 @@ interface Redraw {
 }
 
 export function createFenceLanguageLab(
-  load: () => Promise<Engine> = javascriptLoader(),
+  load: "direct" | "worker" | FenceLoader = "direct",
   defer = schedule,
   color: boolean | "reuse" | "bounded" | "lines" = false
 ) {
@@ -185,26 +165,9 @@ export function createFenceLanguageLab(
     edit?: Redraw;
     client?: ReturnType<typeof createFenceWorkerClient>;
   }>();
-  let parser: Engine | undefined;
-  let loads = 0;
-  let hits = 0;
-  let status: "空闲" | "加载中" | "可用" | "失败" = "空闲";
-  async function acquire() {
-    if (status === "可用" || status === "加载中") {
-      hits++;
-      return;
-    }
-    status = "加载中";
-    loads++;
-    try {
-      parser = await load();
-    } catch {
-      status = "失败";
-      return;
-    }
-    status = "可用";
+  const registry = createFenceLanguageRegistry(load, () => {
     for (const slot of active) slot.queue();
-  }
+  });
   const plugin = ViewPlugin.define(
     (view) => {
       let generation = 0;
@@ -232,6 +195,7 @@ export function createFenceLanguageLab(
         queue() {
           const current = generation;
           cancel = defer(() => {
+            const parser = registry.engine("javascript");
             if (current !== generation || !parser) return;
             cancel = undefined;
             const bodies: Body[] = [];
@@ -309,9 +273,9 @@ export function createFenceLanguageLab(
         }
         if (!active.has(slot)) {
           active.add(slot);
-          void acquire();
+          void registry.acquire("javascript");
         }
-        if (parser) slot.queue();
+        if (registry.engine("javascript")) slot.queue();
       }
       request(needsJavaScript(view));
       return {
@@ -379,14 +343,17 @@ export function createFenceLanguageLab(
   );
   return {
     plugin,
-    read: () => ({
-      active: active.size,
-      loads,
-      hits,
-      status: active.size ? status : "无需求",
-    }),
+    read() {
+      const { loads, hits, status } = registry.read("javascript");
+      return {
+        active: active.size,
+        loads,
+        hits,
+        status: active.size ? status : "无需求",
+      };
+    },
     background() {
-      if (typeof parser !== "function") return undefined;
+      if (typeof registry.engine("javascript") !== "function") return undefined;
       const single =
         active.size === 1 ? active.values().next().value : undefined;
       const total = {

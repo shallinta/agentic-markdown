@@ -8,7 +8,7 @@ import type { EditorState } from "@codemirror/state";
 import { createMainImageSample } from "./editor-cache-snapshot";
 import { editorFaultSession, type EditorFaultSession } from "./editor-fault";
 import { fenceColorTheme } from "./fence-colors";
-import { createFenceLanguageLab, loadFenceWorker } from "./fence-language-lab";
+import { createFenceLanguageLab } from "./fence-language-lab";
 import { headingStructureState } from "./heading-structure";
 import { MARKDOWN_DERIVED_TOTAL_BUDGET } from "./markdown-cache-cost";
 import { createParserDecisions } from "./parser-retention-lab";
@@ -44,7 +44,7 @@ export function createMainParserLab(
     mode in colorModes ? colorModes[mode as keyof typeof colorModes] : false;
   const background = mode === "fence-worker" || !!color;
   const fences = createFenceLanguageLab(
-    background ? loadFenceWorker : undefined,
+    background ? "worker" : "direct",
     undefined,
     color
   );

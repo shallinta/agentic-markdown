@@ -38,7 +38,7 @@ test("only bounded nonempty local text batches are sent", () => {
   for (const invalid of [
     [],
     [""],
-    ["a".repeat(2049)],
+    ["a".repeat(4097)],
     Array<string>(5).fill("1"),
     ["1".repeat(2048), "2".repeat(2048), "3"],
   ]) {
@@ -48,6 +48,8 @@ test("only bounded nonempty local text batches are sent", () => {
     expect(client.read().state).toBe("失败");
   }
   expect(validTexts([null])).toBe(false);
+  expect(validTexts(["a".repeat(4096)])).toBe(true);
+  expect(validTexts(["a".repeat(2049), "b".repeat(2047)])).toBe(true);
   expect(validTexts(["1".repeat(2048), "2".repeat(2048)])).toBe(true);
   expect(stub.last).toBeUndefined();
   for (const languages of [

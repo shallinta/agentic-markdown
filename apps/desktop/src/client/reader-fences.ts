@@ -8,6 +8,7 @@ import {
   type FenceLanguage,
   type FenceRows,
 } from "./fence-protocol";
+import { fenceSelection } from "./fence-selection";
 import {
   isOwnedReadingCode,
   originalFenceText,
@@ -274,14 +275,14 @@ export function bindReaderFences(
     if (disposed) return;
     const turn = ++revision;
     const next: Candidate[] = [];
-    let remaining = FENCE_LIMIT.total;
+    const selection = fenceSelection(next);
     if (current())
       for (const item of [...visible].sort((a, b) => a.id - b.id)) {
-        if (!valid(item) || item.value.length > remaining) continue;
-        next.push(item);
-        remaining -= item.value.length;
-        if (next.length === FENCE_LIMIT.blocks || !remaining) break;
+        if (!valid(item)) continue;
+        selection.add(item, item.value.length);
+        if (selection.full()) break;
       }
+    selection.finish();
     const unchanged =
       batch.length === next.length &&
       next.every((item, i) => batch[i] === item);

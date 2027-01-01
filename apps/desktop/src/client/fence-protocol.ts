@@ -1,5 +1,10 @@
 // Shared wire format. Keep this module free of parser dependencies.
-export const FENCE_LIMIT = { blocks: 4, single: 2048, total: 4096 };
+export const FENCE_LIMIT = {
+  blocks: 4,
+  short: 2048,
+  single: 4096,
+  total: 4096,
+};
 export const empty = () => ({ blocks: 0, units: 0, spans: 0, failures: 0 });
 export type Measurement = ReturnType<typeof empty>;
 export const FENCE_DIALECTS = {

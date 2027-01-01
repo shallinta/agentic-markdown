@@ -1062,8 +1062,8 @@ test("ordinary highlighting loads only for visible eligible bodies and rejects l
     "    ~~~js\n    42\n    ~~~",
     "  ~~~js\n42\n    ~~~",
     "- ~~~js\n  42\n  ~~~",
-    "   " + fence("   " + "1".repeat(2046)),
-    fence("1".repeat(2049)),
+    "   " + fence("   " + "1".repeat(4094)),
+    fence("1".repeat(4097)),
   ])
     mount({ plugin }, editor(text)).destroy();
 
@@ -1469,6 +1469,58 @@ test("BOM is not indentation and a separator LF is not code", async () => {
   }
 });
 
+test("visible short bodies keep their slots and a whole longer fence can use the balance", async () => {
+  for (const [lengths, selected] of [
+    [[4096], [0]],
+    [
+      [2049, 2047],
+      [0, 1],
+    ],
+    [
+      [2049, 2048, 2048],
+      [1, 2],
+    ],
+    [[4096, 17], [1]],
+    [[17, 4096], [0]],
+    [
+      [3072, 1, 2049, 2, 2049],
+      [1, 2, 3],
+    ],
+    [
+      [2049, 1, 1, 1, 1],
+      [1, 2, 3, 4],
+    ],
+  ] as const) {
+    const values = lengths.map((length, i) => String(i + 1).padEnd(length));
+    const text = values.map(fence).join("\n\n");
+    const view = { ...editor(text), update: () => undefined };
+    expect(ensureSyntaxTree(view.state, text.length, 100)).not.toBeNull();
+    view.state = view.state.update({}).state;
+    const queue = controlled(),
+      replies: (() => void)[] = [],
+      sent: string[][] = [];
+    const [plugin] = createEditingFenceHighlighting(
+      workerLoader(replies, sent),
+      queue.defer
+    );
+    const mounted = mount({ plugin }, view);
+    queue.tasks.shift()!();
+    await Promise.resolve();
+    expect(sent).toEqual([selected.map((i) => values[i])]);
+    replies.shift()!();
+    expect(mounted.plugin.decorations.size).toBe(selected.length);
+    if (lengths[0] === 4096 && lengths.length > 1) {
+      mounted.visible(true);
+      queue.tasks.shift()!();
+      await Promise.resolve();
+      expect(sent[1]).toEqual([values[0]]);
+      replies.shift()!();
+      expect(mounted.plugin.decorations.iter().from).toBe(6);
+    }
+    mounted.destroy();
+  }
+});
+
 test("parse only unique visible whole bodies with separate block, total and count limits", async () => {
   const queue = controlled();
   const lab = createFenceLanguageLab(
@@ -1614,14 +1666,19 @@ test("indent edits invalidate pending colors and count literal whitespace toward
     workerLoader(replies, sent),
     queue.defer
   );
-  const code = "   " + " ".repeat(2043) + "42";
+  const code = "   " + " ".repeat(4091) + "42";
   const raw = "   " + fence(code);
+  const parsed = (state: ReturnType<typeof editor>["state"]) => {
+    expect(ensureSyntaxTree(state, state.doc.length, 100)).not.toBeNull();
+    return state.update({}).state;
+  };
   const view = {
     ...editor(raw),
     update(transactions: unknown[]) {
       expect(transactions).toEqual([]);
     },
   };
+  view.state = parsed(view.state);
   const instance = mount({ plugin }, view);
   queue.tasks.shift()!();
   await Promise.resolve();
@@ -1632,14 +1689,16 @@ test("indent edits invalidate pending colors and count literal whitespace toward
   replies.shift()!();
   expect(instance.plugin.decorations.size).toBe(0);
   expect(queue.tasks).toHaveLength(0);
-  instance.change(editor(raw).state);
+  instance.change(parsed(editor(raw).state));
   queue.tasks.shift()!();
   await Promise.resolve();
   replies.shift()!();
   expect(instance.plugin.decorations.iter().from).toBe(raw.indexOf("42"));
   instance.change(
-    view.state.update({ changes: { from: raw.indexOf("42"), insert: " " } })
-      .state
+    parsed(
+      view.state.update({ changes: { from: raw.indexOf("42"), insert: " " } })
+        .state
+    )
   );
   expect(instance.plugin.decorations.size).toBe(0);
   expect(queue.tasks).toHaveLength(0);

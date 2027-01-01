@@ -767,7 +767,7 @@ test("equal lengths cannot conceal changed document, body, dialect, order or sou
         change === "text"
           ? "22"
           : change === "budget"
-            ? "1".repeat(2049)
+            ? "1".repeat(4095)
             : "11",
         "11",
       ],

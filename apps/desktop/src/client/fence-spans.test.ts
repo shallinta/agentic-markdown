@@ -12,7 +12,7 @@ test("local offsets and style ids round-trip across the Worker boundary", async 
   );
   try {
     const texts = [
-      'const 标题 = "中文🙂"; // note',
+      'const 标题 = "中文🙂"; // note'.padEnd(3072) + "\nconst end = 42;",
       "class A { #a = 3; f() { return this.#a++ } }",
       "let obj = {a: true, b: /x/g}; label: for(;;) break label;",
       "`abc ${obj.a} ${new A().f()}`",

@@ -82,7 +82,7 @@ test("canonical root fences preserve BOM, emoji, line endings and require exact 
     " ~~~js\n 1\n " + "\x60".repeat(3),
     " ~~~js\n 1\n\t~~~",
     "> ~~~js\n> 1\n> ~~~",
-    fence("1".repeat(2049)),
+    fence("1".repeat(4097)),
     fence(""),
   ]) {
     expect(
@@ -402,6 +402,48 @@ test("reader leaves text and search unchanged, ignores dense lines and releases 
   ]);
   h.dispose();
   expect(h.state()).toEqual({ loads: 1, terminated: 1, disconnected: true });
+});
+
+test("folding a short neighbour admits the full long block and unfolding evicts it", async () => {
+  const long = "42".padEnd(4096);
+  const h = harness([long, "7"]);
+  h.see();
+  await Promise.resolve();
+  expect(h.requests).toEqual([["7"]]);
+  h.pending.shift()!();
+  h.samples[1].pre.hidden = true;
+  h.toggle();
+  await Promise.resolve();
+  expect(h.requests[1]).toEqual([long]);
+  h.pending.shift()!();
+  expect(h.ranges("value").map((r) => r.value)).toEqual(["42"]);
+  h.samples[1].pre.hidden = false;
+  h.toggle();
+  await Promise.resolve();
+  expect(h.requests[2]).toEqual(["7"]);
+  h.pending.shift()!();
+  expect(h.ranges("value").map((r) => r.value)).toEqual(["7"]);
+  h.dispose();
+});
+
+test("reader selects the shortest eligible long block without stealing short block slots", async () => {
+  const values = [
+    "1".padEnd(4096),
+    "2",
+    "3".padEnd(2049),
+    "4".padEnd(2046),
+    "5".padEnd(2049),
+  ];
+  const h = harness(values);
+  h.see();
+  await Promise.resolve();
+  expect(h.requests[0]).toEqual(values.slice(1, 4));
+  h.dispose();
+  const many = harness([values[2], "1", "2", "3", "4"]);
+  many.see();
+  await Promise.resolve();
+  expect(many.requests[0]).toEqual(["1", "2", "3", "4"]);
+  many.dispose();
 });
 
 test("visible work follows document order and budgets, fold and page teardown reject old replies", async () => {

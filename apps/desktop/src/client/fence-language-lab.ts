@@ -32,6 +32,7 @@ import {
   type FenceLanguage,
   type Measurement,
 } from "./fence-protocol";
+import { fenceSelection } from "./fence-selection";
 import { createFenceWorkerClient } from "./fence-worker-client";
 
 type VisibleEditor = Pick<EditorView, "state" | "visibleRanges">;
@@ -69,7 +70,7 @@ function scanVisible(
   const tree = syntaxTree(state);
   const folds = foldedRanges(state);
   let demand = false;
-  let remaining = FENCE_LIMIT.total;
+  const selection = bodies && fenceSelection(bodies);
   const complete = state
     .field(asyncMarkdownSession, false)
     ?.hasCompleteTree(state.doc, tree);
@@ -81,7 +82,7 @@ function scanVisible(
       enter(node) {
         if (
           (demand && !bodies) ||
-          bodies?.length === FENCE_LIMIT.blocks ||
+          selection?.full() ||
           node.to <= from ||
           node.from >= to
         )
@@ -119,7 +120,7 @@ function scanVisible(
         )
           return;
         demand = true;
-        if (!bodies) return;
+        if (!bodies || !selection) return;
         // A single continuous body maps to Markdown offsets without decoding
         // list indentation or removing quote marks. Never parse a partial block.
         const length = node.to - node.from;
@@ -129,7 +130,6 @@ function scanVisible(
         const allowedPrefix = lineStart === 0 ? /^\uFEFF? {0,3}$/ : /^ {1,3}$/;
         if (
           length > FENCE_LIMIT.single ||
-          length > remaining ||
           fence.parent?.name !== "Document" ||
           (prefixLength !== 0 &&
             (prefixLength > 4 ||
@@ -141,17 +141,12 @@ function scanVisible(
           bodies.some((body) => body.from === node.from)
         )
           return;
-        bodies.push({ from: node.from, to: node.to, language });
-        remaining -= length;
+        selection.add({ from: node.from, to: node.to, language }, length);
       },
     });
-    if (
-      (demand && !bodies) ||
-      bodies?.length === FENCE_LIMIT.blocks ||
-      !remaining
-    )
-      break;
+    if ((demand && !bodies) || selection?.full()) break;
   }
+  selection?.finish();
   return demand;
 }
 

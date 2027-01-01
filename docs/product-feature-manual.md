@@ -20,7 +20,7 @@
 
 切到另一篇再回来，原先折叠的标题仍可展开。即使中途切换过标签，撤销仍作用于当前文档的编辑记录。见 [F-039c 迭代](iterations/F-039c-inactive-cache-inventory.md)。
 
-[副区压缩与恢复](iterations/F-039l-visible-cache-inventory.md)（实验窗口 alpha.392 已代验）。把副区文档压到只剩标题栏，切换到主区再展开，草稿和未保存标记仍在。重新激活这篇文档后可以继续撤销。该实验窗口暂未接入标题折叠快捷键。
+[副区压缩与恢复](iterations/F-039l-visible-cache-inventory.md)（实验窗口 alpha.392 已代验）。把副区文档压到只剩标题栏，切换到主区再展开，草稿和未保存标记仍在。重新激活这篇文档后可以继续撤销。标题折叠快捷键从 [alpha.393](iterations/F-035q-real-region-fold-commands.md) 起可用。
 
 ## 多文档中的本地图片（F-039b、F-039d、F-039f、F-039g、F-039h、F-039i、F-039j、F-039k）
 
@@ -275,6 +275,8 @@ alpha.320 隔离副区可拖动文件名在副区内排序；聚焦标题后也�
 alpha.321 隔离窗口可把副区文件名拖到主区正文，原文档成为主区活动标签，保留模式、草稿和选区。最后一篇移回后副区收起。见[F-035o 迭代](iterations/F-035o-secondary-title-drop-to-main.md)。
 
 alpha.322 隔离窗口可把主区标签拖入已展开的副区，文档追加到底部并成为活动文档。空间不足时会提示，松开后保留原布局；收起时不能拖入。见[F-035p 迭代](iterations/F-035p-main-tab-drop-to-expanded-secondary.md)。
+
+alpha.393 隔离窗口已支持折叠。激活文档后，在编辑或源码模式下按 ⌘⌥F 可折叠或展开当前标题章节。用行左侧的按钮折叠代码围栏，编辑模式还可折叠 YAML 元数据。点击折叠处即可展开。副区文档缩到只剩标题栏再恢复时，原有折叠和草稿仍保留。见 [F-035q 迭代](iterations/F-035q-real-region-fold-commands.md)。
 
 ## 崩溃草稿恢复（F-066）
 

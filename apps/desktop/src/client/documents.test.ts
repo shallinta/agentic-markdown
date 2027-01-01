@@ -3541,6 +3541,50 @@ test("fold command ownership routes explicit kinds and preserves readonly mode r
   c.dispose();
 });
 
+test("collapsing the active split view never redirects folds to another mounted editor", async () => {
+  const { controller: ordinary, transport, value: main } = setup();
+  const c = createDocumentController(transport, undefined, undefined, undefined, { activeDocumentInputOnly: true });
+  const side = snapshot("# side\nbody");
+  const calls: string[] = [];
+  function mount(id: string, label: string) {
+    const view = c.registerVisibleImageView(id)!;
+    const release = c.registerEditorCommandTargets(id, {
+      folding: {
+        ready: () => true,
+        run: ({ kind }) => { calls.push(`${label}:${kind}`); return true; },
+      },
+    });
+    return () => { release(); view.release(); };
+  }
+  try {
+    await c.select();
+    const releaseMain = mount(main.documentId, "main");
+    transport.selectDocument = request => Promise.resolve(result(request, side));
+    await c.select();
+    const collapse = mount(side.documentId, "side");
+    expect(c.runEditorFold()).toBe(true);
+    collapse();
+    for (const kind of ["heading", "fencedCode", "frontmatter"] as const) {
+      expect(c.canRunEditorFold(kind)).toBe(false);
+      expect(c.runEditorFold({ kind })).toBe(false);
+    }
+    c.activateTab(main.documentId);
+    const releaseSide = mount(side.documentId, "remounted");
+    expect(c.runEditorFold({ kind: "frontmatter" })).toBe(true);
+    c.activateTab(side.documentId);
+    expect(c.toggleSourceMode()).toBe(true);
+    expect(c.runEditorFold({ kind: "frontmatter" })).toBe(false);
+    expect(c.runEditorFold({ kind: "fencedCode" })).toBe(true);
+    expect(c.runEditorFold()).toBe(true);
+    expect(calls).toEqual(["side:heading", "main:frontmatter", "remounted:fencedCode", "remounted:heading"]);
+    releaseSide();
+    releaseMain();
+  } finally {
+    c.dispose();
+    ordinary.dispose();
+  }
+});
+
 test("fold readiness cannot redirect an admitted command to another owner", async () => {
   const { controller: c, value } = setup();
   await c.select();

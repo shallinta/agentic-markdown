@@ -125,6 +125,9 @@ function RealDocumentRegionViews() {
   const canUseTree = () => !folders.getSnapshot().busy && controller.canSelectFolder() && !controller.isEditorInputBlocked();
   const canJoinFolder = () => !folders.getSnapshot().roots.length && canUseTree();
   const notifyCommands = useRegisterCommands({
+    toggleHeadingFold: (action) => { controller.runEditorFold(action); },
+    toggleCodeFold: (action) => { controller.runEditorFold({ ...action, kind: "fencedCode" }); },
+    toggleFrontmatterFold: (action) => { controller.runEditorFold({ ...action, kind: "frontmatter" }); },
     toggleSourceMode: () => { controller.toggleSourceMode(); },
     selectDocument: controller.select,
     selectFolder: () => controller.runWorkspaceAction(() => {
@@ -141,6 +144,9 @@ function RealDocumentRegionViews() {
     undoDocument: ({ documentId }) => { controller.runHistory("undo", documentId); },
     redoDocument: ({ documentId }) => { controller.runHistory("redo", documentId); },
   }, true, {
+    toggleHeadingFold: () => controller.canRunEditorFold(),
+    toggleCodeFold: () => controller.canRunEditorFold("fencedCode"),
+    toggleFrontmatterFold: () => controller.canRunEditorFold("frontmatter"),
     toggleSourceMode: () => controller.canToggleSourceMode() &&
       !isExternalTextTarget(document.activeElement) && !modalOpen(),
     selectDocument: canSelect,

@@ -956,6 +956,7 @@ export function createDocumentController(
   const listeners = new Set<() => void>();
   const recentTabListeners = new Set<() => void>();
   let recentTabIds: string[] = [];
+  const parserEstimates = retainInLab ? new WeakMap<object, number>() : undefined;
   let hasRetainedParser = false;
   let trimPending = false;
   let trimTimer: ReturnType<typeof setTimeout> | undefined;
@@ -983,7 +984,7 @@ export function createDocumentController(
     hasRetainedParser = trimLabParsers(
       editors, recentTabIds,
       (id, editor) => state.snapshot?.documentId === id || hasVisibleView(id, editor),
-      labBytes, id => setViewResources(id, "pause")
+      labBytes, id => setViewResources(id, "pause"), parserEstimates
     );
   }
   let recentTabSwitch: { order: readonly string[]; index: number; generation: number } | undefined;

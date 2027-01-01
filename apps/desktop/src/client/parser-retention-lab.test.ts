@@ -6,6 +6,7 @@ import type { EditorState } from "@codemirror/state";
 
 import { analyzeTextFidelity } from "../shared/text-fidelity";
 
+import { asyncMarkdownSession } from "./async-markdown";
 import { createDocumentController } from "./documents";
 import { createEditingImagePool } from "./editing-image-pool";
 import { editingImageField, editingImagesEffect } from "./editing-images";
@@ -19,7 +20,7 @@ import {
 import { summarizeImages } from "./image-summary";
 import { MARKDOWN_DERIVED_TOTAL_BUDGET as limit } from "./markdown-cache-cost";
 import { measureMarkdownTrees } from "./markdown-tree-inventory";
-import { parserCostChanged } from "./parser-retention-lab";
+import { parserCostChanged, trimLabParsers } from "./parser-retention-lab";
 import { createRawEditorState, rawText } from "./raw-buffer";
 
 const body = "# 标题\n\n中文 **粗体**\n\n# 末尾\n\n结束";
@@ -71,6 +72,81 @@ function index(s: EditorState) {
   while (!step.done) step = it.next();
   return headingStructureReady.of(step.value);
 }
+
+function retain(s: EditorState, bytes: number, memo: WeakMap<object, number>) {
+  return trimLabParsers(
+    new Map([["tab", { state: s }]]),
+    ["tab"],
+    () => false,
+    bytes,
+    () => undefined,
+    memo
+  );
+}
+
+test("estimates follow tree and index identity, not selection or editor state", () => {
+  const memo = new WeakMap<object, number>();
+  const original = createRawEditorState(body);
+  const tree = syntaxTree(original);
+  const bytes = cost(original);
+  expect(retain(original, bytes, memo)).toBe(true);
+  expect(memo.get(tree)).toBe(bytes);
+  const indexed = original.update({ effects: index(original) }).state;
+  const total = cost(indexed);
+  expect(total).toBeGreaterThan(bytes);
+  expect(retain(indexed, total - 1, memo)).toBe(false);
+  expect(memo.get(indexed.field(headingStructureState)!)).toBe(total);
+  const moved = indexed.update({ selection: { anchor: 2 } }).state;
+  expect(retain(moved, total, memo)).toBe(true);
+  const edited = moved.update({
+    changes: { from: 0, insert: "# 新增\n\n" },
+  }).state;
+  expect(syntaxTree(edited)).not.toBe(tree);
+  expect(retain(edited, cost(edited), memo)).toBe(true);
+  expect(memo.get(syntaxTree(edited))).toBe(cost(edited));
+  expect(memo.get(tree)).toBe(bytes);
+  reportEditorFault(original.field(editorFaultSession), "parser");
+  expect(retain(original, bytes, memo)).toBe(false);
+});
+
+test("an independently retained worker root bypasses the memo without poisoning it", () => {
+  const memo = new WeakMap<object, number>();
+  const s = createRawEditorState(body);
+  const bytes = cost(s);
+  const other = syntaxTree(createRawEditorState("# 独立结果"));
+  const session = s.field(asyncMarkdownSession);
+  let held: typeof other | undefined;
+  Object.defineProperty(session, "retainedTree", { get: () => held });
+  expect(retain(s, bytes, memo)).toBe(true);
+  held = other;
+  expect(cost(s)).toBeGreaterThan(bytes);
+  expect(retain(s, bytes, memo)).toBe(false);
+  expect(retain(s, cost(s), memo)).toBe(true);
+  expect(memo.get(syntaxTree(s))).toBe(bytes);
+  held = undefined;
+  expect(retain(s, bytes, memo)).toBe(true);
+});
+
+test("the same estimate is charged per tab and never fixes retention priority", () => {
+  const s = createRawEditorState(body);
+  const memo = new WeakMap<object, number>();
+  const entries = new Map(["a", "b", "c"].map((id) => [id, { state: s }]));
+  for (const order of [
+    ["b", "a"],
+    ["a", "b"],
+  ]) {
+    const paused: string[] = [];
+    trimLabParsers(
+      entries,
+      order,
+      (id) => id === "c",
+      cost(s) * 2,
+      (id) => paused.push(id),
+      memo
+    );
+    expect(paused).toEqual([order[1]]);
+  }
+});
 
 test("three round trips reuse all six trees and indexes only in the isolated controller", async () => {
   for (const budget of [undefined, limit]) {

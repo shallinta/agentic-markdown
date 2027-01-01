@@ -38,7 +38,14 @@ test("only exact raw alias tokens select a built-in language, with bounded looka
     expect(fenceLanguageId(info)).toBe("rust");
   for (const info of ["cpp", "C++", "c++ 示例", "CpP\t中文"])
     expect(fenceLanguageId(info)).toBe("cpp");
+  for (const info of ["c", "C", "c 示例", "C\t中文"])
+    expect(fenceLanguageId(info)).toBe("c");
   for (const info of [
+    "c11",
+    "c#",
+    "C/path",
+    "&#99;",
+    "c\u00a0title",
     "c++17",
     "cpp/path",
     "c&#43;&#43;",

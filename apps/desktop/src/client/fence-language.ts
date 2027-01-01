@@ -82,6 +82,7 @@ const languages = {
   java: { name: "Java", alias: [] },
   rust: { name: "Rust", alias: ["rs"] },
   cpp: { name: "C++", alias: ["cpp"] },
+  c: { name: "C", alias: [] },
 } satisfies Record<FenceLanguage, { name: string; alias: string[] }>;
 const aliases = new Map<string, FenceLanguage>();
 for (const id of Object.keys(languages) as FenceLanguage[]) {

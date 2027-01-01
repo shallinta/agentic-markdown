@@ -7,7 +7,7 @@ import { parser as python } from "@lezer/python";
 import { parser as yaml } from "@lezer/yaml";
 
 import { parseReadingMarkdown } from "./canonical-parser";
-import { cppGrammar } from "./cpp-grammar";
+import { cGrammar, cppGrammar } from "./cpp-grammar";
 import { fenceParser } from "./fence-grammar";
 import { fenceTokens } from "./fence-presentation";
 import { FENCE_LIMIT } from "./fence-protocol";
@@ -61,6 +61,7 @@ test("canonical root fences preserve BOM, emoji, line endings and require exact 
     ).toEqual({ value, language: "javascript" });
   }
   for (const source of [
+    "~~~&#99;\n1\n~~~",
     "~~~c&#43;&#43;\n1\n~~~",
     "~~~c\\+\\+\n1\n~~~",
     "~~~t&#115;\n1\n~~~",
@@ -285,6 +286,7 @@ function harness(
                       if (broken.has(texts[i])) throw new Error("parse");
                       if (languages[i] === "shell") return shellGrammar;
                       if (languages[i] === "go") return goGrammar;
+                      if (languages[i] === "c") return cGrammar;
                       if (languages[i] === "cpp") return cppGrammar;
                       if (languages[i] === "java") return javaGrammar;
                       if (languages[i] === "rust") return rustGrammar;
@@ -521,6 +523,31 @@ test("reader combines independent JSON and JS colors in source order and clears 
   expect(h.pending).toHaveLength(0);
   expect(numbers()).toEqual(["7", "5"]);
   expect(h.state().terminated).toBe(1);
+  h.dispose();
+  expect(h.state().terminated).toBe(2);
+});
+
+test("C and C++ share a load but retain distinct keywords in the reader", async () => {
+  const first =
+    "int class = 42;\r\n// 中文🙂\rint x = _Generic(1, int: class, default: 0);";
+  const second = "class Box {};";
+  const sources = [first, "17", second];
+  const h = harness(sources, true, ["C 示例", "js", "cpp"]);
+  h.see();
+  await Promise.resolve();
+  h.pending.shift()!();
+  expect(h.ranges("value").map((r) => r.value)).toEqual(["17"]);
+  h.see();
+  await Promise.resolve();
+  expect(h.requests).toEqual([["17"], [first, second]]);
+  h.pending.shift()!();
+  expect(h.ranges("comment").map((r) => r.value)).toEqual(["// 中文🙂"]);
+  expect(h.ranges("keyword").map((r) => r.value)).toEqual([
+    "_Generic",
+    "default",
+    "class",
+  ]);
+  expect(h.samples.map((s) => s.text.data)).toEqual(sources);
   h.dispose();
   expect(h.state().terminated).toBe(2);
 });

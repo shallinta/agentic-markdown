@@ -34,7 +34,9 @@ export function encodeFenceSpans(
       const fields: number[] = [];
       let end = 0;
       visitFenceSpans(parser.parse(source), (from, to, style) => {
-        const id = ids.get(style);
+        const id = ids.get(
+          parser.tokenStyle?.(source, from, to, style) ?? style
+        );
         if (id === undefined || !validFenceRange(source, from, to, end))
           throw new Error("Unsupported fence span");
         end = to;

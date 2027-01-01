@@ -159,6 +159,50 @@ for (const [language, grammar, texts] of [
   );
 }
 
+test("one worker keeps C identifiers distinct from C++ keywords in mixed batches", async () => {
+  const texts = [
+    '#include <stdio.h>\r\n// 中文🙂\rint class = 42; int template = 1; int new = 2;\nprintf("_Generic", class);',
+    "template<class T> class Box { public: T value; };",
+    "typedef struct { int n; } Box;\nBox b = { .n = 42 };\nint x = _Generic(1, int: 42, default: 0);\r\nint _GenericSuffix = 1; /* _Generic */\nreturn x;",
+    "int f(int *restrict a) { _Bool ok = 1; if (ok) return ",
+  ];
+  const worker = new Worker(new URL("./cpp-fence.worker.ts", import.meta.url));
+  try {
+    const payload = await new Promise<unknown>((resolve, reject) => {
+      worker.onerror = reject;
+      worker.onmessage = (e) => resolve(e.data);
+      worker.postMessage({ id: 1, texts, languages: ["c", "cpp", "c", "c"] });
+    });
+    const checked = readFenceSpans(payload, 1, texts)!;
+    expect(checked.result.blocks).toBe(4);
+    const spans = checked.rows.map((row, i) => {
+      const tokens = new Map<string, string>();
+      for (let j = 0; j < row!.length; j += 3)
+        tokens.set(
+          texts[i].slice(row![j], row![j + 1]),
+          FENCE_STYLES[row![j + 2]]
+        );
+      return tokens;
+    });
+    expect(spans[0].get("#include")).toBe("tok-meta");
+    expect(spans[0].get("// 中文🙂")).toBe("tok-comment");
+    for (const id of ["class", "template", "new"])
+      expect(spans[0].get(id)).toBe("tok-variableName");
+    expect(spans[0].get('"_Generic"')).toBe("tok-string");
+    for (const id of ["class", "template", "public"])
+      expect(spans[1].get(id)).toBe("tok-keyword");
+    expect(spans[2].get("Box")).toBe("tok-typeName");
+    expect(spans[2].get("_Generic")).toBe("tok-keyword");
+    expect(spans[2].get("_GenericSuffix")).toBe("tok-variableName");
+    expect(spans[2].get("/* _Generic */")).toBe("tok-comment");
+    expect(spans[2].get("return")).toBe("tok-keyword");
+    expect(spans[3].get("restrict")).toBe("tok-keyword");
+    expect(spans[3].get("_Bool")).toBe("tok-typeName");
+  } finally {
+    worker.terminate();
+  }
+});
+
 test("C++ comments and raw strings end at original source offsets", async () => {
   const lines = [
     "#include <iostream>",

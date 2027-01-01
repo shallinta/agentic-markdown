@@ -3,7 +3,16 @@ import { classHighlighter, getStyleTags } from "@lezer/highlight";
 
 import { empty } from "./fence-protocol";
 
-export type Grammar = Pick<Parser, "parse"> & { readonly needsLF?: boolean };
+export type Grammar = Pick<Parser, "parse"> & {
+  readonly needsLF?: boolean;
+  // A shared grammar may classify a dialect keyword as an identifier.
+  readonly tokenStyle?: (
+    source: string,
+    from: number,
+    to: number,
+    style: string
+  ) => string;
+};
 
 // A 2048-unit chain of additions already nests over 1000 nodes. Walk the
 // standalone grammars iteratively so depth does not consume the worker stack.

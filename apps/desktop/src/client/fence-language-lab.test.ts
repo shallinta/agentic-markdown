@@ -11,7 +11,7 @@ import { parser as json } from "@lezer/json";
 import { parser as python } from "@lezer/python";
 import { parser as yaml } from "@lezer/yaml";
 
-import { cppGrammar } from "./cpp-grammar";
+import { cGrammar, cppGrammar } from "./cpp-grammar";
 import { editorFaultSession } from "./editor-fault";
 import {
   pauseEditorParser,
@@ -359,6 +359,7 @@ function workerLoader(responses: (() => void)[], requests?: string[][]) {
                     const language = languages[i];
                     if (language === "shell") return shellGrammar;
                     if (language === "go") return goGrammar;
+                    if (language === "c") return cGrammar;
                     if (language === "cpp") return cppGrammar;
                     if (language === "java") return javaGrammar;
                     if (language === "rust") return rustGrammar;
@@ -1739,6 +1740,7 @@ for (const [tag, code, token, moduleId] of [
   ["GoLang 示例", '// 说明\nfunc 你好() { println("茶🙂") }', "你好", "go"],
   ["JaVa 示例", 'class 茶 { String s = "你好🙂"; }', "茶", "java"],
   ["Rs 示例", 'fn main() { println!("茶🙂"); }', "println", "rust"],
+  ["C 示例", "#include <stdio.h>\nint main(void) { return 0; }", "main", "cpp"],
   [
     "C++ 示例",
     '#include <iostream>\nint main() { std::cout << "茶🙂"; }',

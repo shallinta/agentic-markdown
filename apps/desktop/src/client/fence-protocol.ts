@@ -8,7 +8,7 @@ export const FENCE_DIALECTS = {
   jsx: "jsx",
   tsx: "ts jsx",
 } as const;
-const standalone = [
+const nonScriptLanguages = [
   "json",
   "python",
   "css",
@@ -19,15 +19,17 @@ const standalone = [
   "java",
   "rust",
   "cpp",
+  "c",
 ] as const;
 export type FenceLanguage =
-  keyof typeof FENCE_DIALECTS | (typeof standalone)[number];
+  keyof typeof FENCE_DIALECTS | (typeof nonScriptLanguages)[number];
 export function isScriptDialect(
   language: string
 ): language is keyof typeof FENCE_DIALECTS {
   return Object.prototype.hasOwnProperty.call(FENCE_DIALECTS, language);
 }
 export function fenceModule(language: FenceLanguage) {
+  if (language === "c") return "cpp";
   return isScriptDialect(language) ? "javascript" : language;
 }
 export type FenceModule = ReturnType<typeof fenceModule>;
@@ -45,7 +47,8 @@ export function validFenceLanguages(
   for (const language of value)
     if (
       typeof language !== "string" ||
-      (!isScriptDialect(language) && !standalone.some((id) => id === language))
+      (!isScriptDialect(language) &&
+        !nonScriptLanguages.some((id) => id === language))
     )
       return false;
   return true;

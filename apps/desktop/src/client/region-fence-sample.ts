@@ -50,6 +50,7 @@ export function createRegionFenceSample(
     javascript: counters(),
     json: counters(),
     python: counters(),
+    css: counters(),
   };
   let sentUnits = 0;
   const observe: FenceWorkerLoader = async (id) => {
@@ -108,19 +109,21 @@ export function createRegionFenceSample(
     repaint(root: HTMLElement) {
       const probes = visible(root);
       const before = sentUnits;
-      const js = totals.javascript.sent;
-      const json = totals.json.sent;
-      const result = repaintThree(
-        probes,
-        () => totals.javascript.sent + totals.json.sent + totals.python.sent
+      const { javascript, json, python, css } = totals;
+      const scriptsBefore = javascript.sent;
+      const jsonBefore = json.sent;
+      const pythonBefore = python.sent;
+      const cssBefore = css.sent;
+      const result = repaintThree(probes, () =>
+        Object.values(totals).reduce((sum, counts) => sum + counts.sent, 0)
       );
       if (!result) return;
-      const scripts = totals.javascript.sent - js;
       return {
         ...result,
-        scripts,
-        json: totals.json.sent - json,
-        python: result.sent - scripts - (totals.json.sent - json),
+        scripts: javascript.sent - scriptsBefore,
+        json: json.sent - jsonBefore,
+        python: python.sent - pythonBefore,
+        css: css.sent - cssBefore,
         units: sentUnits - before,
       };
     },
@@ -131,6 +134,7 @@ export function createRegionFenceSample(
       javascript: { ...totals.javascript },
       json: { ...totals.json },
       python: { ...totals.python },
+      css: { ...totals.css },
     }),
   };
 }

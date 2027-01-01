@@ -8,9 +8,16 @@ export const FENCE_DIALECTS = {
   jsx: "jsx",
   tsx: "ts jsx",
 } as const;
-export type FenceLanguage = keyof typeof FENCE_DIALECTS | "json" | "python";
+const standalone = ["json", "python", "css"] as const;
+export type FenceLanguage =
+  keyof typeof FENCE_DIALECTS | (typeof standalone)[number];
+export function isScriptDialect(
+  language: string
+): language is keyof typeof FENCE_DIALECTS {
+  return Object.prototype.hasOwnProperty.call(FENCE_DIALECTS, language);
+}
 export function fenceModule(language: FenceLanguage) {
-  return language === "json" || language === "python" ? language : "javascript";
+  return isScriptDialect(language) ? "javascript" : language;
 }
 export type FenceModule = ReturnType<typeof fenceModule>;
 export interface FenceRequest {
@@ -27,9 +34,7 @@ export function validFenceLanguages(
   for (const language of value)
     if (
       typeof language !== "string" ||
-      (language !== "json" &&
-        language !== "python" &&
-        !Object.prototype.hasOwnProperty.call(FENCE_DIALECTS, language))
+      (!isScriptDialect(language) && !standalone.some((id) => id === language))
     )
       return false;
   return true;
@@ -75,6 +80,8 @@ export const FENCE_STYLES = [
   "tok-className",
   "tok-typeName",
   "tok-meta",
+  "tok-literal",
+  "tok-namespace",
 ] as const;
 export type FenceRows = (Uint16Array<ArrayBuffer> | null)[];
 

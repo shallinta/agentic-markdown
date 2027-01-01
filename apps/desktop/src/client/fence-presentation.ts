@@ -2,9 +2,16 @@ import type { FenceRows } from "./fence-protocol";
 
 export const fenceTokens = {
   keyword: ["keyword", "operator", "meta"],
-  value: ["number", "atom", "bool"],
+  value: ["number", "atom", "bool", "literal"],
   string: ["string", "string2"],
-  name: ["definition", "propertyName", "labelName", "className", "typeName"],
+  name: [
+    "definition",
+    "propertyName",
+    "labelName",
+    "className",
+    "typeName",
+    "namespace",
+  ],
   comment: ["comment"],
 } as const;
 // Count spans intersecting line content, including a comment

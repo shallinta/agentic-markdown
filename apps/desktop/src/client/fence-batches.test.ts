@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 
+import { parser as css } from "@lezer/css";
 import { classHighlighter, highlightTree } from "@lezer/highlight";
 import { parser } from "@lezer/json";
 import { parser as python } from "@lezer/python";
@@ -9,6 +10,16 @@ import { FENCE_STYLES, readFenceSpans } from "./fence-protocol";
 import type { FenceWorker } from "./fence-worker-client";
 
 for (const [language, grammar, texts] of [
+  [
+    "css",
+    css,
+    [
+      '@namespace svg "urn:demo"; svg|a:hover { color: #39a; }',
+      '@media (width > 12em) { .盒子[data-id] { margin: -2.5px 10%; content: "文字🙂"; } } /* 注释 */',
+      '#x { --accent: red; color: var(--accent) !important; background: url("local.png"); }',
+      "body { display: none; color: rgb(",
+    ],
+  ],
   [
     "python",
     python,

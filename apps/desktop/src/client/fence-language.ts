@@ -4,22 +4,33 @@ import type { FenceLanguage, FenceModule } from "./fence-protocol";
 export const javascriptFence = {
   name: "JavaScript",
   alias: ["js"],
-  async worker() {
+  async worker(this: void) {
     const { default: LocalWorker } =
       await import("./fence-parser.worker?worker&inline");
     return () => new LocalWorker();
   },
 };
-export async function loadFenceWorker(id: FenceModule) {
-  if (id === "javascript") return javascriptFence.worker();
-  if (id === "python") {
+// Keep paths literal for Vite and require a loader for every wire module.
+const workers = {
+  javascript: javascriptFence.worker,
+  json: async () => {
+    const { default: LocalWorker } =
+      await import("./json-fence.worker?worker&inline");
+    return () => new LocalWorker();
+  },
+  python: async () => {
     const { default: LocalWorker } =
       await import("./python-fence.worker?worker&inline");
     return () => new LocalWorker();
-  }
-  const { default: LocalWorker } =
-    await import("./json-fence.worker?worker&inline");
-  return () => new LocalWorker();
+  },
+  css: async () => {
+    const { default: LocalWorker } =
+      await import("./css-fence.worker?worker&inline");
+    return () => new LocalWorker();
+  },
+} satisfies Record<FenceModule, typeof javascriptFence.worker>;
+export function loadFenceWorker(id: FenceModule) {
+  return workers[id]();
 }
 const languages = {
   javascript: javascriptFence,
@@ -28,6 +39,7 @@ const languages = {
   tsx: { name: "TSX", alias: [] },
   json: { name: "JSON", alias: [] },
   python: { name: "Python", alias: ["py"] },
+  css: { name: "CSS", alias: [] },
 } satisfies Record<FenceLanguage, { name: string; alias: string[] }>;
 const aliases = new Map<string, FenceLanguage>();
 for (const id of Object.keys(languages) as FenceLanguage[]) {

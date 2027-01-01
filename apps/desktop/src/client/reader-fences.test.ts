@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 
+import { parser as css } from "@lezer/css";
 import { parser as json } from "@lezer/json";
 import { parser as python } from "@lezer/python";
 
@@ -27,6 +28,7 @@ test("reader fence colors require no static parser and load the local worker on 
     await build.outputs[0].text()
   );
   expect(imports.map((i) => i.path).sort()).toEqual([
+    "./css-fence.worker?worker&inline",
     "./fence-parser.worker?worker&inline",
     "./json-fence.worker?worker&inline",
     "./python-fence.worker?worker&inline",
@@ -208,6 +210,7 @@ function harness(values: string[], failFirst = false, labels: string[] = []) {
                     ms: 1,
                     rows: encodeFenceSpans(texts, (i) => {
                       if (broken.has(texts[i])) throw new Error("parse");
+                      if (languages[i] === "css") return css;
                       if (languages[i] === "python") return python;
                       return languages[i] === "json"
                         ? json
@@ -417,6 +420,36 @@ test("reader combines independent JSON and JS colors in source order and clears 
   expect(h.state().terminated).toBe(1);
   h.dispose();
   expect(h.state().terminated).toBe(2);
+});
+
+test("CSS remains inert and retries independently of three other modules", async () => {
+  const body = "body { display: none; color: #39a } /* 主题🙂 */";
+  const h = harness([body, "17", "23", "42"], true, [
+    "CsS 示例",
+    "ts",
+    "json",
+    "py",
+  ]);
+  h.see();
+  await Promise.resolve();
+  for (const send of h.pending.splice(0).reverse()) send();
+  const values = () => h.ranges("value").map((r) => r.value);
+  expect(values()).toEqual(["17", "23", "42"]);
+  expect(h.samples[0].text.data).toBe(body);
+  h.see();
+  await Promise.resolve();
+  expect(h.requests).toEqual([["17"], ["23"], ["42"], [body]]);
+  h.pending.shift()!();
+  expect(values()).toEqual(["none", "#39a", "17", "23", "42"]);
+  expect(h.ranges("name").map((r) => r.value)).toEqual([
+    "body",
+    "display",
+    "color",
+  ]);
+  expect(h.ranges("comment").map((r) => r.value)).toEqual(["/* 主题🙂 */"]);
+  expect(h.samples[0].text.data).toBe(body);
+  h.dispose();
+  expect(h.state().terminated).toBe(4);
 });
 
 test("reader retries a missing Python module without disturbing two other languages", async () => {

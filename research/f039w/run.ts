@@ -71,13 +71,12 @@ function measure(
   const protectedBytes =
     sample.visibleTreeBytes + imageBytes + indexes.active + indexes.visible;
   const candidateBytes = sample.backgroundTreeBytes + indexes.background;
-  assert.equal(
-    protectedBytes + candidateBytes,
-    sample.accountedBytes +
-      indexes.active +
-      indexes.visible +
-      indexes.background
-  );
+  // F-039x includes these costs in the application snapshot. Keep the
+  // independent estimate above as a check without adding the indexes twice.
+  assert.deepEqual(trees.indexBytesByRole, indexes);
+  assert.equal(protectedBytes, sample.protectedBytes);
+  assert.equal(candidateBytes, sample.backgroundOnlyBytes);
+  assert.equal(protectedBytes + candidateBytes, sample.accountedBytes);
   return {
     trees: {
       active: trees.byRole.active.accountedBytes,

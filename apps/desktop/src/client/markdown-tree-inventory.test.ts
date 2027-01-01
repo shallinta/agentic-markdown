@@ -150,6 +150,7 @@ test("sampling two visible editors counts shared trees once without changing par
     bufferBytes: 0,
     estimatedObjectBytes: 0,
     accountedBytes: 0,
+    indexBytesByRole: { active: 0, visible: 0, background: 0 },
     byRole: { active: zero, visible: zero, background: zero },
   });
   const releases = new Map<string, () => void>();
@@ -208,6 +209,7 @@ test("sampling two visible editors counts shared trees once without changing par
     const full = sample();
     expect(full).toMatchObject({
       editorTrees: 2,
+      indexBytesByRole: { active: 256, visible: 256, background: 0 },
       indexTrees: 2,
       sessionTrees: 2,
       uniqueRoots: 2,
@@ -266,6 +268,7 @@ test("sampling two visible editors counts shared trees once without changing par
     expect(sample()).toMatchObject({
       editorTrees: 1,
       indexTrees: 0,
+      indexBytesByRole: { active: 0, visible: 0, background: 0 },
       sessionTrees: 0,
       uniqueRoots: 1,
     });

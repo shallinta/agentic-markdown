@@ -30,7 +30,7 @@ export function EditorCacheProbe({
         tabIndex={0}
       >
         {sample
-          ? `上次估算（字节） 合计 ${sample.accountedBytes} · 活动及可见树 ${sample.visibleTreeBytes} · 后台树 ${sample.backgroundTreeBytes} · 图片保留 ${sample.retainedImageBytes} · 图片展示 ${sample.presentationBytes} · 另计预留 ${sample.reservedImageBytes} · 在途上限 ${sample.inflightLimitBytes}`
+          ? `上次估算（字节） 合计 ${sample.accountedBytes} · 需保留 ${sample.protectedBytes} · 后台独占 ${sample.backgroundOnlyBytes} · 活动及可见树 ${sample.visibleTreeBytes} · 活动及可见索引 ${sample.visibleIndexBytes} · 后台树 ${sample.backgroundTreeBytes} · 后台索引 ${sample.backgroundIndexBytes} · 图片保留 ${sample.retainedImageBytes} · 图片展示 ${sample.presentationBytes} · 另计预留 ${sample.reservedImageBytes} · 在途上限 ${sample.inflightLimitBytes}`
           : "尚未采样"}
       </output>
     </div>

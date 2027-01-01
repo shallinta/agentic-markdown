@@ -7,6 +7,10 @@ import {
 
 import { createDualActiveEditorLab } from "./dual-readonly-editor-lab";
 import { sampleEditorCaches } from "./editor-cache-snapshot";
+import {
+  headingStructureReady,
+  headingStructureSteps,
+} from "./heading-structure";
 import { measureMarkdownTrees } from "./markdown-tree-inventory";
 import { createRawEditorState } from "./raw-buffer";
 import { createSharedEditingImageBudget } from "./shared-editing-image-budget";
@@ -25,6 +29,10 @@ const success = (request: LocalImageRequest) => ({
 const empty = {
   visibleTreeBytes: 0,
   backgroundTreeBytes: 0,
+  visibleIndexBytes: 0,
+  backgroundIndexBytes: 0,
+  protectedBytes: 0,
+  backgroundOnlyBytes: 0,
   retainedImageBytes: 0,
   presentationBytes: 0,
   accountedBytes: 0,
@@ -54,7 +62,12 @@ test("one snapshot counts live displays, not reserved or in-flight capacity", as
   try {
     const trees = c.measureMarkdownTrees().accountedBytes;
     expect(trees).toBeGreaterThan(0);
-    const base = { ...empty, visibleTreeBytes: trees, accountedBytes: trees };
+    const base = {
+      ...empty,
+      visibleTreeBytes: trees,
+      protectedBytes: trees,
+      accountedBytes: trees,
+    };
     expect(sample()).toEqual(base);
     const left = a.acquire("a.png", noop)!;
     const duplicate = a.acquire("%61.png", noop)!;
@@ -67,6 +80,7 @@ test("one snapshot counts live displays, not reserved or in-flight capacity", as
       ...base,
       retainedImageBytes: 64,
       presentationBytes: 72,
+      protectedBytes: trees + 136,
       accountedBytes: trees + 136,
     };
     const before = c.getSnapshot();
@@ -82,6 +96,7 @@ test("one snapshot counts live displays, not reserved or in-flight capacity", as
       ...base,
       retainedImageBytes: 32,
       presentationBytes: 48,
+      protectedBytes: trees + 80,
       accountedBytes: trees + 80,
       reservedImageBytes: 56,
     };
@@ -123,6 +138,7 @@ test("background-only tree cost excludes shared roots and late replies stay unch
   const sample = () => sampleEditorCaches(controller, images);
   const initial = sample();
   expect(initial.backgroundTreeBytes).toBeGreaterThan(0);
+  expect(initial.backgroundOnlyBytes).toBe(initial.backgroundTreeBytes);
   expect(initial.visibleTreeBytes).toBeGreaterThan(0);
   expect(initial.accountedBytes).toBe(
     initial.backgroundTreeBytes + initial.visibleTreeBytes
@@ -136,4 +152,59 @@ test("background-only tree cost excludes shared roots and late replies stay unch
   expect(sample()).toEqual({ ...empty, inflightLimitBytes });
   await Bun.sleep(0);
   expect(sample()).toEqual(empty);
+});
+
+test("shared structure arrays and code items belong to their highest priority user", () => {
+  const state = createRawEditorState(
+    "---\nname: demo\n---\n\n# 标题\n\n~~~ts\nlet n = 1\n~~~\n"
+  );
+  const steps = headingStructureSteps(state);
+  let step = steps.next();
+  while (!step.done) step = steps.next();
+  const index = step.value;
+  expect(index.frontmatter).toBeTruthy();
+  expect(index.sections).toHaveLength(1);
+  expect(index.code).toHaveLength(1);
+  const entry = (value: typeof index) => ({
+    state: state.update({ effects: headingStructureReady.of(value) }).state,
+  });
+  const active = entry(index);
+  const visible = entry({ ...index });
+  const background = entry({ ...index, code: [...index.code] });
+  const editors = new Map([
+    ["background", background],
+    ["alias", active],
+    ["visible", visible],
+    ["active", active],
+  ]);
+  const measure = () =>
+    measureMarkdownTrees(editors, (id) =>
+      id === "active" ? "active" : id === "visible" ? "visible" : "background"
+    );
+  const pool = createSharedEditingImageBudget();
+  const sample = () =>
+    sampleEditorCaches({ measureMarkdownTrees: measure }, pool);
+  // Root, frontmatter, two arrays with one slot each, two records and "ts".
+  const full = 64 + 64 + 2 * 32 + 2 * 64 + 4;
+  expect(measure().indexBytesByRole).toEqual({
+    active: full,
+    visible: 64,
+    background: 96,
+  });
+  const before = sample();
+  expect(before.visibleIndexBytes).toBe(full + 64);
+  expect(before.protectedBytes).toBe(before.visibleTreeBytes + full + 64);
+  expect(before.backgroundTreeBytes).toBe(0);
+  expect(before.backgroundIndexBytes).toBe(96);
+  expect(before.backgroundOnlyBytes).toBe(96);
+  expect(before.accountedBytes).toBe(before.protectedBytes + 96);
+  editors.delete("active");
+  expect(measure().indexBytesByRole).toEqual({
+    active: 0,
+    visible: full,
+    background: 160,
+  });
+  editors.delete("visible");
+  expect(sample().backgroundOnlyBytes).toBe(before.accountedBytes - 64);
+  expect(sample().protectedBytes).toBe(0);
 });

@@ -19,12 +19,21 @@ export function sampleEditorCaches(
   const visibleTreeBytes =
     trees.byRole.active.accountedBytes + trees.byRole.visible.accountedBytes;
   const backgroundTreeBytes = trees.byRole.background.accountedBytes;
+  const indexes = trees.indexBytesByRole;
+  const visibleIndexBytes = indexes.active + indexes.visible;
+  const protectedBytes =
+    visibleTreeBytes + visibleIndexBytes + retained + presentation;
+  const backgroundOnlyBytes = backgroundTreeBytes + indexes.background;
   return {
     visibleTreeBytes,
     backgroundTreeBytes,
+    visibleIndexBytes,
+    backgroundIndexBytes: indexes.background,
+    protectedBytes,
+    backgroundOnlyBytes,
     retainedImageBytes: retained,
     presentationBytes: presentation,
-    accountedBytes: trees.accountedBytes + retained + presentation,
+    accountedBytes: protectedBytes + backgroundOnlyBytes,
     reservedImageBytes: reserved,
     inflightLimitBytes: inflight,
   };

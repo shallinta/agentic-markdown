@@ -31,17 +31,17 @@ export function createWorkspaceRootRoster(
 
   async function run(input: RootRosterRequest) {
     active = input;
-    publish({ ...state, busy: true });
+    publish({ ...state, sessionHint: undefined, busy: true });
     let next = state;
     try {
       const response = await request(input);
       if (!validRootRosterResponse(response))
         throw Error("ROOT_ROSTER_UNAVAILABLE");
-      const { pending, readOnly, failure } = response;
+      const { pending, readOnly, failure, sessionHint } = response;
       next =
         failure === "busy" || failure === "closed" || failure === "queue-full"
           ? { ...state, failure }
-          : { pending, readOnly, failure, busy: true };
+          : { pending, readOnly, failure, sessionHint, busy: true };
     } catch {
       next = { ...state, failure: "io" };
     } finally {

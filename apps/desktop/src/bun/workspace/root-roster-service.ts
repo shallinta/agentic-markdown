@@ -2,6 +2,7 @@ import {
   validRootRosterRequest,
   type RootRosterResponse,
 } from "../../shared/root-roster";
+import { readSessionAuthorizationHint } from "../session/main-tab-authorization-hints";
 
 import { createRootRoster } from "./root-roster";
 
@@ -11,7 +12,8 @@ export function createRootRosterService(
   suspended: () => boolean,
   notify: () => void,
   generation: () => number = () => 0,
-  onDurableChange?: () => void
+  onDurableChange?: () => void,
+  sessionHintsEnabled: () => boolean = () => false
 ) {
   const roster = createRootRoster(settingsDir);
   const changed = () => {
@@ -76,8 +78,26 @@ export function createRootRosterService(
             )
           : await roster.read();
       if (result.committed) durableChanged();
+      const current = () => {
+        try {
+          return (
+            !blocked &&
+            !suspended() &&
+            ticket === generation() &&
+            sessionHintsEnabled()
+          );
+        } catch {
+          return false;
+        }
+      };
+      const sessionHint = await readSessionAuthorizationHint(
+        settingsDir,
+        result.state,
+        current
+      ).catch(() => undefined);
       return {
         protocolVersion: 1,
+        ...(sessionHint && current() ? { sessionHint } : {}),
         pending: result.state.pending,
         readOnly: result.state.readOnly,
         ...(input.op === "remove" && blocked

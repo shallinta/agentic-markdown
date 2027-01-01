@@ -108,6 +108,11 @@ export async function startDesktopApp(): Promise<DesktopAppRuntime> {
     contentSearchStrategy: "direct",
   });
   const expansionStore = createExpansionStore(getSettingsDir());
+  const sessionEnabled = !syntheticReader && !perfLabEnabled && !searchLabEnabled &&
+    process.env.AGENTIC_MARKDOWN_REGION_DOCUMENT_LAB !== "1" &&
+    process.env.AGENTIC_MARKDOWN_EDITOR_FAULT_LAB !== "1";
+  const packagedMain = () => browserWindow?.url === PACKAGED_VIEW_URL &&
+    browserWindow.webview.url === PACKAGED_VIEW_URL && !browserWindow.webview.isRemoved;
   const rootRoster = createRootRosterService(
     getSettingsDir(),
     () => workspace.rootMutationsSuspended(),
@@ -115,14 +120,12 @@ export async function startDesktopApp(): Promise<DesktopAppRuntime> {
     () => workspace.rootMutationGeneration(),
     () => {
       void pruneExpansion().catch(() => undefined);
-    }
+    },
+    () => sessionEnabled && packagedMain()
   );
   const mainTabCheckpoint = createMainTabCheckpointRPC(
-    !syntheticReader && !perfLabEnabled && !searchLabEnabled &&
-      process.env.AGENTIC_MARKDOWN_REGION_DOCUMENT_LAB !== "1" &&
-      process.env.AGENTIC_MARKDOWN_EDITOR_FAULT_LAB !== "1",
-    () => browserWindow?.url === PACKAGED_VIEW_URL &&
-      browserWindow.webview.url === PACKAGED_VIEW_URL && !browserWindow.webview.isRemoved,
+    sessionEnabled,
+    packagedMain,
     () => createRoutedMainTabCheckpoint(getSettingsDir(), {
       documents,
       workspace,
@@ -130,10 +133,8 @@ export async function startDesktopApp(): Promise<DesktopAppRuntime> {
     })
   );
   const mainTabRecovery = createMainTabRecoveryRPC(
-    !syntheticReader && !perfLabEnabled && !searchLabEnabled &&
-      process.env.AGENTIC_MARKDOWN_REGION_DOCUMENT_LAB !== "1" &&
-      process.env.AGENTIC_MARKDOWN_EDITOR_FAULT_LAB !== "1",
-    () => browserWindow?.url === PACKAGED_VIEW_URL && browserWindow.webview.url === PACKAGED_VIEW_URL && !browserWindow.webview.isRemoved,
+    sessionEnabled,
+    packagedMain,
     () => createSingleMainTabRecoveryReader(getSettingsDir(), {workspace,roster:rootRoster,documents}),
     () => mainTabCheckpoint.prepareClaim(),
     () => createMainTabGroupRecoveryReader(getSettingsDir(), {workspace,roster:rootRoster,documents}),

@@ -1,8 +1,9 @@
 import { MAX_DOCUMENT_BYTES } from "./documents";
+import { MAIN_TAB_METADATA_MAX_TABS } from "./main-tab-limits";
 import { validRootRosterId } from "./root-roster";
 import { hashPattern } from "./save-content";
 
-export const MAIN_TAB_METADATA_MAX_TABS = 64;
+export { MAIN_TAB_METADATA_MAX_TABS };
 export interface MainTabSourceInput {
   handle: string;
   documentId: string;

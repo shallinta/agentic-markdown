@@ -24,6 +24,7 @@ export function canClearPendingWorkspaceRoots(state: WorkspaceRootRosterState) {
 
 export function PendingWorkspaceRoots({
   state,
+  showSessionHint,
   disabled,
   canReselect,
   reselect,
@@ -31,20 +32,30 @@ export function PendingWorkspaceRoots({
   refresh,
 }: {
   state: WorkspaceRootRosterState;
+  showSessionHint?: boolean;
   disabled: boolean;
   canReselect: boolean;
   reselect: (id: string) => void;
   remove: (id: string) => void;
   refresh: () => void;
 }) {
-  if (!state.pending.length && !state.failure) return null;
+  const hint = showSessionHint && !state.busy && !state.failure && !state.readOnly
+    ? state.sessionHint : undefined;
+  if (!state.pending.length && !state.failure && !hint) return null;
+  const title = state.pending.length || state.failure ? "待重新授权的目录" : "会话记录";
   const actionsDisabled = disabled || state.busy || state.readOnly;
   return (
     <section
-      aria-label="待重新授权的目录"
+      aria-label={title}
       className="flex shrink-0 flex-col gap-2"
     >
-      <h2 className="text-sm font-medium">待重新授权的目录</h2>
+      <h2 className="text-sm font-medium">{title}</h2>
+      {hint && (
+        <p role="status" className="text-muted-foreground text-sm">
+          {hint.rootCount > 0 && `会话中的目录已重新选择 ${hint.rootCount - hint.pendingRootIds.length}/${hint.rootCount}。`}
+          {`会话中有 ${hint.standaloneCount} 个独立文件，请使用「打开文件」逐个打开。`}
+        </p>
+      )}
       {state.failure && (
         <div className="flex flex-wrap items-center gap-2 text-sm">
           <p role="status">
@@ -79,6 +90,9 @@ export function PendingWorkspaceRoots({
               >
                 <div className="min-w-0 flex-1">
                   <p className="text-sm break-all">{name}</p>
+                  {hint?.pendingRootIds.includes(id) && (
+                    <p className="text-muted-foreground text-xs">会话中的目录</p>
+                  )}
                   <p className="text-muted-foreground text-xs break-all">
                     {path}
                   </p>

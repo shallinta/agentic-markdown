@@ -32,6 +32,25 @@ function fixture() {
   return { calls, model, respond };
 }
 
+test("session hints expire while refreshing and do not survive unavailable metadata", async () => {
+  const { model, respond } = fixture();
+  const detach = model.attach();
+  const sessionHint = {
+    rootCount: 1,
+    standaloneCount: 1,
+    pendingRootIds: [entry.id],
+  };
+  model.refresh();
+  await respond(0, { ...listed, sessionHint });
+  expect(model.getSnapshot().sessionHint).toEqual(sessionHint);
+  model.refresh();
+  expect(model.getSnapshot().sessionHint).toBeUndefined();
+  await respond(1, null);
+  expect(model.getSnapshot().sessionHint).toBeUndefined();
+  expect(model.getSnapshot().pending).toEqual([entry]);
+  detach();
+});
+
 test("refresh suppresses stale startup data and coalesces change messages", async () => {
   const { calls, model, respond } = fixture();
   const detach = model.attach();

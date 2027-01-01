@@ -1,0 +1,1 @@
+export const MAIN_TAB_METADATA_MAX_TABS = 64;

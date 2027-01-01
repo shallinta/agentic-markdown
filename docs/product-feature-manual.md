@@ -90,6 +90,12 @@ alpha.369 起，主窗口打开独立文件后可记录已保存的标签，包�
 
 alpha.351 开始随滚动位置保存可确认的 Markdown 内容块摘要，无需额外操作。重新授权并恢复主区文档时，即使在原位置前插入了内容，也能回到仍可辨认的原段落。原段落已删除时，优先定位到可辨认的邻近块，再按源码坐标和滚动比例回退。alpha.352 支持单篇恢复，alpha.353 扩展到成组标签。若组内有多篇正文变化，优先处理原活动标签，共用计算时限用完后，其余标签按源码坐标或比例恢复。见[F-037aa 迭代](iterations/F-037aa-checkpoint-markdown-block-anchors.md)、[F-037ab 迭代](iterations/F-037ab-restore-single-tab-by-markdown-block.md)、[F-037ac 迭代](iterations/F-037ac-restore-group-tabs-by-markdown-block.md)。
 
+## 混合会话的重新授权提示（F-037av）
+
+重启后，若会话记录包含独立文件，空白主窗口会提示独立文件数。涉及目录时，「待重新授权的目录」会标出会话中的目录。点击「重新选择」，在系统选择器中选中原目录，核对已重选数量。独立文件请用「打开文件」逐个打开。
+
+打开文档后提示消失。重选进度只表示已选择目录，不保证目录下的文档仍可用。当前还不能自动恢复整组混合标签。若另有旧版目录记录，原有的目录标签恢复仍可能生效。alpha.377 已代验。见[F-037av 迭代](iterations/F-037av-mixed-session-authorization-hints.md)。
+
 ## 主窗原生全屏（F-038a）
 
 点击 macOS 窗口绿钮进入全屏，也可用「窗口 → 切换全屏」或 ⌘⇧F 切换。主窗的命令面板也可搜索并执行「切换全屏」。切换后保留活动文档、各标签的编辑或源码模式和未保存内容。退出全屏后，侧栏恢复原来的开合状态和宽度。即使在全屏状态退出后重开，无保存偏好时仍按普通窗口尺寸恢复侧栏默认宽度。见[F-038a 迭代](iterations/F-038a-native-primary-full-screen.md)、[F-038c 迭代](iterations/F-038c-fullscreen-restore-regression.md)。

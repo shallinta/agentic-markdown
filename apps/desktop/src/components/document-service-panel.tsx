@@ -1023,6 +1023,7 @@ export function DocumentServicePanel({ workspace }: { workspace: Workspace }) {
       )}
       <PendingWorkspaceRoots
         state={workspace.rootRoster.state}
+        showSessionHint={controller.canRestorePrimaryTab()}
         disabled={state.busy || state.frozen || workspace.folderState.busy}
         canReselect={isCommandEnabled("selectFolder")}
         reselect={workspace.reselectWorkspaceRoot}

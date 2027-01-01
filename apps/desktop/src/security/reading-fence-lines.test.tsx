@@ -31,7 +31,7 @@ function verify(source: string, expected: number) {
   );
   expect(html).toContain(` · ${expected} 行</span>`);
   const code = tree.children.find((node) => node.type === "code")!;
-  expect(html).toContain(`<code>${code.value}</code>`);
+  expect(html).toContain(`<code>${code.value.replace(/\r(?!\n)/g, "\n")}</code>`);
 
   const state = createRawEditorState(source);
   expect(ensureSyntaxTree(state, state.doc.length, 1000)).not.toBeNull();

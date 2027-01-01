@@ -68,6 +68,11 @@ export async function startDesktopApp(): Promise<DesktopAppRuntime> {
       url,
       renderer: "native",
       sandbox: true,
+      preload: url === PACKAGED_READER_SNAPSHOT_URL &&
+        process.env.AGENTIC_MARKDOWN_FENCE_NUMBERS_LAB === "1" &&
+        !process.env.AGENTIC_MARKDOWN_MAIN_PARSER_LAB
+        ? "globalThis.__AGENTIC_MARKDOWN_FENCE_NUMBERS_LAB__ = true;"
+        : null,
       navigationRules: readerNavigationRules(url),
       titleBarStyle: "default",
       hidden: true,

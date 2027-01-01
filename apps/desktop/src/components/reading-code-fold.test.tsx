@@ -31,7 +31,7 @@ test("the line summary handles empty, mixed, and trailing line breaks and leaves
   const text = "one\r\ntwo\rthree\n";
   const html = renderToStaticMarkup(<ReadingCode value={text} fold={{ ...fold, lines: 4 }} />);
   expect(html).toContain("代码 · 4 行");
-  expect(html).toContain(`<code>${text}</code>`);
+  expect(html).toContain("<code>one\r\ntwo\nthree\n</code>");
   for (const lines of [0, 1])
     expect(renderToStaticMarkup(<ReadingCode value="" fold={{ ...fold, lines }} />)).toContain(`代码 · ${lines} 行`);
   expect(renderToStaticMarkup(<ReadingCode value="one" language="js" />)).toBe(

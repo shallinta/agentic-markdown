@@ -8,7 +8,7 @@ import {
   type FenceLanguage,
   type FenceRows,
 } from "./fence-protocol";
-import { isOwnedReadingCode } from "./reading-code-ownership";
+import { isOwnedReadingCode, originalFenceText } from "./reading-code-ownership";
 import {
   isOwnedReadingCodeFoldBody,
   type ReadingHeadingFolds,
@@ -128,7 +128,7 @@ export function bindReaderFences(
       code?.localName === "code" &&
       code.childNodes.length === 1 &&
       code.firstChild === text &&
-      text.data === value
+      (originalFenceText(text) ?? text.data) === value
     );
   };
   for (const block of article.children) {

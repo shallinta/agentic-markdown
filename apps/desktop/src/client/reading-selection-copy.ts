@@ -1,5 +1,6 @@
 import { MAX_DOCUMENT_BYTES } from "../shared/documents";
 
+import { originalFenceText } from "./reading-code-ownership";
 import type { ReadingSearchRegistry } from "./reading-search-registry";
 
 const richBytes = 256 * 1024;
@@ -55,7 +56,7 @@ export function projectReadingSelection(root: HTMLElement, range: SelectionRange
       const from = node === range.startContainer ? range.startOffset : 0;
       const to = node === range.endContainer ? range.endOffset : leaf.length;
       if (to - from > MAX_DOCUMENT_BYTES) throw Error("copy leaf budget");
-      const value = leaf.substringData(from, Math.max(0, to - from));
+      const value = originalFenceText(leaf)?.slice(from, to) ?? leaf.substringData(from, Math.max(0, to - from));
       if (htmlParts && value.length <= richBytes - htmlUnits)
         rich(value.replace(/[&<>]/g, (character) => entities[character]));
       else if (value) htmlParts = undefined;

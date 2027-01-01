@@ -191,3 +191,34 @@
 
 .reading-code-toggle[aria-expanded="true"] { transform: rotate(90deg); }
 .reading-code-toggle:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+
+/* Round 18 × .9 × 1.85 and 17 × .9 × 1.7 to whole CSS pixels so
+   rounding errors cannot accumulate across long runs of empty rows. */
+[data-reading-theme="paper"] .reader-numbered { --number-step: 30px; }
+[data-reading-theme="ink"] .reader-numbered { --number-step: 26px; }
+.reader-numbered article > div > .reading-code > .reading-code-toggle + pre {
+  padding-left: calc(var(--number-width) + 2ch);
+  line-height: var(--number-step);
+  background: linear-gradient(var(--reading-border), var(--reading-border))
+    calc(var(--number-width) + 0.5ch) top / 1px 100% no-repeat;
+}
+.reader-numbered article > div > .reading-code > .reading-code-toggle + pre > code::after {
+  content: "\200b";
+}
+.reader-fence-numbers {
+  position: absolute;
+  inset: 0 0 auto;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+  color: var(--reading-secondary);
+  font: 0.9em/var(--number-step) ui-monospace, "SFMono-Regular", Menlo, monospace;
+}
+.reader-fence-numbers > span {
+  position: absolute;
+  text-align: right;
+  transform: translateY(-50%);
+  width: var(--number-width);
+  padding-right: 0.5ch;
+}
+.reader-fence-numbers > span::before { content: attr(data-number); }

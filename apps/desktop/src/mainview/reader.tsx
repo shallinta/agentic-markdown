@@ -3,6 +3,7 @@ import { createRoot, type Root } from "react-dom/client";
 
 import { createCurrentCanonical } from "../client/current-canonical";
 import ReaderWorker from "../client/current-canonical.worker?worker&inline";
+import { bindReaderFenceNumbers } from "../client/reader-fence-numbers";
 import { bindReaderFences } from "../client/reader-fences";
 import { readerImageCandidates } from "../client/reader-image-candidate";
 import { createReaderImageReceiver, type ReaderImageReceiver } from "../client/reader-image-receiver";
@@ -257,7 +258,13 @@ function renderReadingContent(root: Root, source: typeof fixture, label: string,
         searchRegistry={searchRegistry}
         current={current}
         bindFences={current && searchRegistry && folds && headingProjection?.blocks.some(block => block.codeFoldable)
-          ? element => bindReaderFences(element, source.text, result.tree, searchRegistry, folds, current)
+          ? element => {
+            const colors = bindReaderFences(element, source.text, result.tree, searchRegistry, folds, current);
+            const numbers = readProperty(window, "__AGENTIC_MARKDOWN_FENCE_NUMBERS_LAB__") === true
+              ? bindReaderFenceNumbers(element, source.text, result.tree, searchRegistry, folds, current)
+              : undefined;
+            return () => { numbers?.(); colors?.(); };
+          }
           : undefined}
         folds={headingProjection?.sections.length || headingProjection?.blocks.some((block) => block.codeFoldable) ? folds : undefined}
       />

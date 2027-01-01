@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 
 import { MAX_DOCUMENT_BYTES } from "../shared/documents";
 
+import { displayFenceText, originalFenceText, retainFenceText } from "./reading-code-ownership";
 import { copyReadingSelection, projectReadingSelection } from "./reading-selection-copy";
 
 function leaf(data: string) {
@@ -35,6 +36,23 @@ function element(localName: string, children: Node[] = [], classes: string[] = [
 function range(startContainer: Node, startOffset: number, endContainer: Node, endOffset: number) {
   return { startContainer, startOffset, endContainer, endOffset, intersectsNode: () => true };
 }
+
+test("WebKit lone CR display preserves the clipped source only on the original live leaf", () => {
+  const value = "甲\r乙\r\n丙\n📄";
+  const display = displayFenceText(value);
+  expect(display).toBe("甲\n乙\r\n丙\n📄");
+  const text = Object.assign(leaf(display), { data: display });
+  const root = element("article", [element("pre", [element("code", [text])])]);
+  const select = () => projectReadingSelection(root, range(text, 1, text, 6));
+  const dispose = retainFenceText(text, value, display);
+  expect(select()?.text).toBe("\r乙\r\n丙");
+  expect(originalFenceText(leaf(display))).toBeUndefined();
+  text.data = "other";
+  expect(originalFenceText(text)).toBeUndefined();
+  text.data = display;
+  dispose();
+  expect(select()?.text).toBe("\n乙\r\n丙");
+});
 
 test("copies only the selected text with static formatting and literal code whitespace", () => {
   const start = leaf("before A  ");

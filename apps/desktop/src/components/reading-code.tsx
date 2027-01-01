@@ -5,7 +5,7 @@ import {
   writeCodeClipboard,
   type CodeCopyStatus,
 } from "../client/reading-code-copy";
-import { retainReadingCode } from "../client/reading-code-ownership";
+import { displayFenceText, retainFenceText, retainReadingCode } from "../client/reading-code-ownership";
 import type { ReadingHeadingFolds } from "../client/reading-heading-folds";
 
 export function ReadingCode({
@@ -27,6 +27,11 @@ export function ReadingCode({
   const [status, setStatus] = useState<CodeCopyStatus>("idle");
   const foldId = fold?.id;
   const foldController = fold?.controller;
+  const display = useMemo(() => foldController ? displayFenceText(value) : value, [foldController, value]);
+  const registerText = useCallback((element: HTMLElement | null) => {
+    const text = element?.firstChild;
+    if (text?.nodeType === 3) return retainFenceText(text as Text, value, display);
+  }, [value, display]);
   const lines = fold?.lines ?? 0;
   const registerFoldButton = useCallback((element: HTMLButtonElement | null) => {
     if (element && foldId !== undefined) return foldController?.registerCodeButton(foldId, element, lines);
@@ -81,7 +86,7 @@ export function ReadingCode({
         </button>
       )}
       <pre className="reading-code-body" ref={fold ? registerFoldBody : undefined}>
-        <code>{value}</code>
+        <code ref={display !== value ? registerText : undefined}>{display}</code>
       </pre>
       <p className="reading-code-status" role="status" aria-live="polite">
         {status === "pending"

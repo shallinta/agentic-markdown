@@ -8,6 +8,10 @@
 
 实验台可检查当前文档数需要的最低高度。测试恰好容纳时显示占位实测，测试少 1 px 时提示空间不足，原布局保持。见[F-034d 迭代](iterations/F-034d-secondary-pane-minimum-height.md)。
 
+## 独立阅读窗的代码块行号实验（F-048l）
+
+[F-048l](iterations/F-048l-reader-fence-line-numbers.md)（alpha.460，已代验）。用 `AGENTIC_MARKDOWN_FENCE_NUMBERS_LAB=1` 启动打包应用，打开独立阅读窗。每个顶层代码块从 1 开始编号，空行占号，长行折成多行也只显示一个行号。查找和复制只处理正文。引用或列表中的代码块不编号。普通启动默认关闭，尚无设置入口。仅用回车符（CR）换行的顶层代码块在两种启动方式下均可分行显示。
+
 ## 编辑模式的代码块行号实验（F-048k）
 
 [F-048k](iterations/F-048k-editing-fence-line-numbers.md)（alpha.457，已代验）。普通启动默认关闭，尚无设置入口。以 `AGENTIC_MARKDOWN_FENCE_NUMBERS_LAB=1` 单独启动打包应用时，编辑模式下每个顶层代码围栏从 1 开始编号。空行占一个编号，长行自动换行只显示一个编号。起止标记、引用和列表里的代码块不编号。行号不会写入文档。源码模式和独立阅读窗保持原样。

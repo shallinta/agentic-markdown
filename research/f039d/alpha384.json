@@ -1,0 +1,68 @@
+{
+  "version": "0.1.0-alpha.384",
+  "build": "39uk37i5hhdwd",
+  "bun": "1.4.0",
+  "budget": 25165824,
+  "capacity": 4,
+  "sharedDemand": 5,
+  "sharedReads": 1,
+  "combined": 27400784,
+  "firstPoolReads": 4,
+  "otherPoolReads": 1,
+  "waiting": {
+    "entries": 1,
+    "retained": 0,
+    "presentation": 0,
+    "inflight": 22369624,
+    "running": true
+  },
+  "shared": {
+    "entries": 1,
+    "retained": 7613984,
+    "presentation": 8388608,
+    "inflight": 0,
+    "running": false
+  },
+  "full": {
+    "entries": 1,
+    "retained": 7613984,
+    "presentation": 16777216,
+    "inflight": 0,
+    "running": false
+  },
+  "freed": {
+    "entries": 1,
+    "retained": 7613984,
+    "presentation": 12582912,
+    "inflight": 0,
+    "running": false
+  },
+  "otherPool": {
+    "entries": 1,
+    "retained": 1961008,
+    "presentation": 1048576,
+    "inflight": 0,
+    "running": false
+  },
+  "empty": {
+    "entries": 0,
+    "retained": 0,
+    "presentation": 0,
+    "inflight": 0,
+    "running": false
+  },
+  "revoked": {
+    "entries": 0,
+    "retained": 0,
+    "presentation": 0,
+    "inflight": 22369624,
+    "running": true
+  },
+  "closed": {
+    "entries": 0,
+    "retained": 0,
+    "presentation": 0,
+    "inflight": 0,
+    "running": false
+  }
+}

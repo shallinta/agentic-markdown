@@ -18,6 +18,7 @@ const standalone = [
   "go",
   "java",
   "rust",
+  "cpp",
 ] as const;
 export type FenceLanguage =
   keyof typeof FENCE_DIALECTS | (typeof standalone)[number];

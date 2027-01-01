@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 
+import { parser as cpp } from "@lezer/cpp";
 import { parser as css } from "@lezer/css";
 import { parser as go } from "@lezer/go";
 import { classHighlighter, highlightTree } from "@lezer/highlight";
@@ -16,6 +17,16 @@ import { rustGrammar } from "./rust-grammar";
 import { shellGrammar } from "./shell-grammar";
 
 for (const [language, grammar, texts] of [
+  [
+    "cpp",
+    cpp,
+    [
+      '#include <iostream>\nint main() { std::cout << "茶🙂"; }',
+      "template<class T> struct Box { T value; };\nBox<int> b{42};",
+      "#define PI 3.14\nint f() { /* 注释 */ if (x < 0) return ",
+      "1+".repeat(1024),
+    ],
+  ],
   [
     "rust",
     rustGrammar,
@@ -147,6 +158,45 @@ for (const [language, grammar, texts] of [
     }
   );
 }
+
+test("C++ comments and raw strings end at original source offsets", async () => {
+  const lines = [
+    "#include <iostream>",
+    "// 中文🙂",
+    'auto s = R"tag(第一行',
+    '第二行)tag";',
+    "int n = 42;",
+  ];
+  const texts = ["\n", "\r", "\r\n"].map((eol) => lines.join(eol));
+  texts.push(
+    '#include <iostream>\r\n// 中文🙂\rauto s = R"tag(第一行\r\n第二行)tag";\nint n = 42;'
+  );
+  const worker = new Worker(new URL("./cpp-fence.worker.ts", import.meta.url));
+  try {
+    const payload = await new Promise<unknown>((resolve, reject) => {
+      worker.onerror = reject;
+      worker.onmessage = (e) => resolve(e.data);
+      worker.postMessage({ id: 1, texts, languages: texts.map(() => "cpp") });
+    });
+    const checked = readFenceSpans(payload, 1, texts)!;
+    expect(checked.result.blocks).toBe(texts.length);
+    for (const [i, text] of texts.entries()) {
+      const row = checked.rows[i]!;
+      const spans = new Map<string, string>();
+      for (let j = 0; j < row.length; j += 3)
+        spans.set(text.slice(row[j], row[j + 1]), FENCE_STYLES[row[j + 2]]);
+      expect(spans.get("#include")).toBe("tok-meta");
+      expect(spans.get("<iostream>")).toBe("tok-string2");
+      expect(spans.get("// 中文🙂")).toBe("tok-comment");
+      expect(
+        spans.get(text.slice(text.indexOf('R"'), text.lastIndexOf('"') + 1))
+      ).toBe("tok-string2");
+      expect(spans.get("42")).toBe("tok-number");
+    }
+  } finally {
+    worker.terminate();
+  }
+});
 
 test("Rust spans distinguish negation, macros and never types across raw newlines", async () => {
   const lines = [

@@ -1,6 +1,6 @@
 {
   "name": "@agentic-markdown/desktop",
-  "version": "0.1.0-alpha.475",
+  "version": "0.1.0-alpha.476",
   "scripts": {
     "start": "bun run build:view && electrobun dev",
     "prepare:sdk": "electrobun prepare",
@@ -27,6 +27,7 @@
     "@fontsource-variable/geist": "^5.2.9",
     "@fontsource-variable/geist-mono": "^5.2.8",
     "@lezer/common": "1.5.3",
+    "@lezer/cpp": "1.1.6",
     "@lezer/css": "1.3.8",
     "@lezer/go": "1.0.1",
     "@lezer/highlight": "1.2.3",

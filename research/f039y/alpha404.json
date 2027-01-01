@@ -1,0 +1,143 @@
+{
+  "version": "0.1.0-alpha.404",
+  "hash": "31s3dtbm383uq",
+  "treeLimit": 1048576,
+  "totalLimit": 26214400,
+  "cases": {
+    "noPressure": {
+      "images": 0,
+      "before": {
+        "tree": 705600,
+        "index": 1024,
+        "total": 706624
+      },
+      "order": [],
+      "released": [],
+      "after": {
+        "tree": 705600,
+        "index": 1024,
+        "total": 706624
+      }
+    },
+    "recent": {
+      "images": 0,
+      "before": {
+        "tree": 1122160,
+        "index": 1024,
+        "total": 1123184
+      },
+      "order": ["l"],
+      "released": [617104],
+      "after": {
+        "tree": 505312,
+        "index": 768,
+        "total": 506080
+      }
+    },
+    "costTieBreak": {
+      "images": 0,
+      "before": {
+        "tree": 1122160,
+        "index": 1024,
+        "total": 1123184
+      },
+      "order": ["m"],
+      "released": [386944],
+      "after": {
+        "tree": 735472,
+        "index": 768,
+        "total": 736240
+      }
+    },
+    "stable": {
+      "images": 0,
+      "before": {
+        "tree": 1352320,
+        "index": 1024,
+        "total": 1353344
+      },
+      "order": ["l"],
+      "released": [617104],
+      "after": {
+        "tree": 735472,
+        "index": 768,
+        "total": 736240
+      }
+    },
+    "skipOversize": {
+      "images": 0,
+      "before": {
+        "tree": 1421040,
+        "index": 1024,
+        "total": 1422064
+      },
+      "order": ["g"],
+      "released": [1102384],
+      "after": {
+        "tree": 318912,
+        "index": 768,
+        "total": 319680
+      }
+    },
+    "shared": {
+      "images": 0,
+      "before": {
+        "tree": 1322448,
+        "index": 1280,
+        "total": 1323728
+      },
+      "order": ["copy", "m"],
+      "released": [0, 386944],
+      "after": {
+        "tree": 935760,
+        "index": 1024,
+        "total": 936784
+      }
+    },
+    "exact": {
+      "images": 25072408,
+      "before": {
+        "tree": 1022496,
+        "index": 119496,
+        "total": 26214400
+      },
+      "order": [],
+      "released": [],
+      "after": {
+        "tree": 1022496,
+        "index": 119496,
+        "total": 26214400
+      }
+    },
+    "oneOver": {
+      "images": 25072409,
+      "before": {
+        "tree": 1022496,
+        "index": 119496,
+        "total": 26214401
+      },
+      "order": ["h"],
+      "released": [1133288],
+      "after": {
+        "tree": 8192,
+        "index": 512,
+        "total": 25081113
+      }
+    },
+    "pinnedOver": {
+      "images": 25165824,
+      "before": {
+        "tree": 1361728,
+        "index": 768,
+        "total": 26528320
+      },
+      "order": ["s"],
+      "released": [200544],
+      "after": {
+        "tree": 1161440,
+        "index": 512,
+        "total": 26327776
+      }
+    }
+  }
+}

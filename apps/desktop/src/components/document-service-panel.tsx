@@ -46,12 +46,11 @@ import { useCommands, useRegisterCommands } from "@/commands";
 import { useSourceWrapping } from "@/hooks/use-source-wrapping";
 import { useWorkspaceRootRoster } from "@/hooks/use-workspace-root-roster";
 import { electrobun } from "@/lib/electrobun";
-import { createNativeDocumentTransport } from "@/lib/native-document-transport";
+import { createNativeDocumentTransport, readLocalImage } from "@/lib/native-document-transport";
 import { PACKAGED_VIEW_URL } from "@/security/shell-policy";
 import { PRODUCT_COMMANDS } from "@/shared/commands";
 import type { CreateTarget } from "@/shared/create-markdown";
 import type { FolderRemovalDocument } from "@/shared/folder-removal";
-import type { LocalImageRequest } from "@/shared/local-images";
 import { analyzeTextFidelity } from "@/shared/text-fidelity";
 import type { TrashTarget } from "@/shared/trash-document";
 import type { WorkspaceRevealTarget } from "@/shared/workspace";
@@ -66,11 +65,6 @@ import { QuickOpenDialog } from "./quick-open-dialog";
 import { RecentFiles, recentFailureText } from "./recent-files";
 import { TextFidelityDetails } from "./text-fidelity-details";
 import { WorkspaceTree, type RootOrderActions } from "./workspace-tree";
-
-const readLocalImage = (request: LocalImageRequest): Promise<unknown> =>
-  electrobun.rpc
-    ? electrobun.rpc.request.readLocalImage(request, { maxRequestTime: 12000 })
-    : Promise.reject(new Error("RPC unavailable"));
 
 const recentTabContextAvailable = () =>
   !isExternalTextTarget(document.activeElement) &&

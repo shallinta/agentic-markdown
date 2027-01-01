@@ -1483,6 +1483,74 @@ test("inactive controller slots release image widgets while retaining text histo
   } finally { controller.dispose(); pool.dispose(); }
 });
 
+test("split views retain only mounted image owners and never grant passive input", async () => {
+  const { controller: ordinary, transport, value: first } = setup();
+  const controller = createDocumentController(transport, undefined, undefined, undefined, { activeDocumentInputOnly: true });
+  const second = snapshot("second");
+  const id = first.documentId;
+  const raw = "before\n\n![one](a.png)";
+  first.text = raw; first.byteLength = Buffer.byteLength(raw); first.fidelity = analyzeTextFidelity(raw);
+  const pool = createEditingImagePool(first.handle, () => Promise.resolve(null));
+  const current = () => controller.getEditor(id)!.state;
+  const summary = summarizeImages(raw);
+  const decorate = () => controller.updateEditor(id, current().update({
+    effects: editingImagesEffect.of({ reset: true, items: [
+      { semantic: summary.images[0], source: summary.sources[0], pool, valid: () => true },
+    ] }),
+  }));
+  try {
+    await ordinary.select();
+    expect(ordinary.registerVisibleImageView(id)).toBeUndefined();
+    await controller.select();
+    transport.selectDocument = request => Promise.resolve(result(request, second));
+    await controller.select();
+    expect(current().facet(language)).toBeNull();
+    const a = controller.registerVisibleImageView(id)!;
+    const b = controller.registerVisibleImageView(second.documentId)!;
+    const other = controller.getEditor(second.documentId)!.state;
+    expect(current().facet(language)).not.toBeNull();
+    expect(a.snapshot(other)).toBeUndefined();
+    const before = current();
+    expect(decorate()).toBe(true);
+    const visible = current();
+    expect(a.snapshot(before)).toBeUndefined();
+    expect(a.snapshot(visible)?.handle).toBe(first.handle);
+    expect(controller.updateEditor(id, visible.update({ changes: { from: 0, insert: "x" } }))).toBe(false);
+    controller.activateTab(id);
+    expect(b.snapshot(other)?.handle).toBe(second.handle);
+    controller.activateTab(second.documentId);
+    expect(current()).toBe(visible);
+    expect(current().field(editingImageField).shown.size).toBe(1);
+    a.release();
+    expect(a.snapshot(current())).toBeUndefined();
+    expect(current().facet(language)).toBeNull();
+    expect(current().field(editingImageField).base.size).toBe(0);
+    expect(b.snapshot(other)?.handle).toBe(second.handle);
+    const replaced = controller.registerVisibleImageView(id)!;
+    expect(decorate()).toBe(true);
+    const restored = controller.registerVisibleImageView(id)!;
+    expect(current().field(editingImageField).base.size).toBe(0);
+    replaced.release();
+    expect(replaced.snapshot(current())).toBeUndefined();
+    expect(restored.snapshot(current())?.handle).toBe(first.handle);
+    controller.activateTab(id);
+    await controller.reload();
+    const reloaded = controller.registerVisibleImageView(id)!;
+    expect(decorate()).toBe(true);
+    restored.release();
+    expect(restored.snapshot(current())).toBeUndefined();
+    expect(reloaded.snapshot(current())?.handle).toBe(first.handle);
+    expect(current().field(editingImageField).shown.size).toBe(1);
+    reloaded.release();
+    expect(current().field(editingImageField).base.size).toBe(0);
+    expect(current().facet(language)).not.toBeNull();
+    expect(current().field(rawText)).toBe(raw);
+    expect(controller.isDirty(id)).toBe(false);
+    controller.dispose();
+    expect(b.snapshot(other)).toBeUndefined();
+  } finally { controller.dispose(); ordinary.dispose(); pool.dispose(); }
+});
+
 test("clean primary capture follows visual order and modes without bodies, and selection stays current", async () => {
   const { controller, transport, value: a } = setup();
   const b = snapshot("B"), c = snapshot("C");

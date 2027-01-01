@@ -10,7 +10,7 @@ import { routeSourceModeShortcut } from "@/client/source-mode-shortcut";
 import { createFolderWorkspace } from "@/client/workspace";
 import { CommandProvider, useCommands, useRegisterCommands } from "@/commands";
 import { electrobun } from "@/lib/electrobun";
-import { createNativeDocumentTransport } from "@/lib/native-document-transport";
+import { createNativeDocumentTransport, readLocalImage } from "@/lib/native-document-transport";
 import type { WorkspaceNode } from "@/shared/workspace";
 
 import { DocumentDiscardDialog } from "./document-discard-dialog";
@@ -569,10 +569,11 @@ function RealDocumentRegionViews() {
   }
 
   const modeLabel = (documentId: string) => controller.getMode(documentId) === "source" ? "源码模式" : "编辑模式";
-  const editor = (documentId: string) => (
+  const editor = ({ documentId, handle }: { documentId: string; handle: string }) => (
     <div key={documentId} className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
       <MemoryEditor controller={controller} documentId={documentId}
         frozen={state.frozen || state.busy} passive={activeId !== documentId}
+        readLocalImage={readLocalImage} assetEpoch={folderState.assetEpochs?.[handle]} retainVisibleImages
         autoFocusOnMount={false} preserveViewportOnSync />
     </div>
   );
@@ -653,7 +654,7 @@ function RealDocumentRegionViews() {
               ))}
             </nav>
             <div ref={mainDropZone} className="relative flex min-h-0 flex-1 flex-col">
-              {mainCurrent ? editor(mainCurrent.documentId) : <p>主区暂无文档</p>}
+              {mainCurrent ? editor(mainCurrent) : <p>主区暂无文档</p>}
               {titleDrop?.kind === "main" && (
                 <div className="ring-primary pointer-events-none absolute inset-0 z-30 rounded-md ring-2 ring-inset">
                   <span role="status" className="bg-background absolute top-2 left-2 rounded border px-2 py-1 text-sm">松开移入主区</span>
@@ -702,7 +703,7 @@ function RealDocumentRegionViews() {
                         onClick={(event) => void closeSecondary(documentId, fileName,
                           event.currentTarget.ownerDocument.activeElement === event.currentTarget)}>×</button>
                     </div>
-                    {height > SECONDARY_MIN_HEIGHT && editor(documentId)}
+                    {height > SECONDARY_MIN_HEIGHT && editor(projection.secondary[index])}
                     <div ref={next ? dividerLine : undefined} aria-hidden="true" className="bg-border h-px shrink-0" />
                     {placement && <>
                       <div aria-hidden="true" className={`bg-primary pointer-events-none absolute inset-x-0 z-20 h-0.5 ${placement === "before" ? "top-0" : "bottom-0"}`} />

@@ -322,6 +322,21 @@ export function createDocumentController(
     }
   >();
   let editors = new Map<string, { state: EditorState; revision: number }>();
+  const visibleImageViews = new Map<string, { incarnation: EditorFaultSession }>();
+  function setViewResources(id: string, mode: "resume" | "pause" | "detach") {
+    const editor = editors.get(id);
+    if (!editor) return;
+    const effects = mode === "resume" ? [resumeEditorParser(editor.state)] : [
+      ...(mode === "pause" ? pauseEditorParser(true) : []),
+      ...(editor.state.field(editingImageField, false)?.base.size
+        ? [editingImagesEffect.of({ reset: true, items: [] })]
+        : []),
+    ];
+    if (effects.length) editors.set(id, {
+      ...editor,
+      state: editor.state.update({ effects, annotations: Transaction.addToHistory.of(false) }).state,
+    });
+  }
   const search = createSearchStore(id=>editors.has(id) && !metadataDisposed);
   const reading = new Set<string>();
   const sourceReturn = new Map<string, "editing" | "reading">();
@@ -991,21 +1006,9 @@ export function createDocumentController(
       for (const id of [previousId, nextId]) {
         const editor = id && editors.get(id);
         if (!id || !editor) continue;
-        const effects = id === nextId
-          ? resumeEditorParser(editor.state)
-          : [
-              ...pauseEditorParser(true),
-              ...(editor.state.field(editingImageField, false)?.base.size
-                ? [editingImagesEffect.of({ reset: true, items: [] })]
-                : []),
-            ];
-        editors.set(id, {
-          ...editor,
-          state: editor.state.update({
-            effects,
-            annotations: Transaction.addToHistory.of(false),
-          }).state,
-        });
+        const visible = visibleImageViews.get(id);
+        if (visible?.incarnation === editor.state.field(editorFaultSession)) continue;
+        setViewResources(id, id === nextId ? "resume" : "pause");
       }
     }
     state = next;
@@ -1222,6 +1225,7 @@ export function createDocumentController(
         scrollSnapshots.delete(replaced.documentId);
         releaseFaultOwner(replaced.documentId);
         editors.delete(replaced.documentId);
+        visibleImageViews.delete(replaced.documentId);
         search.delete(replaced.documentId);
         reading.delete(replaced.documentId);
         sourceReturn.delete(replaced.documentId);
@@ -1245,6 +1249,7 @@ export function createDocumentController(
         viewportCaptures.delete(active.documentId);
         scrollCaptures.delete(active.documentId);
         editorDispatchers.delete(active.documentId);
+        visibleImageViews.delete(active.documentId);
         interactions.delete(active.documentId);
         commandTargets.delete(active.documentId);
         quickFocusTargets.delete(active.documentId);
@@ -1350,6 +1355,7 @@ export function createDocumentController(
     scrollSnapshots.clear();
     for (const id of faultOwners.keys()) releaseFaultOwner(id);
     editors.clear();
+    visibleImageViews.clear();
     search.clear();
     reading.clear();
     sourceReturn.clear();
@@ -1423,6 +1429,7 @@ export function createDocumentController(
     scrollSnapshots.delete(documentId);
     releaseFaultOwner(documentId);
     editors.delete(documentId);
+    visibleImageViews.delete(documentId);
     search.delete(documentId);
     reading.delete(documentId);
     sourceReturn.delete(documentId);
@@ -2978,6 +2985,26 @@ export function createDocumentController(
       publish({ ...state });
     },
     getEditor: (documentId: string) => editors.get(documentId),
+    // Only a mounted split view may retain its parser and image widgets across focus changes.
+    registerVisibleImageView: (id: string) => {
+      const incarnation = editors.get(id)?.state.field(editorFaultSession);
+      if (!activeDocumentInputOnly || !incarnation || metadataDisposed) return;
+      const owner = { incarnation };
+      const current = () => !metadataDisposed && visibleImageViews.get(id) === owner &&
+        editors.get(id)?.state.field(editorFaultSession) === incarnation;
+      visibleImageViews.set(id, owner);
+      setViewResources(id, "detach");
+      if (state.snapshot?.documentId !== id) setViewResources(id, "resume");
+      return {
+        snapshot: (expected: EditorState) => current() && editors.get(id)?.state === expected
+          ? state.tabs.find(tab => tab.documentId === id) : undefined,
+        release: () => {
+          if (!current()) return;
+          visibleImageViews.delete(id);
+          setViewResources(id, state.snapshot?.documentId === id ? "detach" : "pause");
+        },
+      };
+    },
     getSaveTransfer: (documentId: string) => transfers.get(documentId),
     updateEditor: (documentId: string, transaction: Transaction) => {
       const editor = editors.get(documentId);

@@ -32,6 +32,11 @@ if (
 if (lab?.enabled && lab.responsiveProbe && !lab.parserWorkProbe)
   setMarkdownWorkPolicy("wait");
 if (!lab?.enabled) setCalloutWorkerFactory(() => new CalloutWorker());
-if (!lab?.enabled) setImageSummaryWorkerFactory(() => new ImageWorker());
+if (
+  !lab?.enabled ||
+  (globalThis as typeof globalThis & { __AGENTIC_MARKDOWN_REGION_DOCUMENT_LAB__?: boolean })
+    .__AGENTIC_MARKDOWN_REGION_DOCUMENT_LAB__ === true
+)
+  setImageSummaryWorkerFactory(() => new ImageWorker());
 if (!lab?.enabled)
   setFrontmatterDiagnosticFactory(() => new FrontmatterWorker());

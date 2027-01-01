@@ -97,6 +97,7 @@ export function MemoryEditor({
   authorizeRaster,
   autoFocusOnMount = true,
   preserveViewportOnSync = false,
+  retainVisibleImages = false,
   passive = false,
   checkpointOnScroll = false,
 }: {
@@ -109,6 +110,7 @@ export function MemoryEditor({
   authorizeRaster?: AuthorizeRasterPaste;
   autoFocusOnMount?: boolean;
   preserveViewportOnSync?: boolean;
+  retainVisibleImages?: boolean;
   passive?: boolean;
   checkpointOnScroll?: boolean;
 }) {
@@ -140,16 +142,19 @@ export function MemoryEditor({
   const { executeCommand } = useCommands();
   useLayoutEffect(() => {
     if (!container.current || !editor) return;
-    const initialState = prepareEditorViewState(passive ? {
+    const prepared = prepareEditorViewState(passive ? {
       getEditor: controller.getEditor,
       updateEditor: controller.updateEditor,
       canWrite: () => false,
     } : controller, documentId);
-    if (!initialState) {
+    if (!prepared) {
       // A frozen/busy controller may refuse the facet-only transaction.
       // Wait for its next state notification; never mount an unaccepted state.
       return controller.subscribe(() => setMountAttempt((value) => value + 1));
     }
+    const registerImages = () => retainVisibleImages ? controller.registerVisibleImageView(documentId) : undefined;
+    let visibleImages = registerImages();
+    const initialState = controller.getEditor(documentId)!.state;
     const scrollTo = controller.getScrollSnapshot(documentId);
     const session = initialState.field(editorFaultSession);
     let alive = true;
@@ -351,20 +356,22 @@ export function MemoryEditor({
         current: () => {
           const snapshot = controller.getSnapshot(),
             current = controller.getEditor(documentId);
+          const owner = retainVisibleImages
+            ? visibleImages?.snapshot(view.state)
+            : currentView() ? snapshot.snapshot : null;
           if (
             !imageInputs.current.readLocalImage ||
-            !currentView() ||
+            !alive || viewRef.current !== view || !owner ||
             current?.state !== view.state ||
-            current.state.field(editorFaultSession) !== session ||
-            session.fault ||
+            current.state.field(editorFaultSession) !== registeredSession ||
+            registeredSession.fault ||
             controller.getMode(documentId) !== "editing" ||
             controller.isSafeSource(documentId) ||
             snapshot.busy ||
             snapshot.frozen ||
             controller.isEditorInputBlocked() ||
             view.compositionStarted ||
-            view.composing ||
-            !snapshot.snapshot
+            view.composing
           )
             return null;
           return {
@@ -372,12 +379,16 @@ export function MemoryEditor({
             revision: current.revision,
             doc: current.state.doc,
             rawText: current.state.field(rawText),
-            identity: session,
-            handle: snapshot.snapshot.handle,
+            identity: registeredSession,
+            handle: owner.handle,
             assetEpoch: String(imageInputs.current.assetEpoch ?? ""),
           };
         },
-        transport: (request) => imageInputs.current.readLocalImage!(request),
+        transport: (request) => {
+          if (retainVisibleImages && visibleImages?.snapshot(view.state)?.handle !== request.handle)
+            return Promise.reject(new Error("Image view expired"));
+          return imageInputs.current.readLocalImage!(request);
+        },
         failed: (retry) =>
           toast.error("图片呈现失败，已保留原文", {
             id: imageToast,
@@ -678,6 +689,8 @@ export function MemoryEditor({
       contentSearch.release();
       releaseQuickFocus();
       registeredSession = nextSession;
+      visibleImages?.release();
+      visibleImages = registerImages();
       scrollIntent = undefined;
       // Initial viewport measurement belongs to the old editor session.
       wrappingReady = true;
@@ -958,11 +971,12 @@ export function MemoryEditor({
       }
       view.scrollDOM.removeEventListener("scroll", onScroll);
       view.destroy();
+      visibleImages?.release();
       viewRef.current = null;
     };
     // A new view only on document switch; transactions preserve its DOM/IME.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [controller, documentId, mountAttempt, checkpointOnScroll]);
+  }, [controller, documentId, mountAttempt, checkpointOnScroll, retainVisibleImages]);
   useLayoutEffect(() => {
     const view = viewRef.current;
     if (!view) return;

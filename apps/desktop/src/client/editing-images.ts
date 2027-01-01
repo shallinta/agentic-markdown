@@ -544,6 +544,7 @@ export class EditingImages {
           return (
             !!current &&
             current.doc === captured.doc &&
+            current.handle === captured.handle &&
             current.identity === captured.identity &&
             current.revision === captured.revision &&
             current.assetEpoch === epoch &&

@@ -1,6 +1,12 @@
 import type { DocumentTransport } from "../client/documents";
+import type { LocalImageRequest } from "../shared/local-images";
 
 import { electrobun } from "./electrobun";
+
+export const readLocalImage = (request: LocalImageRequest): Promise<unknown> =>
+  electrobun.rpc
+    ? electrobun.rpc.request.readLocalImage(request, { maxRequestTime: 12000 })
+    : Promise.reject(new Error("RPC unavailable"));
 
 export function createNativeDocumentTransport(): DocumentTransport {
     const rpc = electrobun.rpc;

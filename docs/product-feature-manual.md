@@ -20,13 +20,15 @@
 
 切到另一篇再回来，原先折叠的标题仍可展开。即使中途切换过标签，撤销仍作用于当前文档的编辑记录。见 [F-039c 迭代](iterations/F-039c-inactive-cache-inventory.md)。
 
-## 多文档中的本地图片（F-039b、F-039d、F-039f）
+## 多文档中的本地图片（F-039b、F-039d、F-039f、F-039g）
 
 同一篇文档可多次引用同一张本地图片。不同目录的文档即使都引用 `a.png`，也会各自按所在目录加载。切换或关闭标签后，另一篇文档仍显示自己的图片。见 [F-039d 迭代](iterations/F-039d-editing-image-pool.md)。
 
 编辑模式下出现「图片资源空间不足」时，可以点击已显示的大图，改看它的 Markdown 原文。空间释放后，等待中的图片会自动尝试显示。连续释放少量空间时，应用会合并重读。见 [F-039f 迭代](iterations/F-039f-image-budget-retry.md)。
 
 跨文档共享图片预算仅在 [F-039e 实验](iterations/F-039e-shared-image-budget.md)中验证，普通窗口仍按编辑视图分别管理。
+
+仅限[主副区实验窗口](iterations/F-039g-visible-image-ownership.md)（alpha.387 已代验）。打开两篇文档，把其中一篇移到副区，再点击任一文档的标题。两篇可见文档按各自的目录显示图片。普通窗口尚未开放副区。
 
 切走主区标签后，应用清理旧视图的图片装饰；切回时按当前授权重新显示图片。草稿、模式、选区、折叠、位置和撤销历史保留。见[F-039b 迭代](iterations/F-039b-release-inactive-image-decorations.md)。
 

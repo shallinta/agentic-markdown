@@ -72,12 +72,10 @@ export function createFenceModules(load: FenceWorkerLoader = loadFenceWorker) {
     let generation = 0;
     let retry = false;
     let waiting = new Set<FenceModule>();
-    const blocked = new Set<number>();
     function cancel(keep: readonly FenceLanguage[] = []) {
       generation++;
       retry = false;
       waiting.clear();
-      blocked.clear();
       for (const release of pending.values()) release();
       pending.clear();
       for (const [id, client] of clients) {
@@ -88,10 +86,10 @@ export function createFenceModules(load: FenceWorkerLoader = loadFenceWorker) {
     }
     return {
       cancel,
-      needsRetry(missing?: readonly boolean[]) {
+      needsRetry() {
         // A failed neighbour must not restart work that is still arriving.
         if (waiting.size) return false;
-        return retry || !!missing?.some((value, i) => value && !blocked.has(i));
+        return retry;
       },
       run(
         texts: string[],
@@ -128,8 +126,7 @@ export function createFenceModules(load: FenceWorkerLoader = loadFenceWorker) {
           const key = positions[index];
           const count = (counter.get(key) ?? 0) + 1;
           counter.set(key, count);
-          if (count >= attempts) blocked.add(index);
-          else retry = true;
+          if (count < attempts) retry = true;
         }
         const rows: FenceRows = texts.map(() => null);
         const groups = new Map<FenceModule, number[]>();
@@ -141,10 +138,8 @@ export function createFenceModules(load: FenceWorkerLoader = loadFenceWorker) {
               (imports.get(id)?.count ?? 0) >= attempts) ||
             (workers.get(positions[i]) ?? 0) >= attempts ||
             (blocks.get(positions[i]) ?? 0) >= attempts
-          ) {
-            blocked.add(i);
+          )
             return;
-          }
           const indices = groups.get(id) ?? [];
           indices.push(i);
           groups.set(id, indices);
@@ -164,8 +159,7 @@ export function createFenceModules(load: FenceWorkerLoader = loadFenceWorker) {
               const count =
                 last?.attempt === attempt ? last.count : (last?.count ?? 0) + 1;
               imports.set(id, { count, attempt });
-              if (count >= attempts) indices.forEach((i) => blocked.add(i));
-              else retry = true;
+              if (count < attempts) retry = true;
               return;
             }
             imports.delete(id);

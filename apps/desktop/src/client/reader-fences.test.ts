@@ -4,6 +4,8 @@ import { parser as json } from "@lezer/json";
 
 import { parseReadingMarkdown } from "./canonical-parser";
 import { fenceParser } from "./fence-grammar";
+import { fenceTokens } from "./fence-presentation";
+import { FENCE_LIMIT } from "./fence-protocol";
 import { encodeFenceSpans } from "./fence-spans";
 import type { FenceWorker } from "./fence-worker-client";
 import { bindReaderFences, readerFenceText } from "./reader-fences";
@@ -68,10 +70,15 @@ function harness(values: string[], failFirst = false, labels: string[] = []) {
     { blocks: [], sections: [] },
     registry
   );
+  const rangeOrder = new WeakMap<object, number>();
   const highlights = new Map<
     string,
     { priority: number; ranges: { value: string }[] }
   >();
+  const badRanges = new Set<string>(),
+    badMarks = new Set<string>();
+  const rangeTries: string[] = [],
+    markTries: string[] = [];
   let intersect!: (
     events: { target: object; isIntersecting: boolean }[]
   ) => void;
@@ -90,7 +97,10 @@ function harness(values: string[], failFirst = false, labels: string[] = []) {
     CSS: { highlights },
     Highlight: class {
       ranges: unknown[];
-      constructor(...ranges: unknown[]) {
+      constructor(...ranges: { value: string }[]) {
+        markTries.push(ranges[0].value);
+        if (badMarks.has(ranges[0].value))
+          throw Error("cannot create highlight");
         this.ranges = ranges;
       }
     },
@@ -128,6 +138,12 @@ function harness(values: string[], failFirst = false, labels: string[] = []) {
         },
         setEnd(text: Text, at: number) {
           this.value = text.data.slice(start, at);
+          rangeTries.push(this.value);
+          if (badRanges.has(this.value)) throw Error("bad range");
+          rangeOrder.set(
+            this,
+            samples.findIndex((s) => s.text === text)
+          );
         },
       };
     },
@@ -206,6 +222,18 @@ function harness(values: string[], failFirst = false, labels: string[] = []) {
   )!;
   return {
     samples,
+    rangeTries,
+    markTries,
+    badRanges,
+    badMarks,
+    ranges(name: string) {
+      const key = "agentic-code-" + name;
+      return [...highlights]
+        .flatMap(([id, mark]) =>
+          id === key || id.startsWith(key + "-") ? mark.ranges : []
+        )
+        .sort((a, b) => rangeOrder.get(a)! - rangeOrder.get(b)!);
+    },
     broken,
     highlights,
     pending,
@@ -244,11 +272,9 @@ test("reader leaves text and search unchanged, ignores dense lines and releases 
   h.see();
   await Promise.resolve();
   h.pending.shift()!();
-  expect(
-    h.highlights.get("agentic-code-value")!.ranges.map((r) => r.value)
-  ).toEqual(["42"]);
+  expect(h.ranges("value").map((r) => r.value)).toEqual(["42"]);
   expect(h.highlights.get("agentic-code-keyword")!.priority).toBeLessThan(0);
-  expect(h.highlights.get("agentic-code-string")!.ranges[0].value).toBe("'ok'");
+  expect(h.ranges("string")[0].value).toBe("'ok'");
   expect(h.samples[0].text.data).toBe(text);
   const other = { priority: 1, ranges: [] };
   h.highlights.set("agentic-reader-find", other);
@@ -314,8 +340,7 @@ test("reader highlights JSX and TSX in place alongside an unsupported label", as
   await Promise.resolve();
   h.pending.shift()!();
   expect(h.requests).toEqual([values.slice(0, 2)]);
-  const colors = (key: string) =>
-    h.highlights.get("agentic-code-" + key)?.ranges.map((r) => r.value);
+  const colors = (key: string) => h.ranges(key).map((r) => r.value);
   expect(colors("name")).toEqual([
     "button",
     "title",
@@ -342,8 +367,7 @@ test("reader assigns TypeScript to raw aliases only and keeps dialects through f
   h.see();
   await Promise.resolve();
   h.pending.shift()!();
-  const names = () =>
-    h.highlights.get("agentic-code-name")?.ranges.map((r) => r.value);
+  const names = () => h.ranges("name").map((r) => r.value);
   expect(names()).toEqual(["Size", "number", "Size", "number"]);
   expect(h.requests[0]).toEqual([t, t, t]);
   h.samples[0].pre.hidden = true;
@@ -370,15 +394,16 @@ test("reader combines independent JSON and JS colors in source order and clears 
     [text, "3"],
     ["7", "5"],
   ]);
-  const numbers = () =>
-    h.highlights.get("agentic-code-value")?.ranges.map((r) => r.value);
+  const numbers = () => h.ranges("value").map((r) => r.value);
   h.pending.pop()!();
   expect(numbers()).toEqual(["7", "5"]);
   h.pending.shift()!();
   expect(numbers()).toEqual(["true", "42", "7", "3", "5"]);
-  expect(
-    h.highlights.get("agentic-code-name")?.ranges.map((r) => r.value)
-  ).toEqual(['"标题"', '"ok"', '"n"']);
+  expect(h.ranges("name").map((r) => r.value)).toEqual([
+    '"标题"',
+    '"ok"',
+    '"n"',
+  ]);
   expect(h.samples[0].text.data).toBe(text);
   h.samples[0].pre.hidden = true;
   h.samples[3].pre.hidden = true;
@@ -396,16 +421,12 @@ test("a missing JSON module does not prevent JS colors and fresh visibility retr
   h.see();
   await Promise.resolve();
   h.pending.shift()!();
-  expect(
-    h.highlights.get("agentic-code-value")?.ranges.map((r) => r.value)
-  ).toEqual(["17"]);
+  expect(h.ranges("value").map((r) => r.value)).toEqual(["17"]);
   h.see();
   await Promise.resolve();
   expect(h.requests).toEqual([["17"], ["42"]]);
   for (const send of h.pending) send();
-  expect(
-    h.highlights.get("agentic-code-value")?.ranges.map((r) => r.value)
-  ).toEqual(["42", "17"]);
+  expect(h.ranges("value").map((r) => r.value)).toEqual(["42", "17"]);
   expect(h.state().loads).toBe(3);
   h.dispose();
 });
@@ -426,8 +447,7 @@ test("persistent row failures stay isolated across reader fold, scroll and mixed
   }
   expect(h.requests.filter((batch) => batch.includes("22"))).toHaveLength(3);
   expect(h.requests.filter((batch) => batch.includes("11"))).toHaveLength(1);
-  const values = () =>
-    h.highlights.get("agentic-code-value")?.ranges.map((r) => r.value);
+  const values = () => h.ranges("value").map((r) => r.value);
   expect(values()).toEqual(["11", "33"]);
   h.samples[1].pre.hidden = true;
   h.toggle();
@@ -439,7 +459,7 @@ test("persistent row failures stay isolated across reader fold, scroll and mixed
   h.failNextRange();
   h.pending.shift()!();
   h.toggle();
-  h.pending.shift()!();
+  expect(h.pending).toHaveLength(0);
   expect(values()).toEqual(["44"]);
   expect(h.requests.filter((batch) => batch.includes("22"))).toHaveLength(3);
   h.dispose();
@@ -452,7 +472,7 @@ test("reader reuses ranges across overlap, partial fold and search reveal in sou
     "json",
     "js",
   ]);
-  const values = () => h.highlights.get("agentic-code-value")!.ranges;
+  const values = () => h.ranges("value");
   const search = { priority: 0, ranges: [{ value: "22" }] };
   h.highlights.set("agentic-reader-find", search);
   h.show(0, 1);
@@ -517,9 +537,7 @@ test("old requests cannot repaint or clear a newer overlap, and invalid delivery
     h.show(0, 2);
     expect(h.requests).toEqual([["11"], ["22"], ["33"]]);
     h.pending.shift()!();
-    expect(
-      h.highlights.get("agentic-code-value")!.ranges.map((r) => r.value)
-    ).toEqual(["11"]);
+    expect(h.ranges("value").map((r) => r.value)).toEqual(["11"]);
     if (reason === "text") h.samples[0].text.data = "99";
     if (reason === "owner") h.samples[0].release();
     if (reason === "snapshot") h.invalidate();
@@ -531,27 +549,239 @@ test("old requests cannot repaint or clear a newer overlap, and invalid delivery
   }
 });
 
-test("transient paint failure retries the missing block after pending work settles", async () => {
+test("transient paint failure retries the missing block without reparsing or interrupting a neighbour", async () => {
   const h = harness(["11", "22", "33"], false, ["js", "ts", "json"]);
   h.see();
   await Promise.resolve();
   h.failNextRange();
   h.pending.shift()!();
-  const ranges = () => h.highlights.get("agentic-code-value")!.ranges;
+  const ranges = () => h.ranges("value");
   const kept = ranges()[0];
   expect(kept.value).toBe("22");
+  h.failNextRange();
   h.see();
   expect(h.requests).toHaveLength(2);
   expect(h.state().terminated).toBe(0);
-  h.failNextRange();
   h.pending.shift()!();
   expect(ranges().map((r) => r.value)).toEqual(["22", "33"]);
   h.see();
-  expect(h.requests).toEqual([["11", "22"], ["33"], ["11"]]);
-  h.pending.shift()!();
+  expect(h.requests).toEqual([["11", "22"], ["33"]]);
+  expect(h.pending).toHaveLength(0);
   expect(ranges().map((r) => r.value)).toEqual(["11", "22", "33"]);
   expect(ranges()[1]).toBe(kept);
   h.dispose();
+});
+
+test("all four visible slots use the same fixed palette and preserve search priority", async () => {
+  const css = await Bun.file(
+    import.meta.dir + "/../mainview/reader.css"
+  ).text();
+  const h = harness(
+    Array.from(
+      { length: FENCE_LIMIT.blocks },
+      (_, i) => "const v" + i + " = " + i + " + '中'; // test"
+    )
+  );
+  h.see();
+  await Promise.resolve();
+  h.pending.shift()!();
+  for (let i = 0; i < FENCE_LIMIT.blocks; i++)
+    for (const name of Object.keys(fenceTokens)) {
+      const key = "agentic-code-" + name + (i ? "-" + i : "");
+      expect(h.highlights.get(key)!.priority).toBeLessThan(0);
+      const rule = css.split("::highlight(" + key + ")")[1].split("}")[0];
+      expect(rule).toContain("color: var(--fence-" + name + ")");
+    }
+  h.dispose();
+  expect(h.highlights.size).toBe(0);
+});
+
+test("repeated range and constructor failures stop per block, across fold and re-entry", async () => {
+  for (const phase of ["range", "constructor"]) {
+    const h = harness(["11", "22", "33"], false, ["js", "ts", "json"]);
+    const attempts = phase === "range" ? h.rangeTries : h.markTries;
+    (phase === "range" ? h.badRanges : h.badMarks).add("22");
+    h.see();
+    await Promise.resolve();
+    h.pending.shift()!();
+    h.pending.shift()!();
+    expect(attempts.filter((t) => t === "22")).toHaveLength(1);
+    for (let i = 0; i < 12; i++) h.toggle();
+    expect(h.requests).toEqual([["11", "22"], ["33"]]);
+    expect(h.ranges("value").map((r) => r.value)).toEqual(["11", "33"]);
+    h.samples[1].pre.hidden = true;
+    h.toggle();
+    h.samples[1].pre.hidden = false;
+    h.toggle();
+    h.show();
+    h.show(1);
+    expect(h.pending).toHaveLength(0);
+    expect(attempts.filter((t) => t === "22")).toHaveLength(3);
+    expect(h.highlights.size).toBe(0);
+    h.dispose();
+  }
+});
+
+test("a registry error affects one colour only and never removes another owner's entry", async () => {
+  for (const permanent of [true, false]) {
+    const h = harness(["const k = 11;", "22"]);
+    const search = { priority: 0, ranges: [{ value: "11" }] };
+    h.highlights.set("agentic-reader-find", search);
+    const set = h.highlights.set.bind(h.highlights);
+    let count = 0;
+    h.highlights.set = (key, mark) => {
+      set(key, mark);
+      if (mark.ranges[0].value === "11" && (++count === 1 || permanent))
+        throw Error("failed after registration");
+      return h.highlights;
+    };
+    h.see();
+    await Promise.resolve();
+    h.pending.shift()!();
+    const other = h.ranges("value")[0];
+    expect(other.value).toBe("22");
+    expect(h.ranges("name")[0].value).toBe("k");
+    const created = h.created();
+    for (let i = 0; i < 15; i++) h.see();
+    expect(count).toBe(permanent ? 3 : 2);
+    expect(h.requests).toHaveLength(1);
+    expect(h.created()).toBe(created);
+    expect(h.ranges("value")).toContain(other);
+    expect(h.ranges("value").map((r) => r.value)).toEqual(
+      permanent ? ["22"] : ["11", "22"]
+    );
+    expect(h.highlights.get("agentic-reader-find")).toBe(search);
+    h.dispose();
+    expect([...h.highlights.values()]).toEqual([search]);
+  }
+});
+
+test("a slot occupied before initial paint, retry or reuse is left alone", async () => {
+  for (const phase of ["initial", "retry", "reuse"]) {
+    const h = harness(["11", "22"]);
+    const key = "agentic-code-value";
+    const external = { priority: 0, ranges: [{ value: "external" }] };
+    if (phase === "initial") h.highlights.set(key, external);
+    if (phase === "retry") h.badMarks.add("11");
+    h.show(0);
+    await Promise.resolve();
+    h.pending.shift()!();
+    if (phase !== "initial") h.highlights.set(key, external);
+    h.badMarks.clear();
+    if (phase === "reuse") {
+      h.show(1);
+      h.pending.shift()!();
+    }
+    for (let i = 0; i < 5; i++) h.toggle();
+    expect(h.highlights.get(key)).toBe(external);
+    h.dispose();
+    expect(h.highlights.get(key)).toBe(external);
+  }
+});
+
+test("synchronous refresh during registration never duplicates or leaks highlights", async () => {
+  for (const phase of ["dispose", "hide", "toggle", "invalidate"]) {
+    const h = harness(["const k = 11;", "22"]);
+    const set = h.highlights.set.bind(h.highlights);
+    let count = 0;
+    h.highlights.set = (key, mark) => {
+      set(key, mark);
+      if (++count === 1) {
+        if (phase === "dispose") h.dispose();
+        if (phase === "hide") h.see(false);
+        if (phase === "toggle") h.toggle();
+        if (phase === "invalidate") h.invalidate();
+      }
+      return h.highlights;
+    };
+    h.see();
+    await Promise.resolve();
+    h.pending.shift()!();
+    expect(count).toBe(phase === "toggle" ? 4 : 1);
+    expect(h.highlights.size).toBe(phase === "toggle" ? 4 : 0);
+    h.dispose();
+    expect(h.highlights.size).toBe(0);
+  }
+});
+
+test("a visibility change during a paint retry supersedes the original refresh", async () => {
+  const h = harness(["11", "22"]);
+  h.badMarks.add("11");
+  h.show(0);
+  await Promise.resolve();
+  h.pending.shift()!();
+  h.badMarks.clear();
+  const set = h.highlights.set.bind(h.highlights);
+  h.highlights.set = (key, mark) => {
+    set(key, mark);
+    if (mark.ranges[0].value === "11") h.show(1);
+    return h.highlights;
+  };
+  h.toggle();
+  expect(h.requests).toEqual([["11"], ["22"]]);
+  h.pending.shift()!();
+  expect(h.ranges("value").map((range) => range.value)).toEqual(["22"]);
+  h.dispose();
+  expect(h.highlights.size).toBe(0);
+});
+
+test("a newer viewport during deletion keeps its overlapping block", async () => {
+  const h = harness(["const a = 11;", "22", "33"]);
+  h.show(0, 1);
+  await Promise.resolve();
+  h.pending.shift()!();
+  const remove = h.highlights.delete.bind(h.highlights);
+  let count = 0;
+  h.highlights.delete = (key) => {
+    const result = remove(key);
+    if (++count === 1) h.show(1);
+    return result;
+  };
+  h.show(2);
+  h.show(1);
+  expect(h.ranges("value").map((range) => range.value)).toEqual(["22"]);
+  expect(h.highlights.size).toBe(1);
+  expect(h.requests).toHaveLength(1);
+  h.dispose();
+  expect(h.highlights.size).toBe(0);
+});
+
+test("returning to the prior viewport during deletion repaints only the released block", async () => {
+  const h = harness(["11", "22", "33"]);
+  h.show(0, 1);
+  await Promise.resolve();
+  h.pending.shift()!();
+  const remove = h.highlights.delete.bind(h.highlights);
+  let count = 0;
+  h.highlights.delete = (key) => {
+    const result = remove(key);
+    if (++count === 1) h.show(0, 1);
+    return result;
+  };
+  h.show(2);
+  expect(h.requests).toEqual([["11", "22"], ["11"]]);
+  h.pending.shift()!();
+  expect(h.ranges("value").map((range) => range.value)).toEqual(["11", "22"]);
+  h.dispose();
+});
+
+test("retry data is discarded on invalidation without painting stale ranges", async () => {
+  for (const phase of ["owner", "text", "snapshot", "dispose"]) {
+    const h = harness(["11"]);
+    h.badMarks.add("11");
+    h.see();
+    await Promise.resolve();
+    h.pending.shift()!();
+    h.badMarks.clear();
+    if (phase === "owner") h.samples[0].release();
+    if (phase === "text") h.samples[0].text.data = "12";
+    if (phase === "snapshot") h.invalidate();
+    if (phase === "dispose") h.dispose();
+    h.toggle();
+    expect(h.markTries).toEqual(["11"]);
+    expect(h.highlights.size).toBe(0);
+    h.dispose();
+  }
 });
 
 test("reader keeps a stable mixed batch and drops both workers on leaving", async () => {

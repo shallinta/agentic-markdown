@@ -23,7 +23,20 @@ interface Candidate {
   text: Text;
   value: string;
   language: FenceLanguage;
+  rangeFailures?: number;
+  colorFailures?: Map<string, number>;
+  unavailable?: boolean;
 }
+
+interface Painting {
+  slot: number;
+  painting?: boolean;
+  retryRow?: NonNullable<FenceRows[number]>;
+  pending: Map<string, Range[]>;
+  owned: Map<string, Highlight>;
+}
+
+const maxAttempts = 3;
 
 // Use canonical positions for both delimiters. A decoded language label alone
 // cannot grant eligibility (e.g. j&#115;). Keep the original CR/LF offsets.
@@ -97,12 +110,6 @@ export function bindReaderFences(
     return;
   const highlights = win.CSS.highlights;
   const Mark = win.Highlight;
-  const owned = new Map<string, Highlight>();
-  const clear = () => {
-    for (const [key, value] of owned)
-      if (highlights.get(key) === value) highlights.delete(key);
-    owned.clear();
-  };
   const candidates = new Map<Element, Candidate>();
   const visible = new Set<Candidate>();
   const valid = ({ id, block, pre, text, value }: Candidate) => {
@@ -145,9 +152,32 @@ export function bindReaderFences(
   let batch: Candidate[] = [];
   const client = createFenceModules(load)();
   let disposed = false;
-  // These are the same ranges used by the current CSS highlights. Never
-  // retain ranges on the full-document candidate list or across snapshots.
-  const painted = new Map<Candidate, Map<string, Range[]>>();
+  // A stable slot per visible block isolates registration failures even
+  // when two blocks use the same colour. Only the active batch holds ranges.
+  const painted = new Map<Candidate, Painting>();
+  function release(key: string, mark: Highlight) {
+    try {
+      if (highlights.get(key) === mark) highlights.delete(key);
+    } catch {
+      // Even if the registry is unavailable, drop our own live ranges.
+      try {
+        mark.clear?.();
+      } catch {
+        // A broken mark must not prevent cleanup of the remaining slots.
+      }
+    }
+  }
+  let revision = 0;
+  function retain(keep: Candidate[]) {
+    const turn = revision;
+    for (const [item, state] of painted) {
+      if (keep.includes(item)) continue;
+      painted.delete(item);
+      for (const [key, mark] of state.owned) release(key, mark);
+      // A registry callback may have started a newer viewport.
+      if (turn !== revision) return;
+    }
+  }
   function rangesFor(item: Candidate, result: NonNullable<FenceRows[number]>) {
     const groups = new Map<string, Range[]>();
     const [row] = boundedFenceRows(
@@ -158,7 +188,8 @@ export function bindReaderFences(
     if (row) {
       for (let j = 0; j < row.length; j += 3) {
         const name = names[row[j + 2]];
-        if (!name) continue;
+        if (!name || (item.colorFailures?.get(name) ?? 0) >= maxAttempts)
+          continue;
         const range = doc.createRange();
         range.setStart(item.text, row[j]);
         range.setEnd(item.text, row[j + 1]);
@@ -169,33 +200,63 @@ export function bindReaderFences(
     }
     return groups;
   }
-  function paint() {
-    clear();
+  function paint(item: Candidate, state: Painting) {
+    if (state.painting || disposed) return;
+    state.painting = true;
     try {
-      const groups = new Map<string, Range[]>();
-      for (const item of batch) {
-        const colors = painted.get(item);
-        if (!colors) continue;
-        for (const [name, ranges] of colors) {
-          const group = groups.get(name) ?? [];
-          group.push(...ranges);
-          groups.set(name, group);
-        }
-      }
-      for (const [name, ranges] of groups) {
-        const key = "agentic-code-" + name;
-        const mark = new Mark(...ranges);
-        mark.priority = -1; // Reader find (priority 0) always wins.
-        owned.set(key, mark);
-        highlights.set(key, mark);
-      }
-    } catch {
-      painted.clear();
-      clear();
+      paintPending(item, state);
+    } finally {
+      state.painting = false;
     }
+  }
+  function paintPending(item: Candidate, state: Painting) {
+    const active = () =>
+      !disposed && painted.get(item) === state && current() && valid(item);
+    if (state.retryRow) {
+      try {
+        state.pending = rangesFor(item, state.retryRow);
+        state.retryRow = undefined;
+        item.rangeFailures = 0;
+      } catch {
+        item.rangeFailures = (item.rangeFailures ?? 0) + 1;
+        if (item.rangeFailures >= maxAttempts) {
+          item.unavailable = true;
+          state.retryRow = undefined;
+        }
+        return;
+      }
+    }
+    for (const [name, ranges] of state.pending) {
+      if (!active()) return;
+      const key = "agentic-code-" + name + (state.slot ? "-" + state.slot : "");
+      let mark: Highlight | undefined;
+      try {
+        mark = new Mark(...ranges);
+        mark.priority = -1; // Reader find (priority 0) always wins.
+        if (!active()) return;
+        if (highlights.has(key)) throw Error("Occupied highlight slot");
+        highlights.set(key, mark);
+        if (!active()) {
+          release(key, mark);
+          return;
+        }
+        state.owned.set(key, mark);
+        item.colorFailures?.delete(name);
+      } catch {
+        if (mark) release(key, mark);
+        const counts = (item.colorFailures ??= new Map<string, number>());
+        const attempts = (counts.get(name) ?? 0) + 1;
+        counts.set(name, attempts);
+        if (attempts < maxAttempts) continue;
+      }
+      state.pending.delete(name);
+    }
+    if (!state.pending.size && !state.owned.size && item.colorFailures?.size)
+      item.unavailable = true;
   }
   function refresh() {
     if (disposed) return;
+    const turn = ++revision;
     const next: Candidate[] = [];
     let remaining = FENCE_LIMIT.total;
     if (current())
@@ -205,25 +266,33 @@ export function bindReaderFences(
         remaining -= item.value.length;
         if (next.length === FENCE_LIMIT.blocks || !remaining) break;
       }
-    if (
+    const unchanged =
       batch.length === next.length &&
-      next.every((item, i) => batch[i] === item) &&
-      !client.needsRetry(next.map((item) => !painted.has(item)))
-    )
+      next.every((item, i) => batch[i] === item);
+    // An observer triggered during release can return to the previous
+    // viewport after one of its blocks has already been removed.
+    if (!unchanged) batch = [];
+    retain(next);
+    for (const [item, state] of painted) {
+      if (disposed || turn !== revision) return;
+      if (state.retryRow || state.pending.size) paint(item, state);
+    }
+    if (disposed || turn !== revision) return;
+    if (next.length && (!current() || !next.every(valid))) {
+      batch = [];
+      client.cancel();
+      retain([]);
       return;
-    batch = next;
-    const previous = painted.size;
-    for (const item of painted.keys())
-      if (!next.includes(item)) painted.delete(item);
-    if (previous !== painted.size) paint();
+    }
     if (!next.length) return client.cancel();
+    if (unchanged && !client.needsRetry()) return;
+    batch = next;
     const live = () => {
       if (disposed || batch !== next) return false;
       if (current() && next.every(valid)) return true;
       batch = [];
-      painted.clear();
-      clear();
       client.cancel();
+      retain([]);
       return false;
     };
     client.run(
@@ -232,20 +301,27 @@ export function bindReaderFences(
       live,
       (rows) => {
         for (const [i, row] of rows.entries()) {
+          if (!live()) return;
           const item = next[i];
           if (!row || painted.has(item)) continue;
-          try {
-            painted.set(item, rangesFor(item, row));
-          } catch {
-            // A failed range must not erase its healthy neighbours.
-          }
+          const used = new Set([...painted.values()].map((s) => s.slot));
+          let slot = 0;
+          while (used.has(slot)) slot++;
+          const state: Painting = {
+            slot,
+            retryRow: row,
+            pending: new Map(),
+            owned: new Map(),
+          };
+          painted.set(item, state);
+          paint(item, state);
+          if (!live()) return;
         }
-        paint();
       },
       {
         document: tree,
         positions: next.map((item) => item.id),
-        completed: next.map((item) => painted.has(item)),
+        completed: next.map((item) => painted.has(item) || !!item.unavailable),
       }
     );
   }
@@ -269,9 +345,8 @@ export function bindReaderFences(
     observer.disconnect();
     unsubscribe();
     client.cancel();
-    painted.clear();
+    retain([]);
     batch = [];
-    clear();
     win.removeEventListener("pagehide", dispose);
   };
   win.addEventListener("pagehide", dispose, { once: true });

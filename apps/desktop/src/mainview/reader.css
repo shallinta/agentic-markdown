@@ -85,11 +85,37 @@
   --fence-name: #89c5ff;
   --fence-comment: #b3c1d2;
 }
-::highlight(agentic-code-keyword) { color: var(--fence-keyword); }
-::highlight(agentic-code-value) { color: var(--fence-value); }
-::highlight(agentic-code-string) { color: var(--fence-string); }
-::highlight(agentic-code-name) { color: var(--fence-name); }
-::highlight(agentic-code-comment) { color: var(--fence-comment); }
+/* One independent highlight per visible block, up to FENCE_LIMIT.blocks. */
+::highlight(agentic-code-keyword),
+::highlight(agentic-code-keyword-1),
+::highlight(agentic-code-keyword-2),
+::highlight(agentic-code-keyword-3) {
+  color: var(--fence-keyword);
+}
+::highlight(agentic-code-value),
+::highlight(agentic-code-value-1),
+::highlight(agentic-code-value-2),
+::highlight(agentic-code-value-3) {
+  color: var(--fence-value);
+}
+::highlight(agentic-code-string),
+::highlight(agentic-code-string-1),
+::highlight(agentic-code-string-2),
+::highlight(agentic-code-string-3) {
+  color: var(--fence-string);
+}
+::highlight(agentic-code-name),
+::highlight(agentic-code-name-1),
+::highlight(agentic-code-name-2),
+::highlight(agentic-code-name-3) {
+  color: var(--fence-name);
+}
+::highlight(agentic-code-comment),
+::highlight(agentic-code-comment-1),
+::highlight(agentic-code-comment-2),
+::highlight(agentic-code-comment-3) {
+  color: var(--fence-comment);
+}
 
 ::highlight(agentic-reader-find) {
   background-color: var(--reading-search-match);

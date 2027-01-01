@@ -126,7 +126,7 @@ test("module failures stop per document, a successful load elsewhere allows reco
       { document, positions: [i] }
     );
     await Promise.resolve();
-    expect(first.needsRetry([true])).toBe(i < 2);
+    expect(first.needsRetry()).toBe(i < 2);
   }
   expect(loads).toBe(3);
   const other = create();
@@ -248,7 +248,7 @@ test("unattributed failures isolate same-module neighbours and retry counts acro
         ["javascript", "typescript"],
         () => true,
         (rows, waiting) => {
-          if (waiting.size) expect(view.needsRetry([true, true])).toBe(false);
+          if (waiting.size) expect(view.needsRetry()).toBe(false);
           if (rows[ok]) painted = true;
         },
         {

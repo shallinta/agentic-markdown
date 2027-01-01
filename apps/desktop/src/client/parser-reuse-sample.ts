@@ -7,7 +7,7 @@ import type { EditorState } from "@codemirror/state";
 
 import { createMainImageSample } from "./editor-cache-snapshot";
 import { editorFaultSession, type EditorFaultSession } from "./editor-fault";
-import { createFenceLanguageLab } from "./fence-language-lab";
+import { createFenceLanguageLab, loadFenceWorker } from "./fence-language-lab";
 import { headingStructureState } from "./heading-structure";
 import { MARKDOWN_DERIVED_TOTAL_BUDGET } from "./markdown-cache-cost";
 import { createParserDecisions } from "./parser-retention-lab";
@@ -22,18 +22,22 @@ export function createMainParserLab(
     mode !== "baseline" &&
     mode !== "retain" &&
     mode !== "grace" &&
+    mode !== "fence-worker" &&
     mode !== "grace-multi"
   )
     return undefined;
   const retain = mode !== "baseline";
   const images = createMainImageSample(retain, readInflight);
   const highlights = createSourceHighlightSample();
-  const fences = createFenceLanguageLab();
+  const fences = createFenceLanguageLab(
+    mode === "fence-worker" ? loadFenceWorker : undefined
+  );
   return {
     label: {
       baseline: "切走暂停",
       retain: "保留解析",
       grace: "有限暂留",
+      "fence-worker": "围栏后台解析",
       "grace-multi": "多篇暂留",
     }[mode],
     sample: createParserReuseSample(),
@@ -45,7 +49,9 @@ export function createMainParserLab(
       fenceLanguageLab: fences.plugin,
       imageBudgetLab: retain ? images : undefined,
       parserGraceLab:
-        mode === "grace-multi" ? ("multi" as const) : mode === "grace",
+        mode === "grace-multi"
+          ? ("multi" as const)
+          : mode === "grace" || mode === "fence-worker",
       parserDecisions: retain ? createParserDecisions() : undefined,
       parserRetentionLabBytes: retain ? MARKDOWN_DERIVED_TOTAL_BUDGET : 0,
     },

@@ -13,6 +13,7 @@ type Sample = ReturnType<typeof sampleEditorCaches> & {
   highlights?: ReturnType<SourceHighlightSample["read"]>;
   fences?: ReturnType<FenceLanguageLab["read"]>;
   parsed?: ReturnType<FenceLanguageLab["parsed"]>;
+  background?: ReturnType<FenceLanguageLab["background"]>;
   timing?: ReturnType<TabSwitchTiming["read"]>;
 };
 
@@ -50,6 +51,7 @@ export function EditorCacheProbe({
             highlights: sourceHighlights?.read(),
             fences: fences?.read(),
             parsed: fences?.parsed(),
+            background: fences?.background(),
             timing: switchTiming?.read(),
             decisions: parserDecisions?.read(),
           })
@@ -75,6 +77,8 @@ export function EditorCacheProbe({
           ` · JS 围栏 ${sample.fences.status} · 需求视图 ${sample.fences.active} · 加载/复用 ${sample.fences.loads}/${sample.fences.hits}`}
         {sample?.parsed &&
           ` · 已解析块/码元/着色区间 ${sample.parsed.blocks}/${sample.parsed.units}/${sample.parsed.spans} · 失败 ${sample.parsed.failures}`}
+        {sample?.background &&
+          ` · 后台实例/在途/完成/失败 ${sample.background.live}/${sample.background.running}/${sample.background.completed}/${sample.background.failed} · 后台解析 ${sample.background.ms.toFixed(2)} 毫秒`}
         {sample?.timing &&
           ` · 切换毫秒（激活/挂载/帧一/帧二） 完成 ${sample.timing.completed} · 中断 ${sample.timing.interrupted} · 最近 ${sample.timing.recent.map((row) => row.map((ms) => ms.toFixed(1)).join("/")).join(" ")}`}
         {sample?.decisions &&

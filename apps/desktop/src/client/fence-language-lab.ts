@@ -7,12 +7,21 @@ import {
   syntaxTreeAvailable,
 } from "@codemirror/language";
 import { ViewPlugin, type EditorView } from "@codemirror/view";
-import type { Parser } from "@lezer/common";
-import { classHighlighter, highlightTree } from "@lezer/highlight";
 
 import { asyncMarkdownSession } from "./async-markdown";
 import { editorFaultSession } from "./editor-fault";
 import { getEditorMode, isSafeSource } from "./editor-mode-state";
+import {
+  empty,
+  FENCE_LIMIT,
+  measure,
+  type Grammar,
+  type Measurement,
+} from "./fence-measurement";
+import {
+  createFenceWorkerClient,
+  type FenceWorker,
+} from "./fence-worker-client";
 
 type VisibleEditor = Pick<EditorView, "state" | "visibleRanges">;
 const containers = new Set([
@@ -39,7 +48,7 @@ function scanVisible({ state, visibleRanges }: VisibleEditor, bodies?: Body[]) {
   const tree = syntaxTree(state);
   const folds = foldedRanges(state);
   let demand = false;
-  let remaining = 4096;
+  let remaining = FENCE_LIMIT.total;
   const complete = state
     .field(asyncMarkdownSession, false)
     ?.hasCompleteTree(state.doc, tree);
@@ -51,7 +60,7 @@ function scanVisible({ state, visibleRanges }: VisibleEditor, bodies?: Body[]) {
       enter(node) {
         if (
           (demand && !bodies) ||
-          bodies?.length === 4 ||
+          bodies?.length === FENCE_LIMIT.blocks ||
           node.to <= from ||
           node.from >= to
         )
@@ -93,7 +102,7 @@ function scanVisible({ state, visibleRanges }: VisibleEditor, bodies?: Body[]) {
         const length = node.to - node.from;
         const afterBom = fence.from === 1 && state.sliceDoc(0, 1) === "\uFEFF";
         if (
-          length > 2048 ||
+          length > FENCE_LIMIT.single ||
           length > remaining ||
           fence.parent?.name !== "Document" ||
           (!afterBom && state.doc.lineAt(fence.from).from !== fence.from) ||
@@ -108,7 +117,12 @@ function scanVisible({ state, visibleRanges }: VisibleEditor, bodies?: Body[]) {
         remaining -= length;
       },
     });
-    if ((demand && !bodies) || bodies?.length === 4 || !remaining) break;
+    if (
+      (demand && !bodies) ||
+      bodies?.length === FENCE_LIMIT.blocks ||
+      !remaining
+    )
+      break;
   }
   return demand;
 }
@@ -129,28 +143,11 @@ function javascriptLoader() {
   return async () => (await description.load()).language.parser;
 }
 
-type Grammar = Pick<Parser, "parse">;
-const empty = () => ({ blocks: 0, units: 0, spans: 0, failures: 0 });
-
-function measure(view: VisibleEditor, parser: Grammar) {
-  const bodies: Body[] = [];
-  scanVisible(view, bodies);
-  const result = empty();
-  for (const body of bodies) {
-    try {
-      const tree = parser.parse(view.state.sliceDoc(body.from, body.to));
-      let spans = 0;
-      highlightTree(tree, classHighlighter, () => {
-        spans++;
-      });
-      result.blocks++;
-      result.units += body.to - body.from;
-      result.spans += spans;
-    } catch {
-      result.failures++;
-    }
-  }
-  return result;
+type Engine = Grammar | (() => FenceWorker);
+export async function loadFenceWorker() {
+  const { default: LocalWorker } =
+    await import("./fence-parser.worker?worker&inline");
+  return () => new LocalWorker();
 }
 
 function schedule(run: () => void) {
@@ -159,11 +156,15 @@ function schedule(run: () => void) {
 }
 
 export function createFenceLanguageLab(
-  load: () => Promise<Grammar> = javascriptLoader(),
+  load: () => Promise<Engine> = javascriptLoader(),
   defer = schedule
 ) {
-  const active = new Set<{ queue(): void; result: ReturnType<typeof empty> }>();
-  let parser: Grammar | undefined;
+  const active = new Set<{
+    queue(): void;
+    result: Measurement;
+    client?: ReturnType<typeof createFenceWorkerClient>;
+  }>();
+  let parser: Engine | undefined;
   let loads = 0;
   let hits = 0;
   let status: "空闲" | "加载中" | "可用" | "失败" = "空闲";
@@ -188,13 +189,33 @@ export function createFenceLanguageLab(
     let cancel: (() => void) | undefined;
     const slot = {
       result: empty(),
+      client: undefined as
+        ReturnType<typeof createFenceWorkerClient> | undefined,
       queue() {
         const current = generation;
         cancel = defer(() => {
           if (current !== generation || !parser) return;
           cancel = undefined;
-          const result = measure(view, parser);
-          if (current === generation) slot.result = result;
+          const bodies: Body[] = [];
+          scanVisible(view, bodies);
+          if (!bodies.length) {
+            slot.client?.cancel(true);
+            return;
+          }
+          const texts = bodies.map(({ from, to }) =>
+            view.state.sliceDoc(from, to)
+          );
+          function publish(result: Measurement) {
+            if (
+              current === generation &&
+              !view.state.field(editorFaultSession, false)?.fault
+            )
+              slot.result = result;
+          }
+          if (typeof parser === "function") {
+            slot.client ??= createFenceWorkerClient(parser);
+            slot.client.run(texts, publish);
+          } else publish(measure(texts, parser));
         });
       },
     };
@@ -202,6 +223,7 @@ export function createFenceLanguageLab(
       generation++;
       cancel?.();
       cancel = undefined;
+      slot.client?.cancel(!next);
       slot.result = empty();
       if (!next) {
         active.delete(slot);
@@ -237,6 +259,20 @@ export function createFenceLanguageLab(
       hits,
       status: active.size ? status : "无需求",
     }),
+    background() {
+      if (typeof parser !== "function") return undefined;
+      const total = { live: 0, running: 0, completed: 0, failed: 0, ms: 0 };
+      for (const { client } of active) {
+        if (!client) continue;
+        const sample = client.read();
+        if (sample.live) total.live++;
+        if (sample.state === "解析中") total.running++;
+        if (sample.state === "完成") total.completed++;
+        if (sample.state === "失败") total.failed++;
+        total.ms += sample.ms;
+      }
+      return total;
+    },
     parsed() {
       const total = empty();
       for (const { result } of active) {

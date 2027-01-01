@@ -74,7 +74,7 @@ export async function createMainWindow({
   const parserPreload =
     !labPreload && url === PACKAGED_VIEW_URL &&
     (parserMode === "baseline" || parserMode === "retain" ||
-      parserMode === "grace" || parserMode === "grace-multi")
+      parserMode === "grace" || parserMode === "grace-multi" || parserMode === "fence-worker")
       ? `;globalThis.__AGENTIC_MARKDOWN_MAIN_PARSER_LAB__ = "${parserMode}";`
       : "";
   const windowState = await loadWindowState();

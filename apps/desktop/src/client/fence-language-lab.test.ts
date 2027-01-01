@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 
 import { ensureSyntaxTree } from "@codemirror/language";
+import { classHighlighter, highlightTree } from "@lezer/highlight";
 import { parser } from "@lezer/javascript";
 
 import { editorFaultSession } from "./editor-fault";
@@ -10,12 +11,47 @@ import {
   switchEditorMode,
 } from "./editor-mode";
 import { createFenceLanguageLab, needsJavaScript } from "./fence-language-lab";
+import { measure, visitJavaScriptSpans } from "./fence-measurement";
+import type { FenceWorker } from "./fence-worker-client";
 import {
   codeToggleTransaction,
   headingStructureReady,
 } from "./heading-folding";
 import { headingStructureSteps } from "./heading-structure";
 import { createRawEditorState } from "./raw-buffer";
+
+test("iterative standalone JavaScript spans match Lezer, including nested styles and unfinished expressions", () => {
+  for (const text of [
+    "const second = 7",
+    "class A { #n = 1; f() { return this.#n++ } }",
+    "async function f(n) { return obj.m(new X(n)) }",
+    "`中文🙂 ${foo(1)}: ${`inner ${2}`}`",
+    'let x = "a\\tb"; /* note */ /a/g.test(x)',
+    "x = (5 + ; // error",
+    "1+".repeat(100),
+    "<".repeat(64),
+  ]) {
+    const tree = parser.parse(text);
+    const expected: unknown[] = [];
+    const actual: unknown[] = [];
+    highlightTree(tree, classHighlighter, (...span) => expected.push(span));
+    visitJavaScriptSpans(tree, (...span) => actual.push(span));
+    expect(actual).toEqual(expected);
+  }
+});
+
+test("one dense fence followed by two keeps the full span count", () => {
+  const text = "1+".repeat(1024);
+  for (const blocks of [1, 2, 1, 2]) {
+    const units = blocks * text.length;
+    expect(measure(Array<string>(blocks).fill(text), parser)).toEqual({
+      blocks,
+      units,
+      spans: units,
+      failures: 0,
+    });
+  }
+});
 
 function editor(text = "~~~js\n42\n~~~") {
   return {
@@ -195,6 +231,62 @@ function controlled() {
 
 const fence = (text: string) => "~~~js\n" + text + "\n~~~";
 const none = { blocks: 0, units: 0, spans: 0, failures: 0 };
+
+test("worker results belong to a view generation, even across same-length edits", async () => {
+  const queue = controlled();
+  const workers: FenceWorker[] = [];
+  const texts: string[][] = [];
+  let stopped = 0;
+  const lab = createFenceLanguageLab(
+    () =>
+      Promise.resolve(() => {
+        const stub: FenceWorker = {
+          onerror: null,
+          onmessage: null,
+          onmessageerror: null,
+          postMessage(request) {
+            texts.push(request.texts);
+          },
+          terminate() {
+            stopped++;
+          },
+        };
+        workers.push(stub);
+        return stub;
+      }),
+    queue.defer
+  );
+  const view = mount(lab);
+  await Promise.resolve();
+  queue.tasks.shift()!();
+  const stale = workers[0].onmessage!;
+  view.change(editor(fence("++")).state);
+  expect(stopped).toBe(1);
+  queue.tasks.shift()!();
+  expect(texts).toEqual([["42"], ["++"]]);
+  const deliver = (id: number) =>
+    new MessageEvent("message", {
+      data: { id, blocks: 1, units: 2, spans: 1, failures: 0, ms: 12 },
+    });
+  stale(deliver(1));
+  expect(lab.parsed()).toEqual(none);
+  expect(lab.background()?.running).toBe(1);
+  workers[1].onmessage!(deliver(2));
+  expect(lab.parsed().units).toBe(2);
+  expect(lab.background()?.ms).toBe(12);
+  view.change(editor("~~~js\n++").state);
+  queue.tasks.shift()!();
+  expect(lab.read().active).toBe(1);
+  expect(stopped).toBe(2);
+  expect(lab.background()?.live).toBe(0);
+  expect(lab.parsed()).toEqual(none);
+  expect(texts).toHaveLength(2);
+  view.change(editor().state);
+  queue.tasks.shift()!();
+  view.visible(false);
+  expect(stopped).toBe(3);
+  view.destroy();
+});
 
 test("BOM is not indentation and a separator LF is not code", async () => {
   const queue = controlled();

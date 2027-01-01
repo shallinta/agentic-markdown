@@ -32,7 +32,7 @@ import {
   headingStructureReady,
 } from "./heading-folding";
 import { headingStructureSteps } from "./heading-structure";
-import { createRawEditorState } from "./raw-buffer";
+import { createRawEditorState, rawText } from "./raw-buffer";
 import { createRegionFenceSample, repaintThree } from "./region-fence-sample";
 
 test("iterative standalone JavaScript spans match Lezer, including nested styles and unfinished expressions", () => {
@@ -185,6 +185,7 @@ function mount(
 test("short folds suppress demand even when visibleRanges do not change", () => {
   for (const text of [
     "~~~js\n42\n~~~",
+    "   ~~~js\n  42\n ~~~",
     "~~~js\n42\n",
     "~~~js\n42\n\n",
     "> ~~~js\n> 42\n> ~~~",
@@ -1042,7 +1043,10 @@ test("ordinary highlighting loads only for visible eligible bodies and rejects l
     "~~~javascriptX\n42\n~~~",
     "~~~js\n42",
     "> ~~~js\n> 42\n> ~~~",
-    " ~~~js\n42\n ~~~",
+    "    ~~~js\n    42\n    ~~~",
+    "  ~~~js\n42\n    ~~~",
+    "- ~~~js\n  42\n  ~~~",
+    "   " + fence("   " + "1".repeat(2046)),
     fence("1".repeat(2049)),
   ])
     mount({ plugin }, editor(text)).destroy();
@@ -1435,8 +1439,9 @@ test("BOM is not indentation and a separator LF is not code", async () => {
   expect(needsJavaScript(editor(fence("")))).toBe(false);
   for (const [text, units] of [
     ["\uFEFF~~~js\r\n42\r\n  ~~~", 2],
-    ["\uFEFF " + fence("42"), 0],
-    [" " + fence("42"), 0],
+    ["\uFEFF " + fence("42"), 2],
+    [" " + fence("42"), 2],
+    ["\uFEFF   " + fence("   42"), 5],
     [fence("\n"), 1],
     [fence("\n\n"), 2],
   ] as const) {
@@ -1458,8 +1463,8 @@ test("parse only unique visible whole bodies with separate block, total and coun
     fence("offscreen"),
     fence("x".repeat(2049)),
     "> ~~~js\n> 42\n> ~~~",
-    "  ~~~js\n    42\n  ~~~",
-    fence("a".repeat(2048)),
+    "    ~~~js\n    42\n    ~~~",
+    "  " + fence("a".repeat(2048)),
     fence("b".repeat(2047)),
     fence("12"),
     fence("3"),
@@ -1537,6 +1542,92 @@ test("parser exception is local, and isolated edits or an unclosed body cannot r
   view.change(editor().state.update({ effects: safeSourceEffects() }).state);
   expect(lab.parsed()).toEqual(none);
   view.destroy();
+});
+
+test("indented top-level fences keep editable LF coordinates and exact token ranges", async () => {
+  for (const start of [" ", "标题\n\n  ", "\uFEFF   "]) {
+    const queue = controlled();
+    const replies: (() => void)[] = [];
+    const sent: string[][] = [];
+    const [plugin] = createEditingFenceHighlighting(
+      workerLoader(replies, sent),
+      queue.defer
+    );
+    const body = "  // 中文🙂\r  \n\tconst 茶 = 42;\r\nreturn 茶;";
+    const raw = start + "~~~Js 示例\r\n" + body + "\r\n   ~~~~";
+    const view = {
+      ...editor(raw),
+      update(transactions: unknown[]) {
+        expect(transactions).toEqual([]);
+      },
+    };
+    const instance = mount({ plugin }, view);
+    queue.tasks.shift()!();
+    await Promise.resolve();
+    replies.shift()!();
+    const code = body.replace(/\r\n?/g, "\n");
+    expect(sent).toEqual([[code]]);
+    const first = view.state.doc.lineAt(start.length).to + 1;
+    const expected: unknown[] = [];
+    highlightTree(parser.parse(code), classHighlighter, (a, b, name) =>
+      expected.push([first + a, first + b, "cm-fence-color " + name])
+    );
+    const actual: unknown[] = [];
+    instance.plugin.decorations.between(
+      0,
+      view.state.doc.length,
+      (a, b, mark) => {
+        actual.push([a, b, (mark.spec as { class: string }).class]);
+      }
+    );
+    expect(actual).toEqual(expected);
+    expect(view.state.field(rawText)).toBe(raw);
+    instance.change(
+      view.state.update({ effects: switchEditorMode("source") }).state
+    );
+    expect(instance.plugin.decorations.size).toBe(0);
+    instance.destroy();
+  }
+});
+
+test("indent edits invalidate pending colors and count literal whitespace toward the cap", async () => {
+  const queue = controlled();
+  const replies: (() => void)[] = [];
+  const sent: string[][] = [];
+  const [plugin] = createEditingFenceHighlighting(
+    workerLoader(replies, sent),
+    queue.defer
+  );
+  const code = "   " + " ".repeat(2043) + "42";
+  const raw = "   " + fence(code);
+  const view = {
+    ...editor(raw),
+    update(transactions: unknown[]) {
+      expect(transactions).toEqual([]);
+    },
+  };
+  const instance = mount({ plugin }, view);
+  queue.tasks.shift()!();
+  await Promise.resolve();
+  expect(sent).toEqual([[code]]);
+  instance.change(
+    view.state.update({ changes: { from: 0, insert: " " } }).state
+  );
+  replies.shift()!();
+  expect(instance.plugin.decorations.size).toBe(0);
+  expect(queue.tasks).toHaveLength(0);
+  instance.change(editor(raw).state);
+  queue.tasks.shift()!();
+  await Promise.resolve();
+  replies.shift()!();
+  expect(instance.plugin.decorations.iter().from).toBe(raw.indexOf("42"));
+  instance.change(
+    view.state.update({ changes: { from: raw.indexOf("42"), insert: " " } })
+      .state
+  );
+  expect(instance.plugin.decorations.size).toBe(0);
+  expect(queue.tasks).toHaveLength(0);
+  instance.destroy();
 });
 
 test("ordinary editor reassigns dialects on same-length label changes without stale colors", async () => {

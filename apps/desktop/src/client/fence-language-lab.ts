@@ -103,7 +103,7 @@ function scanVisible(
         // ancestor heading fold hides the whole body, even on a full viewport.
         let hidden = false;
         // An unclosed fence can leave its final LF outside the fold.
-        const openingEnd = state.doc.lineAt(info.from).to;
+        const { from: lineStart, to: openingEnd } = state.doc.lineAt(info.from);
         folds.between(openingEnd, openingEnd, (start, end) => {
           if (start <= openingEnd && end > openingEnd) {
             hidden = true;
@@ -123,12 +123,17 @@ function scanVisible(
         // A single continuous body maps to Markdown offsets without decoding
         // list indentation or removing quote marks. Never parse a partial block.
         const length = node.to - node.from;
-        const afterBom = fence.from === 1 && state.sliceDoc(0, 1) === "\uFEFF";
+        // CodeText already includes each editable line's indentation. Keep
+        // it in LF coordinates so marks, limits and scroll reuse agree.
+        const prefixLength = fence.from - lineStart;
+        const allowedPrefix = lineStart === 0 ? /^\uFEFF? {0,3}$/ : /^ {1,3}$/;
         if (
           length > FENCE_LIMIT.single ||
           length > remaining ||
           fence.parent?.name !== "Document" ||
-          (!afterBom && state.doc.lineAt(fence.from).from !== fence.from) ||
+          (prefixLength !== 0 &&
+            (prefixLength > 4 ||
+              !allowedPrefix.test(state.sliceDoc(lineStart, fence.from)))) ||
           node.from !== openingEnd + 1 ||
           close?.name !== "CodeMark" ||
           node.to !== state.doc.lineAt(close.from).from - 1 ||

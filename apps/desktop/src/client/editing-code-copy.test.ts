@@ -2,7 +2,6 @@ import { expect, test } from "bun:test";
 
 import type { EditorView } from "@codemirror/view";
 
-import { parseEditingMarkdown as parseCanonicalMarkdown } from "./canonical-parser";
 import { codeCopyTarget, rawCodeTarget } from "./code-copy-target";
 import {
   createCurrentCanonical,
@@ -10,6 +9,7 @@ import {
 } from "./current-canonical";
 import type { CanonicalRequest } from "./current-canonical-protocol";
 import { createEditingCodeCopy } from "./editing-code-copy";
+import { parseEditingCodeCopy } from "./editing-code-tree";
 import { createRawEditorState } from "./raw-buffer";
 
 function setup(raw = "```\na\n```\n\n~~~\nb\n~~~") {
@@ -72,7 +72,7 @@ function setup(raw = "```\na\n```\n\n~~~\nb\n~~~") {
             ok: true,
             result: {
               ...request,
-              tree: parseCanonicalMarkdown(raw),
+              tree: parseEditingCodeCopy(raw),
               milliseconds: 1,
             },
           }
@@ -94,6 +94,55 @@ function setup(raw = "```\na\n```\n\n~~~\nb\n~~~") {
     settle: () => settle?.(),
   };
 }
+test("copying indented code separates colliding breaks but keeps real CRLF", async () => {
+  for (const indent of [" ", "  ", "   "]) {
+    const raw =
+      "\uFEFF" +
+      indent +
+      "~~~Js\r\n" +
+      indent +
+      "// 中文🙂\r" +
+      indent +
+      "\n\tconst n = 42;\r\n" +
+      indent +
+      "end\n ~~~";
+    const state = createRawEditorState(raw);
+    const view = {
+      state,
+      posAtCoords: () => state.doc.toString().indexOf("const"),
+    } as unknown as EditorView;
+    const target = codeCopyTarget(view, 0, 0)!;
+    expect(target.kind).toBe("FencedCode");
+    const h = setup(raw);
+    try {
+      h.owner.open({ raw, target, valid: () => true });
+      h.reply();
+      await Promise.resolve();
+      expect(h.owner.select()).toBe(true);
+      expect(h.writes).toEqual([
+        "// 中文🙂\n\n" +
+          " ".repeat(4 - indent.length) +
+          "const n = 42;\r\nend",
+      ]);
+      h.settle();
+      await Promise.resolve();
+    } finally {
+      h.owner.dispose();
+    }
+  }
+});
+
+test("an indented blank at EOF survives copying even with uniform line breaks", () => {
+  for (const eol of ["\n", "\r", "\r\n"]) {
+    for (const prefix of ["", "前\r\n\r\n"]) {
+      const raw = prefix + ["  ~~~js", "  abc", "  "].join(eol);
+      const { children } = parseEditingCodeCopy(raw);
+      const code = children[children.length - 1];
+      expect(code?.type === "code" && code.value).toBe("abc" + eol);
+    }
+  }
+});
+
 test("frontmatter raw target and editing canonical owner copy only real body code", async () => {
   const raw =
     "\uFEFF---\r\n```js\r\nfake\r\n```\r\n---\r\n\r\n```js\r\nconst real = 1\r\n```";

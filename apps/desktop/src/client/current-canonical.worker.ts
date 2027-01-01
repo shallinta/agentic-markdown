@@ -1,7 +1,8 @@
 import { EDITING_CANONICAL_PROFILE } from "../shared/markdown-profile";
 
-import { parseCanonicalMarkdown } from "./canonical-parser";
+import { parseReadingMarkdown } from "./canonical-parser";
 import { isCanonicalRequest } from "./current-canonical-protocol";
+import { parseEditingCodeCopy } from "./editing-code-tree";
 
 self.addEventListener("message", (event: MessageEvent<unknown>) => {
   const request = event.data;
@@ -9,12 +10,10 @@ self.addEventListener("message", (event: MessageEvent<unknown>) => {
     if (!isCanonicalRequest(request))
       throw Error("Invalid current canonical request");
     const start = performance.now();
-    const tree = parseCanonicalMarkdown(
-      request.text,
+    const tree =
       request.config === EDITING_CANONICAL_PROFILE
-        ? "editing-semantic"
-        : "reading-legacy"
-    );
+        ? parseEditingCodeCopy(request.text)
+        : parseReadingMarkdown(request.text);
     self.postMessage({
       ok: true,
       result: {

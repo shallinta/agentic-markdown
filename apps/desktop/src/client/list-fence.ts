@@ -32,24 +32,29 @@ export function listFence(
   if (!prefix) return;
   const open = doc.lineAt(fence.from);
   const width = prefix[0].length;
+  const openWidth = fence.from - open.from;
   const close = fence.lastChild;
   if (
-    fence.from - open.from !== width ||
-    (first.from !== open.from &&
-      doc.sliceString(open.from, fence.from) !== " ".repeat(width)) ||
+    openWidth < width ||
+    openWidth > width + 3 ||
+    (first.from === open.from
+      ? openWidth !== width
+      : doc.sliceString(open.from, fence.from) !== " ".repeat(openWidth)) ||
     close?.name !== "CodeMark" ||
     close.from <= open.to
   )
     return;
   const end = doc.lineAt(close.from);
+  const closeWidth = close.from - end.from;
   const from = open.to + 1;
   const to = end.from - 1;
   // At most one prefix per LF plus the first line's prefix.
   if (
     to <= from ||
-    to - from > (width + 1) * FENCE_LIMIT.single + width ||
-    close.from - end.from !== width ||
-    doc.sliceString(end.from, close.from) !== " ".repeat(width)
+    to - from > (openWidth + 1) * FENCE_LIMIT.single + openWidth ||
+    closeWidth < width ||
+    closeWidth > width + 3 ||
+    doc.sliceString(end.from, close.from) !== " ".repeat(closeWidth)
   )
     return;
   const cursor = fence.cursor();
@@ -66,8 +71,13 @@ export function listFence(
   let covered = from;
   for (let at = from; at <= to;) {
     const line = doc.lineAt(at);
+    const prefixText = doc.sliceString(at, Math.min(at + openWidth, line.to));
+    const content = prefixText.search(/[^ ]/);
+    if (content >= 0 && (content < width || prefixText[content] === "\t"))
+      return;
+    // Lezer removes only the list indentation. The language parser also
+    // needs up to the opener's extra spaces removed, never actual code.
     const start = Math.min(at + width, line.to);
-    if (/[^ ]/.test(doc.sliceString(at, start))) return;
     const next = Math.min(line.to + 1, to);
     // Lezer may join unindented blank lines to the preceding CodeText.
     // Check the entire covered range without letting it span indentation.
@@ -77,9 +87,10 @@ export function listFence(
       covered = cursor.to;
     }
     if (start < next && covered < next) return;
-    units += next - start;
+    const code = at + (content < 0 ? prefixText.length : content);
+    units += next - code;
     if (units > FENCE_LIMIT.single) return;
-    lines.push(start - from, line.to - from);
+    lines.push(code - from, line.to - from);
     at = line.to + 1;
   }
   if (

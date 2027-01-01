@@ -176,18 +176,83 @@ test("wide source offsets survive both mapping and painting without widening wor
   }
 });
 
+test("opener strips only available spaces, regardless of closer indentation", () => {
+  for (const marker of ["-", "  10. ", "   123456789.   "]) {
+    const pad = " ".repeat(marker.length + 1);
+    for (let open = 0; open <= 3; open++) {
+      for (let close = 0; close <= 3; close++) {
+        const source = [
+          marker + " 说明",
+          "",
+          pad + " ".repeat(open) + "~~~js",
+          pad + "/* 茶🙂",
+          pad + " ",
+          "",
+          pad + "  中间",
+          pad + "    */",
+          pad + "   42",
+          pad + " ".repeat(close) + "~~~",
+        ].join("\r\n");
+        const { doc, body, text } = project(source)!;
+        const list = parseReadingMarkdown(source).children[0];
+        const code = list.type === "list" && list.children[0].children[1];
+        expect(
+          code && code.type === "code" && code.value.replace(/\r\n/g, "\n")
+        ).toBe(text);
+        expect(body.units).toBe(text.length);
+        const spans = mappedSpans(body, encodeFenceSpans([text], parser)[0]!);
+        const marks = [];
+        for (let i = 0; i < spans.length; i += 3)
+          marks.push(
+            doc.sliceString(body.from + spans[i], body.from + spans[i + 1])
+          );
+        expect(marks).toEqual([
+          "/* 茶🙂",
+          ...(open ? [] : [" "]),
+          " ".repeat(Math.max(0, 2 - open)) + "中间",
+          " ".repeat(4 - open) + "*/",
+          "42",
+        ]);
+      }
+    }
+  }
+  expect(project("- ~~~js\n  x\n   ~~~")?.text).toBe("x");
+  expect(project("-  ~~~js\n   x\n      ~~~")?.text).toBe("x");
+  expect(project("- 说明\n\n    ~~~js\n    \tx\n  ~~~")?.text).toBe("\tx");
+});
+
+test("a wide indented list fence keeps the last token at the source position", () => {
+  const pad = " ".repeat(20);
+  const source =
+    "   123456789.    说明\n\n" +
+    pad +
+    "~~~js\n" +
+    (pad + "\n").repeat(4094) +
+    pad +
+    "42\n" +
+    pad +
+    "~~~";
+  const { body, text } = project(source)!;
+  expect(text).toBe("\n".repeat(4094) + "42");
+  const spans = mappedSpans(body, encodeFenceSpans([text], parser)[0]!);
+  const token = fenceColors([body], [spans]).iter();
+  expect(token.from).toBe(source.indexOf("42"));
+  expect(token.to).toBe(source.indexOf("42") + 2);
+  expect(project(source.replace("42", "420"))).toBeUndefined();
+});
+
 test("skip incomplete, nested, misaligned and ambiguous list prefixes", () => {
   for (const source of [
     "- ~~~js\n  x",
     "- ~~~js\n  x\n  ~~",
-    "- ~~~js\n  x\n   ~~~",
+    "- ~~~js\n  x\n      ~~~",
     "- ~~~js\n x\n  ~~~",
     "- ~~~js\n\tx\n  ~~~",
-    "-  ~~~js\n   x\n    ~~~",
-    "- first\n\n    ~~~js\n    x\n    ~~~",
-    "-  first\n\n    ~~~js\n    x\n    ~~~",
+    "- first\n\n      ~~~js\n      x\n  ~~~",
+    "- first\n\n    ~~~js\n  \tx\n    ~~~",
+    "- first\n\n    ~~~js\n   \tx\n    ~~~",
     "- first\n\n\t~~~js\n\tx\n\t~~~",
-    " - first\n\n    ~~~js\n    x\n    ~~~",
+    " - first\n\n    ~~~js\n    x\n   \t~~~",
     "-\tfirst\n\n    ~~~js\n    x\n    ~~~",
     "-     first\n\n  ~~~js\n  x\n  ~~~",
     "- first\n  - next\n    ~~~js\n    x\n    ~~~",

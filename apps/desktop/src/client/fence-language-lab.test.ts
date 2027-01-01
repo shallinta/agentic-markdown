@@ -1064,6 +1064,11 @@ for (const [kind, block, marker] of [
     "  -    说明\n\n       ~~~js\n       /* 茶🙂\n\n       > */\n       12\n       ~~~\n  - 后文",
     "       > */",
   ],
+  [
+    "indented list fence with a shallower closing mark",
+    "- 说明\n\n     ~~~js\n  /* 茶🙂\n    \n     > */\n   12\n   ~~~\n- 后文",
+    "     > */",
+  ],
 ] as const) {
   test(`${kind} code sends one complete body, splits comments and ignores late replies in source`, async () => {
     const queue = controlled(),

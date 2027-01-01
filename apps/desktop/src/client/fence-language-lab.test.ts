@@ -117,9 +117,11 @@ function mount(
       create(editorView: typeof view): {
         decorations: DecorationSet;
         resume(): void;
+        docViewUpdate(): void;
         update(update: {
           view: typeof view;
           viewportChanged: boolean;
+          docChanged: boolean;
           state?: typeof view.state;
           startState?: typeof view.state;
           transactions?: never[];
@@ -131,12 +133,13 @@ function mount(
   return {
     plugin,
     destroy: () => plugin.destroy(),
-    change(state: typeof view.state) {
+    change(state: typeof view.state, viewportChanged = false) {
       const startState = view.state;
       view.state = state;
       plugin.update({
         view,
-        viewportChanged: false,
+        viewportChanged,
+        docChanged: !startState.doc.eq(state.doc),
         startState,
         state,
         transactions: [],
@@ -144,7 +147,14 @@ function mount(
     },
     visible(show: boolean) {
       view.visibleRanges = show ? [{ from: 6, to: 8 }] : [];
-      plugin.update({ view, viewportChanged: true });
+      plugin.update({
+        view,
+        viewportChanged: true,
+        docChanged: false,
+        startState: view.state,
+        state: view.state,
+        transactions: [],
+      });
     },
   };
 }
@@ -276,7 +286,7 @@ test("verified rows map from LF offsets, including BOM, emoji, a failed neighbou
   ).toBe(4096);
 });
 
-test("color refresh never dispatches a transaction or publishes a stale, composing or hidden batch", async () => {
+function colorHarness(color: true | "reuse", text?: string) {
   const queue = controlled();
   const responses: (() => void)[] = [];
   const lab = createFenceLanguageLab(
@@ -303,18 +313,121 @@ test("color refresh never dispatches a transaction or publishes a stale, composi
         return worker;
       }),
     queue.defer,
-    true
+    color
   );
   let updates = 0;
   const view = {
-    ...editor(),
+    ...editor(text),
     compositionStarted: false,
     update(transactions: unknown[]) {
       expect(transactions).toEqual([]);
       updates++;
     },
   };
+  if (text) {
+    expect(ensureSyntaxTree(view.state, text.length, 100)).not.toBeNull();
+    view.state = view.state.update({}).state;
+  }
   const mounted = mount(lab, view);
+  return { lab, queue, responses, mounted, view, updates: () => updates };
+}
+
+test("only the reuse experiment keeps eligible colors across a pure scroll", async () => {
+  const first = fence("1+2");
+  const text = first + "\n\n" + fence("3+4");
+  for (const color of [true, "reuse"] as const) {
+    const { lab, queue, responses, mounted, view } = colorHarness(color, text);
+    view.visibleRanges = [{ from: 6, to: 8 }];
+    await Promise.resolve();
+    queue.tasks.shift()!();
+    responses.shift()!();
+    const marks = () => mounted.plugin.decorations.size;
+    expect(marks()).toBe(3);
+    view.visibleRanges = [{ from: 0, to: text.length }];
+    mounted.change(view.state, true);
+    mounted.plugin.docViewUpdate();
+    const kept = color === "reuse" ? 3 : 0;
+    expect(marks()).toBe(kept);
+    expect(lab.background()?.redraw?.scroll).toMatchObject({ before: 3, kept });
+    queue.tasks.shift()!();
+    responses.shift()!();
+    expect(marks()).toBe(6);
+    view.visibleRanges = [{ from: first.length + 2, to: text.length }];
+    mounted.change(view.state, true);
+    expect(marks()).toBe(kept);
+    if (kept)
+      expect(mounted.plugin.decorations.iter().from).toBe(first.length + 8);
+    queue.tasks.shift()!();
+    responses.shift()!();
+    expect(marks()).toBe(3);
+    mounted.change(view.state, true);
+    queue.tasks.shift()!();
+    const changed = view.state.update({
+      changes: { from: 6, to: 7, insert: "8" },
+    }).state;
+    mounted.change(changed, true);
+    mounted.plugin.docViewUpdate();
+    if (kept)
+      expect(lab.background()?.redraw?.edit).toMatchObject({
+        before: kept,
+        kept: 0,
+      });
+    else expect(lab.background()?.redraw?.edit).toBeUndefined();
+    responses.shift()!();
+    expect(marks()).toBe(0);
+    queue.tasks.shift()!();
+    responses.shift()!();
+    expect(marks()).toBe(3);
+    mounted.visible(false);
+    expect(marks()).toBe(0);
+    expect(lab.background()?.redraw).toBeUndefined();
+    mounted.destroy();
+  }
+});
+
+test("a deferred refresh keeps the same document's colors until a new result", async () => {
+  const { queue, responses, mounted, view } = colorHarness("reuse");
+  await Promise.resolve();
+  queue.tasks.shift()!();
+  responses.shift()!();
+  mounted.change(view.state, true);
+  view.compositionStarted = true;
+  queue.tasks.shift()!();
+  responses.shift()!();
+  view.compositionStarted = false;
+  mounted.plugin.resume();
+  mounted.plugin.resume();
+  expect(queue.tasks.length).toBe(1);
+  expect(mounted.plugin.decorations.size).toBe(1);
+  queue.tasks.shift()!();
+  responses.shift()!();
+  expect(mounted.plugin.decorations.size).toBe(1);
+  mounted.destroy();
+});
+
+test("moving the batch boundary drops a still-visible but now over-budget body", async () => {
+  const block = fence("1+".repeat(1024));
+  const text = [block, block, block].join("\n\n");
+  const { queue, responses, mounted, view } = colorHarness("reuse", text);
+  view.visibleRanges = [{ from: block.length + 2, to: text.length }];
+  await Promise.resolve();
+  queue.tasks.shift()!();
+  responses.shift()!();
+  expect(mounted.plugin.decorations.size).toBe(4096);
+  view.visibleRanges = [{ from: 0, to: text.length }];
+  mounted.change(view.state, true);
+  expect(mounted.plugin.decorations.size).toBe(2048);
+  expect(mounted.plugin.decorations.iter().from).toBe(block.length + 8);
+  queue.tasks.shift()!();
+  responses.shift()!();
+  expect(mounted.plugin.decorations.size).toBe(4096);
+  expect(mounted.plugin.decorations.iter().from).toBe(6);
+  mounted.destroy();
+});
+
+test("color refresh never dispatches a transaction or publishes a stale, composing or hidden batch", async () => {
+  const { lab, queue, responses, mounted, view, updates } =
+    colorHarness("reuse");
   await Promise.resolve();
   queue.tasks.shift()!();
   mounted.change(editor(fence("++")).state);
@@ -323,12 +436,12 @@ test("color refresh never dispatches a transaction or publishes a stale, composi
   expect(mounted.plugin.decorations.size).toBe(0);
   view.compositionStarted = true;
   responses.shift()!();
-  expect(updates).toBe(0);
+  expect(updates()).toBe(0);
   view.compositionStarted = false;
   mounted.plugin.resume();
   queue.tasks.shift()!();
   responses.shift()!();
-  expect(updates).toBe(1);
+  expect(updates()).toBe(1);
   expect(mounted.plugin.decorations.size).toBe(1);
   expect(lab.background()?.marks).toBe(1);
   mounted.change(
@@ -339,7 +452,7 @@ test("color refresh never dispatches a transaction or publishes a stale, composi
   mounted.change(editor().state);
   queue.tasks.shift()!();
   responses.shift()!();
-  expect(updates).toBe(2);
+  expect(updates()).toBe(2);
   mounted.visible(false);
   expect(mounted.plugin.decorations.size).toBe(0);
   mounted.destroy();

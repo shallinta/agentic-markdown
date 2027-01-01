@@ -162,10 +162,16 @@ function schedule(run: () => void) {
   return () => clearTimeout(timer);
 }
 
+interface Redraw {
+  before: number;
+  kept: number;
+  ms: number;
+}
+
 export function createFenceLanguageLab(
   load: () => Promise<Engine> = javascriptLoader(),
   defer = schedule,
-  color = false
+  color: boolean | "reuse" = false
 ) {
   const active = new Set<{
     queue(): void;
@@ -173,6 +179,8 @@ export function createFenceLanguageLab(
     bytes: number;
     marks: number;
     updateMs: number;
+    scroll?: Redraw;
+    edit?: Redraw;
     client?: ReturnType<typeof createFenceWorkerClient>;
   }>();
   let parser: Engine | undefined;
@@ -200,12 +208,21 @@ export function createFenceLanguageLab(
       let generation = 0;
       let decorations = Decoration.none;
       let delayed = false;
+      let pending:
+        | {
+            kind: "edit" | "scroll";
+            start: number;
+            before: number;
+          }
+        | undefined;
       let cancel: (() => void) | undefined;
       const slot = {
         result: empty(),
         bytes: 0,
         marks: 0,
         updateMs: 0,
+        scroll: undefined as Redraw | undefined,
+        edit: undefined as Redraw | undefined,
         client: undefined as
           ReturnType<typeof createFenceWorkerClient> | undefined,
         queue() {
@@ -230,12 +247,14 @@ export function createFenceLanguageLab(
                 slot.result = result;
                 slot.bytes =
                   rows?.reduce((n, row) => n + (row?.byteLength ?? 0), 0) ?? 0;
-                if (!color || !rows || !result.spans) return;
+                if (!color || !rows || (!result.spans && !decorations.size))
+                  return;
                 if (view.compositionStarted) {
                   delayed = true;
                   return;
                 }
                 const start = performance.now();
+                pending = undefined;
                 decorations = fenceColors(bodies, rows);
                 slot.marks = decorations.size;
                 // Refresh the view-local marks without a document transaction.
@@ -251,15 +270,24 @@ export function createFenceLanguageLab(
           });
         },
       };
-      function request(next: boolean) {
+      function request(next: boolean, keep?: Body[]) {
         generation++;
         cancel?.();
         cancel = undefined;
         slot.client?.cancel(!next);
         slot.result = empty();
         slot.bytes = 0;
-        slot.marks = slot.updateMs = 0;
-        decorations = Decoration.none;
+        slot.updateMs = 0;
+        // A pure viewport change cannot change token offsets. Only retain
+        // whole bodies that fit the NEW batch, including its aggregate cap.
+        decorations =
+          next && keep?.length
+            ? decorations.update({
+                filter: (from, to) =>
+                  keep.some((body) => from >= body.from && to <= body.to),
+              })
+            : Decoration.none;
+        slot.marks = decorations.size;
         delayed = false;
         if (!next) {
           active.delete(slot);
@@ -277,19 +305,49 @@ export function createFenceLanguageLab(
           return decorations;
         },
         resume() {
-          if (delayed) request(needsJavaScript(view));
+          // Only this generation was deferred. A changed document or
+          // viewport has already cancelled it. Keep valid colors in place
+          // until the retry can refresh the view.
+          if (delayed) {
+            delayed = false;
+            slot.queue();
+          }
         },
         update(update: ViewUpdate) {
+          pending = undefined;
           if (
-            update.viewportChanged ||
+            color &&
+            decorations.size &&
+            (update.docChanged || update.viewportChanged)
+          )
+            pending = {
+              kind: update.docChanged ? "edit" : "scroll",
+              start: performance.now(),
+              before: decorations.size,
+            };
+          const invalid =
             update.docChanged ||
             getEditorMode(update.startState) !== getEditorMode(update.state) ||
             foldedRanges(update.startState) !== foldedRanges(update.state) ||
             update.transactions.some((tr) => tr.reconfigured) ||
             syntaxTree(update.startState) !== syntaxTree(update.state) ||
-            update.state.field(editorFaultSession, false)?.fault
-          )
-            request(needsJavaScript(update.view));
+            update.state.field(editorFaultSession, false)?.fault;
+          if (!invalid && !update.viewportChanged) return;
+          const keep =
+            color === "reuse" && !invalid && decorations.size
+              ? ([] as Body[])
+              : undefined;
+          request(scanVisible(update.view, keep), keep);
+        },
+        docViewUpdate() {
+          if (!pending) return;
+          const { kind, start, before } = pending;
+          pending = undefined;
+          slot[kind] = {
+            before,
+            kept: decorations.size,
+            ms: performance.now() - start,
+          };
         },
         destroy: () => request(false),
       };
@@ -315,6 +373,8 @@ export function createFenceLanguageLab(
     }),
     background() {
       if (typeof parser !== "function") return undefined;
+      const single =
+        active.size === 1 ? active.values().next().value : undefined;
       const total = {
         live: 0,
         running: 0,
@@ -322,7 +382,11 @@ export function createFenceLanguageLab(
         failed: 0,
         ms: 0,
         bytes: 0,
-        color,
+        color: !!color,
+        redraw:
+          color && single
+            ? { edit: single.edit, scroll: single.scroll }
+            : undefined,
         marks: 0,
         updateMs: 0,
       };

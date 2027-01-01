@@ -7,6 +7,12 @@ import type { ParserReuseSample } from "@/client/parser-reuse-sample";
 import type { SourceHighlightSample } from "@/client/source-highlighting";
 import type { TabSwitchTiming } from "@/client/tab-switch-timing";
 
+function redraw(sample?: { before: number; kept: number; ms: number }) {
+  return sample
+    ? `${sample.before}→${sample.kept} / ${sample.ms.toFixed(2)} 毫秒`
+    : "暂无";
+}
+
 type Sample = ReturnType<typeof sampleEditorCaches> & {
   decisions?: string[];
   reuse?: ReturnType<ParserReuseSample["read"]>;
@@ -80,7 +86,7 @@ export function EditorCacheProbe({
         {sample?.background &&
           ` · 后台实例/在途/完成/失败 ${sample.background.live}/${sample.background.running}/${sample.background.completed}/${sample.background.failed} · 区间数组 ${sample.background.bytes} 字节 · 后台解析 ${sample.background.ms.toFixed(2)} 毫秒`}
         {sample?.background?.color &&
-          ` · 着色标记 ${sample.background.marks} · 同步更新 ${sample.background.updateMs.toFixed(2)} 毫秒`}
+          ` · 着色标记 ${sample.background.marks} · 同步更新 ${sample.background.updateMs.toFixed(2)} 毫秒 · 最近带标记视口更新 ${redraw(sample.background.redraw?.scroll)} · 最近带标记编辑 ${redraw(sample.background.redraw?.edit)}`}
         {sample?.timing &&
           ` · 切换毫秒（激活/挂载/帧一/帧二） 完成 ${sample.timing.completed} · 中断 ${sample.timing.interrupted} · 最近 ${sample.timing.recent.map((row) => row.map((ms) => ms.toFixed(1)).join("/")).join(" ")}`}
         {sample?.decisions &&

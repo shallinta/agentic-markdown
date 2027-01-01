@@ -74,6 +74,8 @@
 
 [围栏着色](iterations/F-024e-visible-fence-colors.md)（F-024e，alpha.430，主窗实验，已代验）。以 `AGENTIC_MARKDOWN_MAIN_PARSER_LAB=fence-color` 启动测试包，可在编辑模式查看合格 JavaScript 围栏的语法颜色。点击「采样缓存」查看标记数和本次同步更新耗时。源码和普通窗口保持原样。
 
+[翻页复用](iterations/F-024f-fence-viewport-reuse.md)（F-024f，alpha.431，主窗实验，已代验）。以 `AGENTIC_MARKDOWN_MAIN_PARSER_LAB=fence-reuse` 启动测试包，翻页时保留仍可见且合格的围栏颜色。点击「采样缓存」与 `fence-color` 对照保留的标记、编辑时的视图更新和重新着色的耗时。没有新重绘时保留上一次读数。
+
 [围栏区间传输](iterations/F-024d-fence-span-transport.md)（F-024d，alpha.429，主窗实验，已代验）。在下方后台实验中点击「采样缓存」，查看本次校验通过的区间数组字节数。每个区间 6 字节，单视图最多 24,576 字节，不含消息头和运行时开销。切源码或滚离后重新采样，当前结果清空。普通窗口未启用着色。
 
 [围栏后台解析](iterations/F-024c-fence-worker.md)（F-024c，alpha.428，主窗实验，已代验）。用 `AGENTIC_MARKDOWN_MAIN_PARSER_LAB=fence-worker` 启动测试包，打开含 JavaScript 围栏的文档，停下滚动后点击「采样缓存」。除下方解析统计外，还能看到当前后台实例、在途、完成和失败的视图数，以及 Worker 内部解析用时。切走或修改后需重新采样。尚未在普通窗口着色。

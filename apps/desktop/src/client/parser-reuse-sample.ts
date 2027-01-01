@@ -25,14 +25,15 @@ export function createMainParserLab(
     mode !== "grace" &&
     mode !== "fence-worker" &&
     mode !== "fence-color" &&
+    mode !== "fence-reuse" &&
     mode !== "grace-multi"
   )
     return undefined;
   const retain = mode !== "baseline";
   const images = createMainImageSample(retain, readInflight);
   const highlights = createSourceHighlightSample();
-  const color = mode === "fence-color";
-  const background = mode === "fence-worker" || color;
+  const color = mode === "fence-reuse" ? "reuse" : mode === "fence-color";
+  const background = mode === "fence-worker" || !!color;
   const fences = createFenceLanguageLab(
     background ? loadFenceWorker : undefined,
     undefined,
@@ -45,6 +46,7 @@ export function createMainParserLab(
       grace: "有限暂留",
       "fence-worker": "围栏后台解析",
       "fence-color": "围栏着色实验",
+      "fence-reuse": "围栏翻页复用",
       "grace-multi": "多篇暂留",
     }[mode],
     sample: createParserReuseSample(),

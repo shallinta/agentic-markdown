@@ -1,10 +1,13 @@
 import { expect, test } from "bun:test";
-import { readFile, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { link, mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
 
 import { resolveMainTabBlockAnchor } from "./main-tab-anchor-worker-client";
 import { createGuardedMixedMainTabCheckpoint } from "./main-tab-mixed-checkpoint";
-import { createMixedMainTabGroupReader } from "./main-tab-mixed-group-recovery";
+import {
+  createMixedMainTabGroupReader,
+  prepareSteppedTabRecovery,
+} from "./main-tab-mixed-group-recovery";
 import { createMixedMainTabCheckpointMetadataStore } from "./main-tab-mixed-metadata-store";
 import {
   fixture,
@@ -129,6 +132,155 @@ test("mixed recovery reads each same-name file once, preserves layout, checks de
     await f.close();
   }
 });
+
+test("one explicit step per picker, no grants or reads until the last matching choice", async () => {
+  const f = await setup();
+  try {
+    const signal = new AbortController().signal;
+    expect(
+      await prepareSteppedTabRecovery(f, [], current, signal)
+    ).toBeUndefined();
+    const session = await prepareSteppedTabRecovery(
+      f,
+      f.participants,
+      current,
+      signal
+    );
+    if (!session) throw Error("missing session");
+    expect(f.counts.picks).toBe(0);
+    f.choices.splice(0, 2, f.extra, null, f.files[0], f.extra, f.explicitPath);
+    const pending = { status: "pending", selected: 1, total: 2 } as const;
+    const first = session.select();
+    expect(await session.select()).toEqual({ status: "busy" });
+    expect(await first).toEqual(pending);
+    expect(f.counts).toEqual({ picks: 1, reads: 0 });
+    for (const reason of ["cancelled", "unavailable", "unavailable"] as const) {
+      expect(await session.select()).toEqual({ ...pending, reason });
+      expect(f.documents.locations()).toEqual([]);
+    }
+    expect(f.counts).toEqual({ picks: 4, reads: 0 });
+    await writeFile(f.extra, "latest");
+    const group = await session.select();
+    if (group.status !== "ready") throw Error(group.status);
+    expect(group.activeIndex).toBe(2);
+    expect(
+      group.tabs.map((t) => [t.snapshot.explicitStandalone, t.mode, t.pinned])
+    ).toEqual([
+      [false, "source", true],
+      [true, "editing", true],
+      [false, "editing", false],
+      [true, "source", false],
+    ]);
+    expect(group.tabs[1].viewport).toEqual(geometry);
+    expect(group.tabs[3].snapshot.text).toBe("latest");
+    expect(await session.select()).toEqual({ status: "stale" });
+    expect(await group.revalidate()).toBe(true);
+    expect(f.counts).toEqual({ picks: 5, reads: 4 });
+    expect(await group.release()).toBe("released");
+    expect(f.documents.locations()).toEqual([]);
+    expect(await readFile(f.path)).toEqual(f.bytes);
+  } finally {
+    await f.close();
+  }
+});
+
+test("standalone-only recovery releases the earlier grant when a later file was replaced", async () => {
+  const f = await setup();
+  try {
+    const saved = await f.store.read();
+    if (saved.status !== "valid") throw Error("missing record");
+    const tabs = saved.data.tabs.filter((row) => row.kind === "standalone");
+    await writeFile(
+      f.path,
+      JSON.stringify({
+        version: 1,
+        data: { ...saved.data, tabs, activeIndex: 1 },
+      })
+    );
+    f.choices.reverse();
+    const session = await prepareSteppedTabRecovery(
+      f,
+      [],
+      current,
+      new AbortController().signal
+    );
+    if (!session) throw Error("missing session");
+    expect((await session.select()).status).toBe("pending");
+    await rename(f.extra, f.extra + ".old");
+    await writeFile(f.extra, "different");
+    expect(await session.select()).toEqual({ status: "unavailable" });
+    expect(f.counts).toEqual({ picks: 2, reads: 1 });
+    expect(f.documents.locations()).toEqual([]);
+    await rename(f.extra + ".old", f.extra);
+    f.choices.push(f.explicitPath, f.extra);
+    const retry = await prepareSteppedTabRecovery(
+      f,
+      [],
+      current,
+      new AbortController().signal
+    );
+    if (!retry) throw Error("missing retry");
+    expect((await retry.select()).status).toBe("pending");
+    const group = await retry.select();
+    if (group.status !== "ready") throw Error(group.status);
+    expect(group.tabs).toHaveLength(2);
+    expect(group.activeIndex).toBe(1);
+    expect(await group.release()).toBe("released");
+    expect(f.documents.locations()).toEqual([]);
+  } finally {
+    await f.close();
+  }
+});
+
+for (const scenario of [
+  "abort",
+  "during",
+  "checkpoint",
+  "replace",
+  "parent",
+] as const)
+  test("stepped recovery rejects stale choices: " + scenario, async () => {
+    const f = await setup();
+    try {
+      const controller = new AbortController();
+      const session = await prepareSteppedTabRecovery(
+        f,
+        f.participants,
+        current,
+        controller.signal
+      );
+      if (!session) throw Error("missing session");
+      expect((await session.select()).status).toBe("pending");
+      if (scenario === "abort") controller.abort();
+      if (scenario === "checkpoint") await writeFile(f.path, "new record");
+      if (scenario === "replace") {
+        await rename(f.explicitPath, f.explicitPath + ".old");
+        await writeFile(f.explicitPath, "different");
+      }
+      if (scenario === "parent") {
+        const parent = dirname(f.explicitPath);
+        await rename(parent, parent + ".old");
+        await mkdir(parent);
+        await link(join(parent + ".old", "a.md"), f.explicitPath);
+      }
+      const last = session.select();
+      if (scenario === "during") controller.abort();
+      expect((await last).status).toBe(
+        ["replace", "parent"].includes(scenario) ? "unavailable" : "stale"
+      );
+      expect(await session.select()).toEqual({ status: "stale" });
+      expect(f.counts.picks).toBe(
+        ["checkpoint", "abort"].includes(scenario) ? 1 : 2
+      );
+      expect(f.counts.reads).toBe(0);
+      expect(f.documents.locations()).toEqual([]);
+      expect(await readFile(f.path, "utf8")).toBe(
+        scenario === "checkpoint" ? "new record" : f.bytes.toString()
+      );
+    } finally {
+      await f.close();
+    }
+  });
 
 async function preparePositions(f: Awaited<ReturnType<typeof setup>>) {
   const saved = await f.store.read();

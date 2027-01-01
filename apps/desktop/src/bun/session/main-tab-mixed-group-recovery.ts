@@ -15,6 +15,7 @@ import { createMainTabMixedMetadataBinder } from "./main-tab-mixed-binder";
 import { resolveMixedMainTabCandidates } from "./main-tab-mixed-candidates";
 import type { MixedMainTabRow } from "./main-tab-mixed-metadata";
 import type { createMixedMainTabCheckpointMetadataStore } from "./main-tab-mixed-metadata-store";
+import { deliveredMixedRecord } from "./main-tab-recovery-record";
 import { selectStandaloneForRecovery } from "./main-tab-standalone-recovery";
 
 type Dependencies = Pick<
@@ -54,16 +55,72 @@ type Result =
       release(): Promise<Release>;
     };
 
+async function prepareGroup(
+  { store, workspace, roster }: Dependencies,
+  input: Roots,
+  proofs: { current(): boolean }[],
+  check: () => void
+) {
+  if (!Array.isArray(input) || input.length > WORKSPACE_MAX_ROOTS) return;
+  const roots: Roots = Array.from(
+    input as Roots,
+    ({ root, generation, expectedRootId }) => ({
+      root,
+      generation,
+      expectedRootId,
+    })
+  );
+  const scopes = new Map<string, string>();
+  for (const { root, generation, expectedRootId } of roots) {
+    if (
+      !validRootRosterId(root) ||
+      !validRootRosterId(expectedRootId) ||
+      !Number.isSafeInteger(generation) ||
+      generation < 1 ||
+      scopes.has(expectedRootId)
+    )
+      return;
+    const scope = workspace.captureMainTabCandidates(root, generation);
+    if (!scope) return;
+    proofs.push(scope);
+    scopes.set(expectedRootId, scope.path);
+  }
+  const record = await store.readObserved();
+  check();
+  if (record.status !== "valid" || record.data.activeIndex === null) return;
+  proofs.push(record);
+  const { tabs: saved, activeIndex } = record.data;
+  const rootIds = new Set(
+    saved.flatMap((t) => (t.kind === "root" ? [t.rootId] : []))
+  );
+  if (
+    rootIds.size !== roots.length ||
+    new Set(saved.map((t) => t.fingerprint)).size !== saved.length
+  )
+    return;
+  for (const id of rootIds) {
+    const path = scopes.get(id);
+    if (!path) return;
+    const proof = await roster.confirmExpansionIdentity(path);
+    check();
+    if (proof?.id !== id) return;
+    proofs.push(proof);
+  }
+
+  return { roots, record, saved, activeIndex };
+}
+
 /** One reader per main window. Selection and opening stay in Bun, without
  * claiming the checkpoint or making any partial result visible. */
 export function createMixedMainTabGroupReader(deps: Dependencies) {
-  const { store, workspace, documents, roster } = deps;
+  const { workspace, documents } = deps;
   let busy = false;
   return {
     async read(
       input: Roots,
       callerCurrent: () => boolean,
-      signal?: AbortSignal
+      signal?: AbortSignal,
+      choices?: ReadonlyMap<string, TrustedDocumentService["selectForRecovery"]>
     ): Promise<Result> {
       if (busy) return { status: "busy" };
       busy = true;
@@ -114,62 +171,22 @@ export function createMixedMainTabGroupReader(deps: Dependencies) {
       let opening = false;
       try {
         if (!current()) return { status: "stale" };
-        if (!Array.isArray(input) || input.length > WORKSPACE_MAX_ROOTS)
-          return { status: "unavailable" };
-        const roots: Roots = Array.from(
-          input as Roots,
-          ({ root, generation, expectedRootId }) => ({
-            root,
-            generation,
-            expectedRootId,
-          })
-        );
-        const scopes = new Map<string, string>();
-        for (const { root, generation, expectedRootId } of roots) {
-          if (
-            !validRootRosterId(root) ||
-            !validRootRosterId(expectedRootId) ||
-            !Number.isSafeInteger(generation) ||
-            generation < 1 ||
-            scopes.has(expectedRootId)
-          )
-            return { status: "unavailable" };
-          const scope = workspace.captureMainTabCandidates(root, generation);
-          if (!scope) return { status: "unavailable" };
-          proofs.push(scope);
-          scopes.set(expectedRootId, scope.path);
-        }
-        const record = await store.readObserved();
+        const prepared = await prepareGroup(deps, input, proofs, check);
         check();
-        if (record.status !== "valid" || record.data.activeIndex === null)
-          return { status: "unavailable" };
-        proofs.push(record);
-        const { tabs: saved, activeIndex } = record.data;
-        const rootIds = new Set(
-          saved.flatMap((t) => (t.kind === "root" ? [t.rootId] : []))
-        );
-        if (
-          rootIds.size !== roots.length ||
-          new Set(saved.map((t) => t.fingerprint)).size !== saved.length
-        )
-          return { status: "unavailable" };
-        for (const id of rootIds) {
-          const path = scopes.get(id);
-          if (!path) return { status: "unavailable" };
-          const proof = await roster.confirmExpansionIdentity(path);
-          check();
-          if (proof?.id !== id) return { status: "unavailable" };
-          proofs.push(proof);
-        }
+        if (!prepared) return { status: "unavailable" };
+        const { roots, record, saved, activeIndex } = prepared;
         const standalone: DocumentSnapshot[] = [];
         for (const row of saved) {
           if (row.kind !== "standalone") continue;
           check();
           if (!record.exactCurrent()) return await fail("stale");
+          const open = choices?.get(row.path);
+          if (choices && !open) return await fail("unavailable");
           const picked = await selectStandaloneForRecovery(
             documents,
             { path: row.path, fingerprint: row.fingerprint },
-            current
+            current,
+            open
           );
           if (picked.status !== "ready") return await fail(picked.status);
           owned.set(picked.snapshot.handle, picked);
@@ -344,4 +361,119 @@ export function createMixedMainTabGroupReader(deps: Dependencies) {
       }
     },
   };
+}
+
+/** Window-scoped Bun only. Hold the picker receipts, never snapshots, between
+ * explicit actions. The signal belongs to the whole attempt, not one click. */
+export async function prepareSteppedTabRecovery(
+  deps: Dependencies & {
+    documents: Pick<TrustedDocumentService, "prepareRecoveryFile">;
+  },
+  input: Roots,
+  callerCurrent: () => boolean,
+  signal: AbortSignal
+) {
+  const proofs: { current(): boolean }[] = [];
+  const choices = new Map<
+    string,
+    TrustedDocumentService["selectForRecovery"]
+  >();
+  let busy = false;
+  let ended = false;
+  let live = true;
+  const current = () => {
+    try {
+      live =
+        live &&
+        !signal.aborted &&
+        callerCurrent() === true &&
+        proofs.every((proof) => proof.current() === true);
+    } catch {
+      live = false;
+    }
+    return live;
+  };
+  const check = () => {
+    if (!current()) throw Error("STALE_MIXED_SESSION");
+  };
+  const abandon = () => {
+    ended = true;
+    live = false;
+    choices.clear();
+    signal.removeEventListener("abort", abandon);
+  };
+  try {
+    check();
+    const prepared = await prepareGroup(deps, input, proofs, check);
+    check();
+    if (!prepared?.record.exactCurrent()) return;
+    const { roots, saved, record } = prepared;
+    const files = saved.filter((row) => row.kind === "standalone");
+    const total = files.length;
+    if (total < 2) return;
+    const progress = (reason?: "cancelled" | "unavailable" | "busy") => ({
+      status: "pending" as const,
+      selected: choices.size,
+      total,
+      ...(reason ? { reason } : {}),
+    });
+    signal.addEventListener("abort", abandon, { once: true });
+    return {
+      total,
+      async select() {
+        if (ended) return { status: "stale" } as const;
+        if (busy) return { status: "busy" } as const;
+        busy = true;
+        try {
+          check();
+          if (!record.exactCurrent()) throw Error("STALE_MIXED_SESSION");
+          const choice = await deps.documents.prepareRecoveryFile(current);
+          check();
+          if (!record.exactCurrent()) throw Error("STALE_MIXED_SESSION");
+          if (choice.status !== "ready") return progress(choice.status);
+          const { path, fingerprint } = choice.source;
+          if (
+            choices.has(path) ||
+            !files.some(
+              (row) => row.path === path && row.fingerprint === fingerprint
+            )
+          )
+            return progress("unavailable");
+          choices.set(path, choice.open);
+          if (choices.size < total) return progress();
+          const reader = createMixedMainTabGroupReader({
+            ...deps,
+            store: { readObserved: () => Promise.resolve(record) },
+          });
+          const group = await reader.read(roots, current, signal, choices);
+          ended = true;
+          choices.clear();
+          signal.removeEventListener("abort", abandon);
+          if (group.status !== "ready") return group;
+          if (!group.verifyDelivery())
+            return {
+              status:
+                (await group.release()) === "released"
+                  ? ("stale" as const)
+                  : ("unknown" as const),
+            };
+          return {
+            ...group,
+            ownership: deliveredMixedRecord(
+              record,
+              group.tabs.map((tab) => tab.snapshot)
+            ),
+          };
+        } catch {
+          abandon();
+          return { status: "stale" } as const;
+        } finally {
+          busy = false;
+        }
+      },
+    };
+  } catch {
+    abandon();
+    return;
+  }
 }

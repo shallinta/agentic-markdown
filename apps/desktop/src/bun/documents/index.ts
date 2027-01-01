@@ -135,6 +135,11 @@ type PastedRasterSourceResult<T> =
   | { ok: false; error: DocumentErrorCode | "UNKNOWN" };
 
 export interface TrustedDocumentService extends DocumentService {
+  /** Bun only. No body or live grant until the whole group is selected. */
+  prepareRecoveryFile(current: () => boolean): Promise<
+    | { status: "ready"; source: MainTabStandaloneSource; open: TrustedDocumentService["selectForRecovery"] }
+    | { status: "busy" | "cancelled" | "unavailable" }
+  >;
   /** The picker authorizes the path. Historical metadata is only a comparison. */
   selectForRecovery(request: unknown, expected: MainTabStandaloneSource, current: () => boolean): Promise<DocumentResponse>;
   /** Internal recovery snapshots only; stat/identity revalidation, not a second body read. */
@@ -1077,7 +1082,7 @@ export function createDocumentService({
   async function selectFile(
     request: unknown,
     prepareStartingFolder?: (check: () => void) => Promise<string | undefined>,
-    recovery?: { expected: MainTabStandaloneSource; current: () => boolean }
+    recovery?: { expected: MainTabStandaloneSource; current: () => boolean; choice?: Omit<SingleFileAuthorization, "file"> }
   ): Promise<DocumentResponse> {
     if (!validate(request, false)) return failure("", "INVALID_REQUEST");
     if (disposing || createAdmissionOwner || saving || writeBarrier || acceptance.busy()) return failure(request.requestId, "BUSY");
@@ -1108,7 +1113,7 @@ export function createDocumentService({
         }
         checkRecovery();
         const pickerStart = onTiming ? performance.now() : 0;
-        const selected = await pickFile(startingFolder);
+        const selected = recovery?.choice ? recovery.choice.selectedPath : await pickFile(startingFolder);
         onTiming?.("pickerMs", performance.now() - pickerStart);
         checkTask(task, generation);
         checkRecovery();
@@ -1137,6 +1142,13 @@ export function createDocumentService({
             if (recovery) {
               checkRecovery();
               // Compare against the picker grant before reading any body.
+              const choice = recovery.choice;
+              if (choice && (choice.selectedParent !== authorization.selectedParent ||
+                  choice.directories.length !== authorization.directories.length ||
+                  choice.directories.some(({ path, fingerprint }, index) =>
+                    path !== authorization.directories[index].path ||
+                    fingerprint !== authorization.directories[index].fingerprint)))
+                throw new DocumentFailure("FILE_CHANGED");
               if (candidate.path !== recovery.expected.path ||
                   candidate.fingerprint !== recovery.expected.fingerprint ||
                   [...grants.values()].some(grant => grant.path === authorization.path))
@@ -1184,6 +1196,47 @@ export function createDocumentService({
     return promise;
   }
   const service: TrustedDocumentService = {
+    async prepareRecoveryFile(current) {
+      if (!searchIdle()) return { status: "busy" };
+      const { task } = taskFor(randomUUID());
+      selecting = task;
+      searchAdmissionGeneration++;
+      const generation = epoch, barrier = selectBarrierGeneration;
+      const live = () => !disposed && !disposing && !task.cancelled && generation === epoch &&
+        !writeBarrier && barrier === selectBarrierGeneration && current() === true;
+      const check = () => {
+        if (!live() || running || pending || revealing) throw new DocumentFailure("CANCELLED");
+      };
+      try {
+        check();
+        const selected = await pickFile();
+        check();
+        if (selected === null) return { status: "cancelled" };
+        const { file, ...choice } = await authorize(selected, check);
+        await file.close();
+        check();
+        const source = copyMainTabStandaloneSource({ path: choice.path, fingerprint: choice.fingerprint });
+        if (!source) return { status: "unavailable" };
+        let used = false;
+        return {
+          status: "ready",
+          source,
+          open(request, expected, admitted) {
+            if (used || expected.path !== source.path || expected.fingerprint !== source.fingerprint)
+              return Promise.resolve(failure("", "INVALID_REQUEST"));
+            used = true;
+            return selectFile(request, undefined, {
+              expected: source, choice, current: () => live() && admitted(),
+            });
+          },
+        };
+      } catch {
+        return { status: "unavailable" };
+      } finally {
+        if (selecting === task) selecting = null;
+        candidates.wake();
+      }
+    },
     select: (request, prepareStartingFolder) => selectFile(request, prepareStartingFolder),
     selectForRecovery(request, source, current) {
       const expected = copyMainTabStandaloneSource(source);

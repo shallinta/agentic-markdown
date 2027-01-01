@@ -28,7 +28,8 @@ type Selection =
 export async function selectStandaloneForRecovery(
   documents: Documents,
   expected: MainTabStandaloneSource,
-  callerCurrent: () => boolean
+  callerCurrent: () => boolean,
+  open?: Documents["selectForRecovery"]
 ): Promise<Selection> {
   const requestId = randomUUID();
   let live = true;
@@ -43,7 +44,7 @@ export async function selectStandaloneForRecovery(
   if (!admitted()) return { status: "stale" };
   let response;
   try {
-    response = await documents.selectForRecovery(
+    response = await (open ?? documents.selectForRecovery.bind(documents))(
       { protocolVersion: 1, requestId },
       expected,
       admitted

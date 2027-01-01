@@ -260,7 +260,7 @@ export function createDocumentController(
     parserRetentionLabBytes?: number;
     imageBudgetLab?: Pick<ReturnType<typeof createSharedEditingImageBudget>, "remainingLiveBytes" | "onGrowth">;
     parserDecisions?: ParserDecisions;
-    parserGraceLab?: boolean;
+    parserGraceLab?: boolean | "multi";
   } = {}
 ) {
   const activeDocumentInputOnly = options.activeDocumentInputOnly === true;
@@ -1039,7 +1039,7 @@ export function createDocumentController(
       id => setViewResources(id, "pause"), parserEstimates,
       options.parserDecisions?.begin(trigger),
       options.parserGraceLab && !activeDocumentInputOnly && departing && trigger === "active"
-        ? { departing, schedule: scheduleGraceCheck } : undefined
+        ? { departing, multiple: options.parserGraceLab === "multi", schedule: scheduleGraceCheck } : undefined
     );
     if (images && hasRetainedParser)
       stopImageChecks ??= images.onGrowth(checkImagePressure);

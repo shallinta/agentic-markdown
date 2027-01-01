@@ -17,8 +17,8 @@ import {
 import { measureMarkdownTrees } from "./markdown-tree-inventory";
 
 // Controller experiment only. Limit synchronous accounting to short, complete
-// parses. The optional grace experiment permits one departing parser while
-// the active tree is incomplete. No speculative capacity for excluded views.
+// parses. Grace experiments temporarily reserve half the available budget
+// for background parses while the single eligible active tree is incomplete.
 const labUnits = 16 * 1024;
 type Estimates = WeakMap<Tree | HeadingStructure, number>;
 
@@ -181,7 +181,7 @@ export function trimLabParsers(
   pause: (id: string) => void,
   estimates?: Estimates,
   trace?: ReturnType<ParserDecisions["begin"]>,
-  grace?: { departing: string; schedule: () => void }
+  grace?: { departing: string; multiple: boolean; schedule: () => void }
 ) {
   const candidates = new Set<string>();
   const pinned = trace?.pinned ?? (grace ? costStats() : undefined);
@@ -196,15 +196,16 @@ export function trimLabParsers(
   const total = candidates.size;
   let overBudget = 0;
   let retained = false;
-  // Never borrow for an excluded or additional protected view. Only inspect
-  // the departing editor, even if another background parser would fit.
+  // Both experiments use one aggregate allowance and one deadline.
+  // Never borrow for an excluded or additional protected view.
   const provisional =
     grace && pinned?.checked === 1 && pinned.incomplete === 1
       ? grace
       : undefined;
   if (provisional) remaining = Math.floor(budget / 2);
   for (const id of recent) {
-    if (provisional && id !== provisional.departing) continue;
+    if (provisional && !provisional.multiple && id !== provisional.departing)
+      continue;
     if (!candidates.has(id) || remaining <= 0) continue;
     const bytes = cost(editors.get(id)!.state, estimates, trace?.background);
     if (trace) trace.background.bytes += bytes;

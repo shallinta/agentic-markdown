@@ -13,18 +13,29 @@ import { createParserDecisions } from "./parser-retention-lab";
 import { createTabSwitchTiming } from "./tab-switch-timing";
 
 export function createMainParserLab(mode: unknown) {
-  if (mode !== "baseline" && mode !== "retain" && mode !== "grace")
+  if (
+    mode !== "baseline" &&
+    mode !== "retain" &&
+    mode !== "grace" &&
+    mode !== "grace-multi"
+  )
     return undefined;
   const retain = mode !== "baseline";
   const images = createMainImageSample(retain);
   return {
-    label: mode === "grace" ? "有限暂留" : retain ? "保留解析" : "切走暂停",
+    label: {
+      baseline: "切走暂停",
+      retain: "保留解析",
+      grace: "有限暂留",
+      "grace-multi": "多篇暂留",
+    }[mode],
     sample: createParserReuseSample(),
     images,
     timing: createTabSwitchTiming(),
     options: {
       imageBudgetLab: retain ? images : undefined,
-      parserGraceLab: mode === "grace",
+      parserGraceLab:
+        mode === "grace-multi" ? ("multi" as const) : mode === "grace",
       parserDecisions: retain ? createParserDecisions() : undefined,
       parserRetentionLabBytes: retain ? MARKDOWN_DERIVED_TOTAL_BUDGET : 0,
     },

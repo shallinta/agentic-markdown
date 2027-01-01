@@ -1,5 +1,9 @@
 # AGENTS.md
 
+## F-039aq alpha.420 活动文档解析期间的多篇暂留（2027-01-01）
+
+主窗新增 `grace-multi` 对照组。回切三篇时树和索引均从命中一篇增至三篇，后台多保留约 50 KiB 估算量。默认策略未变。下一片 F-039ar 核对多篇往返耗时。见 [F-039aq 迭代](docs/iterations/F-039aq-bounded-multi-parser-grace.md)。
+
 ## F-039ap alpha.419 大小不同的后台文档（2027-01-01）
 
 主窗 grace 实验确认跳过放不下的文档后仍可保留较早的小文档。两次重挂最大文档均保留草稿，一次撤销回到保存基线。首次激活时解析未完成，只暂留一篇。F-039aq 接续有总量限制的多篇暂留对照。见 [F-039ap 迭代](docs/iterations/F-039ap-main-cache-mixed-costs.md)。

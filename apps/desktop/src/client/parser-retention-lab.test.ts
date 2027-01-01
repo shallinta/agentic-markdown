@@ -48,7 +48,7 @@ function setup(
   first = body,
   guard = true,
   parserDecisions?: ReturnType<typeof createParserDecisions>,
-  parserGraceLab = false,
+  parserGraceLab: boolean | "multi" = false,
   second = body,
   third = body,
   imageBudgetLab?: Pick<
@@ -569,6 +569,183 @@ test("temporary admission caps one departing parser at half budget and rechecks 
   }
 });
 
+test("multi grace shares one half-budget across complete parses and skips oversized candidates", () => {
+  const small = createRawEditorState(body);
+  const large = createRawEditorState(fixture("large", 36));
+  const active = createRawEditorState(blue);
+  expect(syntaxTree(active).length).toBeLessThan(blue.length);
+  const editors = new Map([
+    ["a", { state: small }],
+    ["b", { state: large }],
+    ["d", { state: active }],
+  ]);
+  const both = cost(small) + cost(large);
+  for (const [budget, drop] of [
+    [2 * both, []],
+    [2 * both - 1, ["a"]],
+    [2 * cost(small), ["b"]],
+    [2 * cost(small) - 1, ["a", "b"]],
+  ] as const) {
+    const paused: string[] = [];
+    let timers = 0;
+    trimLabParsers(
+      editors,
+      ["d", "b", "a"],
+      (id) => id === "d",
+      budget,
+      (id) => paused.push(id),
+      undefined,
+      undefined,
+      { departing: "b", multiple: true, schedule: () => timers++ }
+    );
+    expect(paused.sort()).toEqual([...drop]);
+    expect(timers).toBe(drop.length === 2 ? 0 : 1);
+  }
+  const paused: string[] = [];
+  trimLabParsers(
+    editors,
+    ["d", "b", "a"],
+    (id) => id === "d" || id === "a",
+    limit,
+    (id) => paused.push(id),
+    undefined,
+    undefined,
+    {
+      departing: "b",
+      multiple: true,
+      schedule: () => {
+        throw Error("unexpected grace with two visible views");
+      },
+    }
+  );
+  expect(paused).toEqual(["b"]);
+});
+
+test("multi grace retains both indexed backgrounds through publication without changing the draft", async () => {
+  const decisions = createParserDecisions();
+  const t = setup(limit, body, false, decisions, "multi", body, green);
+  const { a, b, d, c, state } = t;
+  try {
+    await c.select();
+    expect(
+      c.updateEditor(
+        a,
+        state(a).update({
+          changes: { from: 0, insert: "草稿" },
+          userEvent: "input.type",
+        })
+      )
+    ).toBe(true);
+    publishComplete(t, a);
+    const first = state(a);
+    await c.select();
+    publishComplete(t, b);
+    const second = state(b);
+    await c.select();
+    expect(decisions.read().pop()).toEndWith("暂留2");
+    publishComplete(t, d);
+    await Promise.resolve();
+    expect(decisions.read().pop()).toStartWith("解析就绪");
+    for (const [id, original] of [
+      [a, first],
+      [b, second],
+    ] as const) {
+      expect(syntaxTree(state(id))).toBe(syntaxTree(original));
+      expect(state(id).field(headingStructureState)).toBe(
+        original.field(headingStructureState)
+      );
+    }
+    c.activateTab(a);
+    expect(state(a).field(rawText)).toBe("草稿" + body);
+    expect(c.runHistory("undo")).toBe(true);
+    expect(state(a).field(rawText)).toBe(body);
+  } finally {
+    c.dispose();
+  }
+});
+
+test("multi grace expires as a group after input protection, preserving undo", async () => {
+  const { a, b, c, state } = setup(
+    limit,
+    body,
+    false,
+    undefined,
+    "multi",
+    body,
+    green
+  );
+  try {
+    await c.select();
+    expect(
+      c.updateEditor(
+        a,
+        state(a).update({
+          changes: { from: 0, insert: "草稿" },
+          userEvent: "input.type",
+        })
+      )
+    ).toBe(true);
+    await c.select();
+    await c.select();
+    c.setEditorInputBlocked(true);
+    await Bun.sleep(900);
+    for (const id of [a, b]) expect(state(id).facet(language)).not.toBeNull();
+    c.setEditorInputBlocked(false);
+    for (const id of [a, b]) expect(state(id).facet(language)).toBeNull();
+    c.activateTab(a);
+    expect(state(a).field(rawText)).toBe("草稿" + body);
+    expect(c.runHistory("undo")).toBe(true);
+    expect(state(a).field(rawText)).toBe(body);
+  } finally {
+    c.dispose();
+  }
+});
+
+test("multi grace rechecks the latest image cost on publication and retains only the most recent fit", async () => {
+  const { images, options } = createMainParserLab("grace-multi")!;
+  const full = createRawEditorState(green);
+  expect(ensureSyntaxTree(full, full.doc.length, 1000)).not.toBeNull();
+  const ready = full.update({}).state;
+  const room =
+    cost(ready.update({ effects: index(ready) }).state) +
+    cost(createRawEditorState(body));
+  const pool = createEditingImagePool("image", imageLeaving(room));
+  const view = images.mount(pool.diagnostics);
+  pool.onGrowth(view.notifyGrowth!);
+  const t = setup(
+    limit,
+    body,
+    false,
+    undefined,
+    options.parserGraceLab,
+    body,
+    green,
+    options.imageBudgetLab
+  );
+  const { a, b, c, d, state } = t;
+  try {
+    await c.select();
+    await c.select();
+    await c.select();
+    const lease = pool.acquire("a.png", () => undefined)!;
+    await Bun.sleep(0);
+    expect(lease.getSnapshot().status).toBe("ready");
+    expect(images.remainingLiveBytes()).toBe(room);
+    for (const id of [a, b]) expect(state(id).facet(language)).not.toBeNull();
+    publishComplete(t, d);
+    await Promise.resolve();
+    expect(state(a).facet(language)).toBeNull();
+    expect(state(b).facet(language)).not.toBeNull();
+    expect(cost(state(d)) + cost(state(b))).toBe(room);
+    lease.release();
+    expect(state(a).facet(language)).toBeNull();
+  } finally {
+    view.release();
+    pool.dispose();
+    c.dispose();
+  }
+});
+
 test("only the departing tab can wait, and a new activation cancels the previous expiry", async () => {
   const decisions = createParserDecisions();
   const t = setup(limit, body, false, decisions, true, body, green);
@@ -732,35 +909,36 @@ test("releasing protection checks the latest tree without expiring a newer parti
 });
 
 test("single-view grace never admits faulted or oversized candidates, excluded targets or split views", async () => {
-  for (const branch of [
-    "fault",
-    "large",
-    "split",
-    "incomplete",
-    "background",
-  ]) {
-    const { a, c, state } = setup(
-      limit,
-      branch === "incomplete" ? green : body,
-      branch === "split",
-      undefined,
-      true,
-      branch === "large"
-        ? "段落\n\n".repeat(4200)
-        : branch === "background"
-          ? "x".repeat(10000)
-          : blue
-    );
-    try {
-      await c.select();
-      if (branch === "fault")
-        state(a).field(editorFaultSession).fault = "parser";
-      await c.select();
-      expect(state(a).facet(language)).toBeNull();
-    } finally {
-      c.dispose();
+  for (const mode of [true, "multi"] as const)
+    for (const branch of [
+      "fault",
+      "large",
+      "split",
+      "incomplete",
+      "background",
+    ]) {
+      const { a, c, state } = setup(
+        limit,
+        branch === "incomplete" ? green : body,
+        branch === "split",
+        undefined,
+        mode,
+        branch === "large"
+          ? "段落\n\n".repeat(4200)
+          : branch === "background"
+            ? "x".repeat(10000)
+            : blue
+      );
+      try {
+        await c.select();
+        if (branch === "fault")
+          state(a).field(editorFaultSession).fault = "parser";
+        await c.select();
+        expect(state(a).facet(language)).toBeNull();
+      } finally {
+        c.dispose();
+      }
     }
-  }
 });
 
 test("tree plus index fits exactly, one byte less pauses until needed", async () => {

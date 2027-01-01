@@ -50,7 +50,19 @@ test("only explicit ordinary window experiments create counters and retain never
   expect(createMainParserLab("retain")!.sample.read()).toEqual(empty);
 });
 
-test("only grace enables the provisional hold within the same retention budget", () => {
+test("multi grace uses the same image and parser budgets with a separate opt-in", () => {
+  for (const value of ["grace-multi ", "GRACE-MULTI", ["grace-multi"]])
+    expect(createMainParserLab(value)).toBeUndefined();
+  const group = createMainParserLab("grace-multi")!;
+  expect(group.label).toBe("多篇暂留");
+  expect(group.options.imageBudgetLab).toBe(group.images);
+  expect(group.options.parserGraceLab).toBe("multi");
+  expect(group.options.parserRetentionLabBytes).toBe(
+    MARKDOWN_DERIVED_TOTAL_BUDGET
+  );
+});
+
+test("single grace enables the provisional hold within the same retention budget", () => {
   for (const value of ["grace ", "GRACE", 'grace";', ["grace"]])
     expect(createMainParserLab(value)).toBeUndefined();
   const baseline = createMainParserLab("baseline")!;

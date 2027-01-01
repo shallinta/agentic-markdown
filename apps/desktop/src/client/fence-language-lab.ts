@@ -47,6 +47,11 @@ interface Body {
   language: FenceLanguage;
   from: number;
   to: number;
+  painted?: boolean;
+}
+
+function sameBody(a: Body, b: Body) {
+  return a.from === b.from && a.to === b.to && a.language === b.language;
 }
 
 function scanVisible(
@@ -209,6 +214,17 @@ function createFenceSession(
     (view) => {
       const modules = createView?.();
       let requested: Body[] | undefined;
+      // A successful empty result counts too. Keep only this viewport's
+      // markers, never the text or the worker's arrays.
+      function remember(bodies: Body[], reuse: boolean) {
+        if (reuse && requested) {
+          for (const body of bodies)
+            body.painted = requested.some(
+              (old) => old.painted && sameBody(body, old)
+            );
+        }
+        requested = bodies;
+      }
       let generation = 0;
       let decorations = Decoration.none;
       let delayed = false;
@@ -239,7 +255,10 @@ function createFenceSession(
             cancel = undefined;
             const bodies: Body[] = [];
             scanVisible(view, bodies, !observe);
-            if (modules) requested = bodies;
+            if (modules) {
+              remember(bodies, true);
+              if (bodies.length && bodies.every((body) => body.painted)) return;
+            }
             if (!bodies.length) {
               modules?.cancel();
               slot.client?.cancel(true);
@@ -288,13 +307,18 @@ function createFenceSession(
                 decorations = fenceColors(
                   bodies,
                   batch.rows,
-                  waiting?.size && previous
+                  waiting && previous
                     ? (i) =>
+                        bodies[i].painted ||
                         waiting.has(fenceModule(bodies[i].language))
                           ? decorations
                           : undefined
                     : undefined
                 );
+                if (modules)
+                  rows.forEach((row, i) => {
+                    if (row !== null) bodies[i].painted = true;
+                  });
                 slot.marks = decorations.size;
                 // Refresh the view-local marks without a document transaction.
                 if (previous || slot.marks) view.update([]);
@@ -309,7 +333,8 @@ function createFenceSession(
                 () =>
                   current === generation &&
                   !view.state.field(editorFaultSession, false)?.fault,
-                (rows, waiting) => publish(undefined, rows, waiting)
+                (rows, waiting) => publish(undefined, rows, waiting),
+                bodies.map((body) => !!body.painted)
               );
             } else if (typeof parser === "function") {
               slot.client ??= createFenceWorkerClient(parser);
@@ -333,16 +358,11 @@ function createFenceSession(
           if (
             scroll &&
             previous?.length === bodies.length &&
-            bodies.every(
-              ({ from, to, language }, i) =>
-                from === previous[i].from &&
-                to === previous[i].to &&
-                language === previous[i].language
-            ) &&
+            bodies.every((body, i) => sameBody(body, previous[i])) &&
             !modules.needsRetry()
           )
             return;
-          requested = bodies;
+          remember(bodies, scroll);
         }
         const next = modules ? !!bodies?.length : !!demand;
         const keep = retain ? bodies : undefined;
@@ -370,7 +390,7 @@ function createFenceSession(
         slot.marks = decorations.size;
         delayed = false;
         if (modules) {
-          if (next) slot.queue();
+          if (bodies?.some((body) => !body.painted)) slot.queue();
           return;
         }
         if (!next) {

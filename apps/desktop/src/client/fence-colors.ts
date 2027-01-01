@@ -28,7 +28,7 @@ export function fenceColors(
     const { from, to } = bodies[i];
     const row = rows[i];
     if (!row) {
-      // Only an unanswered module may inherit marks from the same document.
+      // Already painted blocks and pending modules can keep existing marks.
       // Explicit failures must clear their block.
       const cursor = retain?.(i)?.iter(from);
       if (cursor) {

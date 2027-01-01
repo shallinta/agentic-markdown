@@ -86,7 +86,8 @@ export function createFenceModules(load: FenceWorkerLoader = loadFenceWorker) {
         texts: string[],
         languages: FenceLanguage[],
         live: () => boolean,
-        publish: (rows: FenceRows, waiting: ReadonlySet<FenceModule>) => void
+        publish: (rows: FenceRows, waiting: ReadonlySet<FenceModule>) => void,
+        completed?: readonly boolean[]
       ) {
         if (
           !validTexts(texts) ||
@@ -96,13 +97,18 @@ export function createFenceModules(load: FenceWorkerLoader = loadFenceWorker) {
           return cancel();
         cancel(languages);
         const rows: FenceRows = texts.map(() => null);
-        const waiting = new Set(languages.map(fenceModule));
+        const groups = new Map<FenceModule, number[]>();
+        languages.forEach((language, i) => {
+          if (completed?.[i]) return;
+          const id = fenceModule(language);
+          const indices = groups.get(id) ?? [];
+          indices.push(i);
+          groups.set(id, indices);
+        });
+        const waiting = new Set(groups.keys());
         // Enforce the shared budget before splitting. Neither import nor
         // parsing of one grammar blocks the first paint of another.
-        for (const id of waiting) {
-          const indices = texts
-            .map((_, i) => i)
-            .filter((i) => fenceModule(languages[i]) === id);
+        for (const [id, indices] of groups) {
           const release = acquire(id, (factory) => {
             pending.delete(id);
             if (!live()) return;

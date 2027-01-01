@@ -315,7 +315,7 @@ test("verified rows map from LF offsets, including BOM, emoji, a failed neighbou
   ).toBe(4096);
 });
 
-function workerLoader(responses: (() => void)[]) {
+function workerLoader(responses: (() => void)[], requests?: string[][]) {
   return () =>
     Promise.resolve(() => {
       const worker: FenceWorker = {
@@ -326,6 +326,7 @@ function workerLoader(responses: (() => void)[]) {
           worker.onmessage = null;
         },
         postMessage({ id, texts, languages }) {
+          requests?.push(texts);
           const deliver = worker.onmessage!;
           responses.push(() =>
             deliver(
@@ -989,7 +990,7 @@ test("ordinary editor isolates JSON loading, uses one shared batch and drops obs
   mounted.destroy();
 });
 
-test("viewport expansion preserves the waiting module in both orders until an explicit null", async () => {
+test("viewport expansion reuses either completed module and retries only a failed neighbour", async () => {
   for (const first of ["json", "js"]) {
     const queue = controlled();
     const replies: (() => void)[] = [];
@@ -1054,14 +1055,132 @@ test("viewport expansion preserves the waiting module in both orders until an ex
     mounted.change(view.state, true);
     queue.tasks.shift()!();
     await Promise.resolve();
-    expect(replies).toHaveLength(2);
-    replies.pop()!();
-    expect(colors()).toEqual(["4", "7"]);
+    expect(replies).toHaveLength(1);
     fail = true;
     replies.shift()!();
-    expect(colors()).toEqual(["7"]);
+    expect(colors()).toEqual(["4"]);
+    fail = false;
+    mounted.change(view.state, true);
+    queue.tasks.shift()!();
+    expect(replies).toHaveLength(1);
+    replies.shift()!();
+    expect(colors()).toEqual(["4", "7"]);
     mounted.destroy();
   }
+});
+
+test("overlapping scroll batches parse only new blocks, even in a shared grammar", async () => {
+  const queue = controlled();
+  const replies: (() => void)[] = [];
+  const requests: string[][] = [];
+  const [plugin] = createEditingFenceHighlighting(
+    workerLoader(replies, requests),
+    queue.defer
+  );
+  const text = [
+    fence("11"),
+    fence("22"),
+    "~~~ts\n33\n~~~",
+    "~~~json\n44\n~~~",
+  ].join("\n\n");
+  const second = text.indexOf("22"),
+    third = text.indexOf("33");
+  const view = {
+    ...editor(text),
+    visibleRanges: [{ from: 0, to: third }],
+    update() {
+      return;
+    },
+  };
+  const m = mount({ plugin }, view);
+  const scroll = (from: number, to: number) => {
+    view.visibleRanges = [{ from, to }];
+    m.change(view.state, true);
+  };
+  const colors = () => {
+    const values: string[] = [];
+    m.plugin.decorations.between(0, text.length, (from, to) => {
+      values.push(view.state.sliceDoc(from, to));
+    });
+    return values;
+  };
+  queue.tasks.shift()!();
+  await Promise.resolve();
+  replies.shift()!();
+  expect(colors()).toEqual(["11", "22"]);
+  scroll(second, text.length);
+  expect(colors()).toEqual(["22"]);
+  queue.tasks.shift()!();
+  await Promise.resolve();
+  expect(requests).toEqual([["11", "22"], ["33"], ["44"]]);
+  replies.pop()!();
+  expect(colors()).toEqual(["22", "44"]);
+  replies.shift()!();
+  expect(colors()).toEqual(["22", "33", "44"]);
+  scroll(second, third);
+  expect(colors()).toEqual(["22"]);
+  expect(queue.tasks).toHaveLength(0);
+  scroll(0, third);
+  queue.tasks.shift()!();
+  expect(requests[requests.length - 1]).toEqual(["11"]);
+  replies.shift()!();
+  expect(colors()).toEqual(["11", "22"]);
+  m.change(
+    view.state.update({
+      changes: { from: second, to: second + 2, insert: "55" },
+    }).state
+  );
+  expect(colors()).toEqual([]);
+  queue.tasks.shift()!();
+  expect(requests[requests.length - 1]).toEqual(["11", "55"]);
+  replies.shift()!();
+  expect(colors()).toEqual(["11", "55"]);
+  m.destroy();
+});
+
+test("completed empty and density-limited rows still consume the full batch budget", async () => {
+  const queue = controlled();
+  const replies: (() => void)[] = [];
+  const requests: string[][] = [];
+  const [plugin] = createEditingFenceHighlighting(
+    workerLoader(replies, requests),
+    queue.defer
+  );
+  const plain = " ".repeat(2048),
+    dense = "1+".repeat(1024);
+  const text = [fence(plain), fence(dense), fence("33")].join("\n\n");
+  const view = {
+    ...editor(text),
+    visibleRanges: [{ from: 0, to: text.indexOf("33") }],
+    update() {
+      return;
+    },
+  };
+  expect(ensureSyntaxTree(view.state, text.length, 100)).not.toBeNull();
+  view.state = view.state.update({}).state;
+  const m = mount({ plugin }, view);
+  queue.tasks.shift()!();
+  await Promise.resolve();
+  replies.shift()!();
+  expect(requests).toEqual([[plain, dense]]);
+  expect(m.plugin.decorations.size).toBe(0);
+  view.visibleRanges = [{ from: 0, to: text.length }];
+  m.change(view.state, true);
+  expect(queue.tasks).toHaveLength(0);
+  view.visibleRanges[0].from = text.indexOf(dense);
+  m.change(view.state, true);
+  queue.tasks.shift()!();
+  expect(requests[requests.length - 1]).toEqual(["33"]);
+  replies.shift()!();
+  expect(m.plugin.decorations.size).toBe(1);
+  view.visibleRanges[0].from = 0;
+  m.change(view.state, true);
+  expect(m.plugin.decorations.size).toBe(0);
+  queue.tasks.shift()!();
+  expect(requests[requests.length - 1]).toEqual([plain]);
+  m.destroy();
+  replies.shift()!();
+  expect(m.plugin.decorations.size).toBe(0);
 });
 
 test("composition retry does not blink a still visible mixed fence", async () => {
@@ -1088,9 +1207,7 @@ test("composition retry does not blink a still visible mixed fence", async () =>
   replies.shift()!();
   expect(m.plugin.decorations.size).toBe(2);
   queue.tasks.shift()!();
-  replies.shift()!();
-  expect(m.plugin.decorations.size).toBe(2);
-  replies.shift()!();
+  expect(replies).toHaveLength(0);
   expect(m.plugin.decorations.size).toBe(2);
   m.destroy();
 });
@@ -1183,8 +1300,8 @@ test("scrolling within a mixed batch preserves timers and real workers until the
     mounted.change(view.state, true);
     expect(stats.stopped).toBe(1);
     expect(mounted.plugin.decorations.size).toBe(1);
-    queue.tasks.shift()!();
-    expect(stats).toEqual({ imports: 2, created: 2, sent: 3, stopped: 1 });
+    expect(queue.tasks).toHaveLength(0);
+    expect(stats).toEqual({ imports: 2, created: 2, sent: 2, stopped: 1 });
     mounted.visible(false);
     expect(stats.stopped).toBe(2);
     expect(mounted.plugin.decorations.size).toBe(0);
@@ -1194,7 +1311,7 @@ test("scrolling within a mixed batch preserves timers and real workers until the
   const second = mount({ plugin }, editor(text));
   queue.tasks.shift()!();
   second.destroy();
-  expect(stats).toEqual({ imports: 2, created: 4, sent: 5, stopped: 4 });
+  expect(stats).toEqual({ imports: 2, created: 4, sent: 4, stopped: 4 });
 });
 
 test("an unchanged visible batch retries failed imports, workers and parser rows", async () => {

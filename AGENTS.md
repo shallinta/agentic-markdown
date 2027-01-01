@@ -1,5 +1,9 @@
 # AGENTS.md
 
+## F-024b alpha.426 可见围栏解析（2027-01-01）
+
+主窗实验实测滚离归零、两块计量、带 BOM 五块只取四块、草稿重算与撤销。连续小于号样本表明限定输入量仍有同步卡顿风险。下一片 F-024c 验证后台解析和过期结果隔离。见 [F-024b 迭代](docs/iterations/F-024b-visible-fence-parsing.md)。
+
 ## F-024a alpha.424 围栏语言按需加载（2027-01-01）
 
 主窗解析实验已验首屏零请求，文末 JavaScript 模块加载一次，跨文档和切回编辑共复用两次。普通窗口未启用语言着色。下一片 F-024b 验证可见代码块的有界解析和失效隔离。见 [F-024a 迭代](docs/iterations/F-024a-fence-language-loading.md)。

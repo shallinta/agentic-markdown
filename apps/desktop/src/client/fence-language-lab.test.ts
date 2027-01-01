@@ -1,5 +1,8 @@
 import { expect, test } from "bun:test";
 
+import { ensureSyntaxTree } from "@codemirror/language";
+import { parser } from "@lezer/javascript";
+
 import { editorFaultSession } from "./editor-fault";
 import {
   pauseEditorParser,
@@ -121,7 +124,7 @@ test("short folds suppress demand even when visibleRanges do not change", () => 
     }).state;
     const folded = codeToggleTransaction(state, next.value.code[0])!.state;
     const more = next.value.code.length > 1;
-    const lab = createFenceLanguageLab(() => Promise.resolve(true));
+    const lab = createFenceLanguageLab(() => Promise.resolve(parser));
     const plugin = mount(lab, { ...view, state: folded });
     expect(lab.read().loads).toBe(more ? 1 : 0);
     plugin.change(state);
@@ -133,7 +136,7 @@ test("short folds suppress demand even when visibleRanges do not change", () => 
 });
 
 test("one in-flight load per window, no stale consumer after teardown", async () => {
-  const pending = Promise.withResolvers<boolean>();
+  const pending = Promise.withResolvers<typeof parser>();
   const lab = createFenceLanguageLab(() => pending.promise);
   const first = mount(lab);
   const second = mount(lab);
@@ -147,7 +150,7 @@ test("one in-flight load per window, no stale consumer after teardown", async ()
   first.destroy();
   first.destroy();
   second.visible(false);
-  pending.resolve(true);
+  pending.resolve(parser);
   await pending.promise;
   expect(lab.read()).toEqual({
     active: 0,
@@ -165,7 +168,7 @@ test("a failed import is contained and only retried on a fresh demand", async ()
   let attempts = 0;
   const lab = createFenceLanguageLab(() => {
     if (!attempts++) return Promise.reject(new Error("unavailable"));
-    return Promise.resolve(true);
+    return Promise.resolve(parser);
   });
   const view = mount(lab);
   await Promise.resolve();
@@ -175,5 +178,133 @@ test("a failed import is contained and only retried on a fresh demand", async ()
   view.visible(true);
   await Promise.resolve();
   expect(lab.read()).toEqual({ active: 1, loads: 2, hits: 0, status: "可用" });
+  view.destroy();
+});
+
+function controlled() {
+  const tasks: (() => void)[] = [];
+  let cancelled = 0;
+  const defer = (task: () => void) => {
+    tasks.push(task);
+    return () => {
+      cancelled++;
+    };
+  };
+  return { defer, tasks, cancelled: () => cancelled };
+}
+
+const fence = (text: string) => "~~~js\n" + text + "\n~~~";
+const none = { blocks: 0, units: 0, spans: 0, failures: 0 };
+
+test("BOM is not indentation and a separator LF is not code", async () => {
+  const queue = controlled();
+  const lab = createFenceLanguageLab(
+    () => Promise.resolve(parser),
+    queue.defer
+  );
+  expect(needsJavaScript(editor(fence("")))).toBe(false);
+  for (const [text, units] of [
+    ["\uFEFF~~~js\r\n42\r\n  ~~~", 2],
+    ["\uFEFF " + fence("42"), 0],
+    [" " + fence("42"), 0],
+    [fence("\n"), 1],
+    [fence("\n\n"), 2],
+  ] as const) {
+    const view = mount(lab, editor(text));
+    await Promise.resolve();
+    queue.tasks.shift()!();
+    expect(lab.parsed().units).toBe(units);
+    view.destroy();
+  }
+});
+
+test("parse only unique visible whole bodies with separate block, total and count limits", async () => {
+  const queue = controlled();
+  const lab = createFenceLanguageLab(
+    () => Promise.resolve(parser),
+    queue.defer
+  );
+  const text = [
+    fence("offscreen"),
+    fence("x".repeat(2049)),
+    "> ~~~js\n> 42\n> ~~~",
+    "  ~~~js\n    42\n  ~~~",
+    fence("a".repeat(2048)),
+    fence("b".repeat(2047)),
+    fence("12"),
+    fence("3"),
+    fence("4"),
+  ].join("\n\n");
+  const view = editor(text);
+  expect(ensureSyntaxTree(view.state, text.length, 100)).not.toBeNull();
+  view.state = view.state.update({}).state;
+  view.visibleRanges = [
+    {
+      from: text.indexOf("x".repeat(30)),
+      to: text.indexOf("a".repeat(30)) + 1,
+    },
+    { from: text.indexOf("a".repeat(30)) + 2, to: text.length },
+  ];
+  const large = mount(lab, view);
+  await Promise.resolve();
+  queue.tasks.shift()!();
+  expect(lab.parsed()).toEqual({ ...none, blocks: 3, units: 4096, spans: 3 });
+  large.destroy();
+  const many = mount(lab, editor(Array(6).fill(fence("42")).join("\n\n")));
+  queue.tasks.shift()!();
+  expect(lab.parsed()).toEqual({ ...none, blocks: 4, units: 8, spans: 4 });
+  many.destroy();
+  expect(lab.parsed()).toEqual(none);
+});
+
+test("late load and cancelled timers never publish for a stale document or closed view", async () => {
+  const queue = controlled();
+  const pending = Promise.withResolvers<typeof parser>();
+  const lab = createFenceLanguageLab(() => pending.promise, queue.defer);
+  const old = mount(lab);
+  old.destroy();
+  const view = mount(lab);
+  view.change(editor(fence("123")).state);
+  pending.resolve(parser);
+  await pending.promise;
+  expect(queue.tasks.length).toBe(1);
+  view.change(editor(fence("1234")).state);
+  expect(queue.cancelled()).toBe(1);
+  const stale = queue.tasks.shift()!;
+  queue.tasks.shift()!();
+  expect(lab.parsed().units).toBe(4);
+  stale();
+  expect(lab.parsed().units).toBe(4);
+  view.visible(false);
+  expect(lab.parsed()).toEqual(none);
+  view.visible(true);
+  view.destroy();
+  queue.tasks.shift()!();
+  expect(lab.parsed()).toEqual(none);
+  expect(queue.cancelled()).toBe(2);
+});
+
+test("parser exception is local, and isolated edits or an unclosed body cannot reuse counts", async () => {
+  const queue = controlled();
+  let count = 0;
+  const lab = createFenceLanguageLab(
+    () =>
+      Promise.resolve({
+        parse(input) {
+          if (!count++) throw new Error("local failure");
+          return parser.parse(input);
+        },
+      }),
+    queue.defer
+  );
+  const view = mount(
+    lab,
+    editor([fence("42"), fence("const ok = 1"), "~~~js\n42"].join("\n\n"))
+  );
+  await Promise.resolve();
+  queue.tasks.shift()!();
+  expect(lab.parsed()).toEqual({ blocks: 1, units: 12, spans: 4, failures: 1 });
+  view.change(editor().state.update({ effects: safeSourceEffects() }).state);
+  expect(lab.parsed()).toEqual(none);
   view.destroy();
 });

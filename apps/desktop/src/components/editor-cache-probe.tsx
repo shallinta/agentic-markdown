@@ -4,6 +4,7 @@ import { sampleEditorCaches } from "@/client/editor-cache-snapshot";
 import type { FenceLanguageLab } from "@/client/fence-language-lab";
 import type { ParserDecisions } from "@/client/parser-retention-lab";
 import type { ParserReuseSample } from "@/client/parser-reuse-sample";
+import type { RegionFenceSample } from "@/client/region-fence-sample";
 import type { SourceHighlightSample } from "@/client/source-highlighting";
 import type { TabSwitchTiming } from "@/client/tab-switch-timing";
 
@@ -18,6 +19,7 @@ type Sample = ReturnType<typeof sampleEditorCaches> & {
   reuse?: ReturnType<ParserReuseSample["read"]>;
   highlights?: ReturnType<SourceHighlightSample["read"]>;
   fences?: ReturnType<FenceLanguageLab["read"]>;
+  region?: ReturnType<RegionFenceSample["read"]>;
   parsed?: ReturnType<FenceLanguageLab["parsed"]>;
   background?: ReturnType<FenceLanguageLab["background"]>;
   timing?: ReturnType<TabSwitchTiming["read"]>;
@@ -30,6 +32,7 @@ export function EditorCacheProbe({
   parserReuse,
   sourceHighlights,
   fences,
+  regionFences,
   switchTiming,
   parserDecisions,
   buttonClass,
@@ -39,6 +42,7 @@ export function EditorCacheProbe({
   parserReuse?: ParserReuseSample;
   sourceHighlights?: SourceHighlightSample;
   fences?: FenceLanguageLab;
+  regionFences?: RegionFenceSample;
   switchTiming?: TabSwitchTiming;
   parserDecisions?: ParserDecisions;
   buttonClass: string;
@@ -56,6 +60,7 @@ export function EditorCacheProbe({
             reuse: parserReuse?.read(),
             highlights: sourceHighlights?.read(),
             fences: fences?.read(),
+            region: regionFences?.read(),
             parsed: fences?.parsed(),
             background: fences?.background(),
             timing: switchTiming?.read(),
@@ -69,6 +74,8 @@ export function EditorCacheProbe({
         className="min-w-0 overflow-x-auto text-xs whitespace-nowrap tabular-nums"
         tabIndex={0}
       >
+        {sample?.region &&
+          `围栏线程创建/终止/发送 脚本 ${sample.region.javascript.created}/${sample.region.javascript.terminated}/${sample.region.javascript.sent} · JSON ${sample.region.json.created}/${sample.region.json.terminated}/${sample.region.json.sent} · `}
         {sample?.reuse &&
           `重挂累计 树复用 ${sample.reuse.treeHits}/${sample.reuse.trees} · 索引复用 ${sample.reuse.indexHits}/${sample.reuse.indexes} · `}
         {sample

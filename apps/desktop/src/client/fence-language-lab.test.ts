@@ -28,6 +28,7 @@ import {
 } from "./heading-folding";
 import { headingStructureSteps } from "./heading-structure";
 import { createRawEditorState } from "./raw-buffer";
+import { createRegionFenceSample } from "./region-fence-sample";
 
 test("iterative standalone JavaScript spans match Lezer, including nested styles and unfinished expressions", () => {
   for (const text of [
@@ -352,6 +353,52 @@ function workerLoader(responses: (() => void)[], requests?: string[][]) {
       return worker;
     });
 }
+
+test("region sample counts one worker per grammar across editors and snapshots releases", async () => {
+  const queue = controlled();
+  const replies: (() => void)[] = [];
+  const sent: string[][] = [];
+  const sample = createRegionFenceSample(
+    workerLoader(replies, sent),
+    queue.defer
+  );
+  const [plugin] = sample.extension;
+  function attach(code: string) {
+    const view = {
+      ...editor(code),
+      update(transactions: unknown[]) {
+        expect(transactions).toEqual([]);
+      },
+    };
+    const mounted = mount({ plugin }, view);
+    queue.tasks.shift()!();
+    return mounted;
+  }
+  const first = attach(fence("11") + "\n\n~~~json\n22\n~~~");
+  const second = attach("~~~json\n33\n~~~\n\n~~~ts\n44\n~~~");
+  await Promise.resolve();
+  await Promise.resolve();
+  const before = sample.read();
+  expect(before.javascript).toEqual({ created: 1, terminated: 0, sent: 1 });
+  expect(before.json).toEqual(before.javascript);
+  while (replies.length) replies.shift()!();
+  expect(first.plugin.decorations.size).toBe(2);
+  expect(second.plugin.decorations.size).toBe(2);
+  expect(sent.flat().sort()).toEqual(["11", "22", "33", "44"]);
+  first.destroy();
+  const after = sample.read();
+  expect(after.javascript).toEqual({ created: 1, terminated: 0, sent: 2 });
+  expect(after.json).toEqual(after.javascript);
+  second.destroy();
+  expect(sample.read().javascript).toEqual({
+    created: 1,
+    terminated: 1,
+    sent: 2,
+  });
+  expect(sample.read().json).toEqual(sample.read().javascript);
+  expect(before.json.sent).toBe(1);
+  expect(after.javascript.terminated).toBe(0);
+});
 
 function focusHarness(waitingPerModule = 1) {
   const queue = controlled();

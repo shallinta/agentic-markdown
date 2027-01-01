@@ -6,6 +6,7 @@ import { isExternalTextTarget } from "@/client/history-target";
 import { MARKDOWN_DERIVED_TOTAL_BUDGET } from "@/client/markdown-cache-cost";
 import { createParserReuseSample } from "@/client/parser-reuse-sample";
 import { moveRealRegionDocument, prepareMainTransferToSecondary, prepareSecondaryReturn, projectRealRegionDocuments, reorderRealRegionDocuments, routeWorkspaceOpenReceipt, type RealRegionAllocation } from "@/client/real-document-region-lab";
+import { createRegionFenceSample } from "@/client/region-fence-sample";
 import { resizeSecondaryPaneDivider } from "@/client/secondary-pane-divider";
 import { SECONDARY_MIN_HEIGHT } from "@/client/secondary-pane-height";
 import { createSharedEditingImageBudget } from "@/client/shared-editing-image-budget";
@@ -77,14 +78,30 @@ export function RealDocumentRegionLab() {
 
 function RealDocumentRegionViews() {
   const [sharedImageBudget] = useState(() => createSharedEditingImageBudget());
-  const [parserReuse] = useState(() => {
-    const lab = (globalThis as typeof globalThis & {
-      __AGENTIC_MARKDOWN_PERF_LAB__?: { enabled: boolean; parserWorkProbe?: boolean };
-    }).__AGENTIC_MARKDOWN_PERF_LAB__;
-    return lab?.enabled && lab.parserWorkProbe ? createParserReuseSample() : undefined;
+  const [{ parserReuse, regionFences }] = useState(() => {
+    const lab = (
+      globalThis as typeof globalThis & {
+        __AGENTIC_MARKDOWN_PERF_LAB__?: {
+          enabled: boolean;
+          parserWorkProbe?: boolean;
+          regionFenceProbe?: boolean;
+        };
+      }
+    ).__AGENTIC_MARKDOWN_PERF_LAB__;
+    return {
+      parserReuse:
+        lab?.enabled && lab.parserWorkProbe
+          ? createParserReuseSample()
+          : undefined,
+      regionFences:
+        lab?.enabled && lab.regionFenceProbe
+          ? createRegionFenceSample()
+          : undefined,
+    };
   });
   const [controller] = useState(() => createDocumentController(createNativeDocumentTransport(), discardGuard.ask,
     undefined, undefined, { activeDocumentInputOnly: true,
+      fenceHighlighting: regionFences?.extension,
       imageBudgetLab: parserReuse ? sharedImageBudget : undefined,
       parserRetentionLabBytes: parserReuse ? MARKDOWN_DERIVED_TOTAL_BUDGET : 0 }));
   const [folders] = useState(() => createFolderWorkspace((request) => {
@@ -616,7 +633,13 @@ function RealDocumentRegionViews() {
                 onClick={() => changeHeight(height)}>副区高度 {height}px</button>
             ))}
           </div>
-          <EditorCacheProbe controller={controller} images={sharedImageBudget} parserReuse={parserReuse} buttonClass={buttonClass} />
+          <EditorCacheProbe
+            controller={controller}
+            images={sharedImageBudget}
+            parserReuse={parserReuse}
+            regionFences={regionFences}
+            buttonClass={buttonClass}
+          />
         </div>
         <div className="flex flex-wrap gap-2">
           <button type="button" className={buttonClass} disabled={!isCommandEnabled("selectDocument")}

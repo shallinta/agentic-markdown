@@ -71,10 +71,10 @@ export function createFenceModules(load: FenceWorkerLoader = loadFenceWorker) {
     }
     return {
       cancel,
-      needsRetry() {
+      needsRetry(incompletePaint = false) {
         // A failed neighbour must not restart work that is still arriving.
         if (pending.size) return false;
-        let failed = retry;
+        let failed = retry || incompletePaint;
         for (const client of clients.values()) {
           const { state } = client.read();
           if (state === "解析中") return false;

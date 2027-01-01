@@ -145,32 +145,53 @@ export function bindReaderFences(
   let batch: Candidate[] = [];
   const client = createFenceModules(load)();
   let disposed = false;
-  function paint(items: Candidate[], rows: FenceRows) {
+  // These are the same ranges used by the current CSS highlights. Never
+  // retain ranges on the full-document candidate list or across snapshots.
+  const painted = new Map<Candidate, Map<string, Range[]>>();
+  function rangesFor(item: Candidate, result: NonNullable<FenceRows[number]>) {
     const groups = new Map<string, Range[]>();
-    const clipped = boundedFenceRows(
-      items.map((item) => item.value.replace(/\r(?!\n)/g, "\n")),
-      rows,
+    const [row] = boundedFenceRows(
+      [item.value.replace(/\r(?!\n)/g, "\n")],
+      [result],
       "lines"
-    );
-    for (const [i, row] of clipped.rows.entries()) {
-      if (!row) continue;
+    ).rows;
+    if (row) {
       for (let j = 0; j < row.length; j += 3) {
         const name = names[row[j + 2]];
         if (!name) continue;
         const range = doc.createRange();
-        range.setStart(items[i].text, row[j]);
-        range.setEnd(items[i].text, row[j + 1]);
+        range.setStart(item.text, row[j]);
+        range.setEnd(item.text, row[j + 1]);
         const group = groups.get(name) ?? [];
         group.push(range);
         groups.set(name, group);
       }
     }
-    for (const [name, ranges] of groups) {
-      const key = "agentic-code-" + name;
-      const mark = new Mark(...ranges);
-      mark.priority = -1; // Reader find (priority 0) always wins.
-      owned.set(key, mark);
-      highlights.set(key, mark);
+    return groups;
+  }
+  function paint() {
+    clear();
+    try {
+      const groups = new Map<string, Range[]>();
+      for (const item of batch) {
+        const colors = painted.get(item);
+        if (!colors) continue;
+        for (const [name, ranges] of colors) {
+          const group = groups.get(name) ?? [];
+          group.push(...ranges);
+          groups.set(name, group);
+        }
+      }
+      for (const [name, ranges] of groups) {
+        const key = "agentic-code-" + name;
+        const mark = new Mark(...ranges);
+        mark.priority = -1; // Reader find (priority 0) always wins.
+        owned.set(key, mark);
+        highlights.set(key, mark);
+      }
+    } catch {
+      painted.clear();
+      clear();
     }
   }
   function refresh() {
@@ -186,26 +207,42 @@ export function bindReaderFences(
       }
     if (
       batch.length === next.length &&
-      next.every((item, i) => batch[i] === item)
+      next.every((item, i) => batch[i] === item) &&
+      !client.needsRetry(painted.size < next.length)
     )
       return;
     batch = next;
-    clear();
+    const previous = painted.size;
+    for (const item of painted.keys())
+      if (!next.includes(item)) painted.delete(item);
+    if (previous !== painted.size) paint();
     if (!next.length) return client.cancel();
-    const live = () =>
-      !disposed && batch === next && current() && next.every(valid);
+    const live = () => {
+      if (disposed || batch !== next) return false;
+      if (current() && next.every(valid)) return true;
+      batch = [];
+      painted.clear();
+      clear();
+      client.cancel();
+      return false;
+    };
     client.run(
       next.map((item) => item.value),
       next.map((item) => item.language),
       live,
       (rows) => {
-        clear();
-        try {
-          paint(next, rows);
-        } catch {
-          clear();
+        for (const [i, row] of rows.entries()) {
+          const item = next[i];
+          if (!row || painted.has(item)) continue;
+          try {
+            painted.set(item, rangesFor(item, row));
+          } catch {
+            // A failed range must not erase its healthy neighbours.
+          }
         }
-      }
+        paint();
+      },
+      next.map((item) => painted.has(item))
     );
   }
   const observer = new win.IntersectionObserver((entries) => {
@@ -228,6 +265,8 @@ export function bindReaderFences(
     observer.disconnect();
     unsubscribe();
     client.cancel();
+    painted.clear();
+    batch = [];
     clear();
     win.removeEventListener("pagehide", dispose);
   };

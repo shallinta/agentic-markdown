@@ -82,6 +82,8 @@ function harness(values: string[], failFirst = false, labels: string[] = []) {
     current = true;
   const pending: (() => void)[] = [];
   const requests: string[][] = [];
+  let created = 0;
+  let failRange = false;
   const targets: object[] = [];
   const win = {
     CSS: { highlights },
@@ -112,6 +114,11 @@ function harness(values: string[], failFirst = false, labels: string[] = []) {
   const doc = {
     defaultView: win,
     createRange() {
+      if (failRange) {
+        failRange = false;
+        throw Error("range unavailable");
+      }
+      created++;
       let start = 0;
       return {
         value: "",
@@ -201,6 +208,18 @@ function harness(values: string[], failFirst = false, labels: string[] = []) {
     dispose,
     toggle,
     state: () => ({ loads, terminated, disconnected }),
+    created: () => created,
+    failNextRange() {
+      failRange = true;
+    },
+    show(...indices: number[]) {
+      intersect(
+        targets.map((target, i) => ({
+          target,
+          isIntersecting: indices.includes(i),
+        }))
+      );
+    },
     invalidate() {
       current = false;
     },
@@ -325,7 +344,7 @@ test("reader assigns TypeScript to raw aliases only and keeps dialects through f
   h.samples[0].pre.hidden = true;
   h.toggle();
   await Promise.resolve();
-  h.pending.shift()!();
+  expect(h.pending).toHaveLength(0);
   expect(names()).toEqual(["Size", "number"]);
   expect(h.state().loads).toBe(1);
   h.dispose();
@@ -360,7 +379,7 @@ test("reader combines independent JSON and JS colors in source order and clears 
   h.samples[3].pre.hidden = true;
   h.toggle();
   await Promise.resolve();
-  h.pending.shift()!();
+  expect(h.pending).toHaveLength(0);
   expect(numbers()).toEqual(["7", "5"]);
   expect(h.state().terminated).toBe(1);
   h.dispose();
@@ -375,14 +394,123 @@ test("a missing JSON module does not prevent JS colors and fresh visibility retr
   expect(
     h.highlights.get("agentic-code-value")?.ranges.map((r) => r.value)
   ).toEqual(["17"]);
-  h.see(false);
   h.see();
   await Promise.resolve();
+  expect(h.requests).toEqual([["17"], ["42"]]);
   for (const send of h.pending) send();
   expect(
     h.highlights.get("agentic-code-value")?.ranges.map((r) => r.value)
   ).toEqual(["42", "17"]);
   expect(h.state().loads).toBe(3);
+  h.dispose();
+});
+
+test("reader reuses ranges across overlap, partial fold and search reveal in source order", async () => {
+  const h = harness(["11", "22", "33", "44"], false, [
+    "js",
+    "ts",
+    "json",
+    "js",
+  ]);
+  const values = () => h.highlights.get("agentic-code-value")!.ranges;
+  const search = { priority: 0, ranges: [{ value: "22" }] };
+  h.highlights.set("agentic-reader-find", search);
+  h.show(0, 1);
+  await Promise.resolve();
+  h.pending.shift()!();
+  const kept = values()[1];
+  h.show(1, 2, 3);
+  await Promise.resolve();
+  expect(values().map((r) => r.value)).toEqual(["22"]);
+  expect(values()[0]).toBe(kept);
+  expect(h.requests).toEqual([["11", "22"], ["44"], ["33"]]);
+  h.pending.shift()!();
+  expect(values().map((r) => r.value)).toEqual(["22", "44"]);
+  h.pending.shift()!();
+  expect(values().map((r) => r.value)).toEqual(["22", "33", "44"]);
+  expect(h.created()).toBe(4);
+  h.samples[2].pre.hidden = true;
+  h.toggle();
+  expect(h.pending).toHaveLength(0);
+  expect(values().map((r) => r.value)).toEqual(["22", "44"]);
+  expect(h.state().terminated).toBe(1);
+  h.samples[2].pre.hidden = false;
+  h.toggle();
+  expect(h.requests[3]).toEqual(["33"]);
+  h.pending.shift()!();
+  expect(values()[0]).toBe(kept);
+  expect(h.created()).toBe(5);
+  expect(h.highlights.get("agentic-code-value")!.priority).toBeLessThan(
+    search.priority
+  );
+  expect(h.highlights.get("agentic-reader-find")).toBe(search);
+  h.dispose();
+  expect([...h.highlights.values()]).toEqual([search]);
+});
+
+test("reader keeps the full viewport budget even for completed empty and clipped rows", async () => {
+  const blank = " ".repeat(2048),
+    dense = "1+".repeat(1024);
+  const h = harness([blank, dense, "33", "44", "55", "66"]);
+  h.see();
+  await Promise.resolve();
+  h.pending.shift()!();
+  expect(h.requests).toEqual([[blank, dense]]);
+  expect(h.created()).toBe(0);
+  h.show(1, 2, 3, 4, 5);
+  expect(h.requests[1]).toEqual(["33", "44", "55"]);
+  h.pending.shift()!();
+  expect(h.created()).toBe(3);
+  h.show(0, 1, 2, 3, 4, 5);
+  expect(h.highlights.size).toBe(0);
+  expect(h.requests[2]).toEqual([blank]);
+  h.dispose();
+});
+
+test("old requests cannot repaint or clear a newer overlap, and invalid delivery drops retained ranges", async () => {
+  for (const reason of ["text", "owner", "snapshot", "dispose"]) {
+    const h = harness(["11", "22", "33"]);
+    h.show(0);
+    await Promise.resolve();
+    h.pending.shift()!();
+    h.show(0, 1);
+    h.show(0, 2);
+    expect(h.requests).toEqual([["11"], ["22"], ["33"]]);
+    h.pending.shift()!();
+    expect(
+      h.highlights.get("agentic-code-value")!.ranges.map((r) => r.value)
+    ).toEqual(["11"]);
+    if (reason === "text") h.samples[0].text.data = "99";
+    if (reason === "owner") h.samples[0].release();
+    if (reason === "snapshot") h.invalidate();
+    if (reason === "dispose") h.dispose();
+    h.pending.shift()!();
+    expect(h.highlights.size).toBe(0);
+    expect(h.created()).toBe(1);
+    h.dispose();
+  }
+});
+
+test("transient paint failure retries the missing block after pending work settles", async () => {
+  const h = harness(["11", "22", "33"], false, ["js", "ts", "json"]);
+  h.see();
+  await Promise.resolve();
+  h.failNextRange();
+  h.pending.shift()!();
+  const ranges = () => h.highlights.get("agentic-code-value")!.ranges;
+  const kept = ranges()[0];
+  expect(kept.value).toBe("22");
+  h.see();
+  expect(h.requests).toHaveLength(2);
+  expect(h.state().terminated).toBe(0);
+  h.failNextRange();
+  h.pending.shift()!();
+  expect(ranges().map((r) => r.value)).toEqual(["22", "33"]);
+  h.see();
+  expect(h.requests).toEqual([["11", "22"], ["33"], ["11"]]);
+  h.pending.shift()!();
+  expect(ranges().map((r) => r.value)).toEqual(["11", "22", "33"]);
+  expect(ranges()[1]).toBe(kept);
   h.dispose();
 });
 

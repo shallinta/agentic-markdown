@@ -110,25 +110,29 @@ test("worker keeps per-block dialects across identical texts, reordering and reu
   const worker = new Worker(
     new URL("./fence-parser.worker.ts", import.meta.url)
   );
-  const ts = parser.configure({ dialect: "ts" });
+  const grammars = {
+    javascript: parser,
+    typescript: parser.configure({ dialect: "ts" }),
+    jsx: parser.configure({ dialect: "jsx" }),
+    tsx: parser.configure({ dialect: "ts jsx" }),
+  };
   const text =
-    "/* 中文🙂 */\r\ninterface Box<T> { readonly value: T }\ntype Id = string | number;";
+    '/* 中文🙂 */\r\nconst el = <><Card title="名称" id={42}>中文🙂</Card></>;\ntype Id = string;';
   const texts = [text, text, text, text];
+  const languages = ["javascript", "typescript", "jsx", "tsx"] as const;
   try {
     for (const id of [1, 2]) {
-      const languages = texts.map((_, i) =>
-        (i + id) % 2 ? "typescript" : "javascript"
-      );
+      const order = id === 1 ? languages : [...languages].reverse();
       const data = await new Promise<unknown>((resolve, reject) => {
         worker.onerror = reject;
         worker.onmessage = (e) => resolve(e.data);
-        worker.postMessage({ id, texts, languages });
+        worker.postMessage({ id, texts, languages: order });
       });
       const rows = readFenceSpans(data, id, texts)!.rows;
-      expect(rows[0]).not.toEqual(rows[1]);
+      expect(new Set(rows.map((row) => row?.join(","))).size).toBe(4);
       for (const [i, row] of rows.entries()) {
         const expected: number[] = [];
-        const grammar = languages[i] === "typescript" ? ts : parser;
+        const grammar = grammars[order[i]];
         highlightTree(
           grammar.parse(text),
           classHighlighter,

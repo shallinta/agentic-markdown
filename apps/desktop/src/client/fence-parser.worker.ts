@@ -1,13 +1,10 @@
-import { parser } from "@lezer/javascript";
-
+import { fenceParser } from "./fence-grammar";
 import {
   validFenceLanguages,
   validTexts,
   type FenceRequest,
 } from "./fence-protocol";
 import { encodeFenceSpans } from "./fence-spans";
-
-let typescript: typeof parser | undefined;
 
 self.onmessage = ({ data }: MessageEvent<FenceRequest>) => {
   if (
@@ -20,9 +17,7 @@ self.onmessage = ({ data }: MessageEvent<FenceRequest>) => {
     throw new Error("Invalid fence request");
   const start = performance.now();
   const rows = encodeFenceSpans(data.texts, (index) =>
-    data.languages[index] === "typescript"
-      ? (typescript ??= parser.configure({ dialect: "ts" }))
-      : parser
+    fenceParser(data.languages[index])
   );
   const reply = { id: data.id, rows, ms: performance.now() - start };
   const transfer = rows.flatMap((row) => (row ? [row.buffer] : []));

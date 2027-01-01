@@ -1,5 +1,9 @@
 # AGENTS.md
 
+## F-048i alpha.439 JSX 和 TSX 代码高亮（2027-01-01）
+
+普通 WK 已核对编辑与阅读窗的 JSX、TSX、JavaScript 混排、源码往返、未知标记、折叠查找及退出。独立最终复核通过。下一片 F-024k 先用 JSON 验证第二个语法包的独立按需加载、失败隔离和体积。见 [F-048i 迭代](docs/iterations/F-048i-jsx-tsx-fences.md)。
+
 ## F-048h alpha.438 TypeScript 代码高亮（2027-01-01）
 
 普通 WK 已验编辑和阅读窗的 TypeScript 与 JavaScript 混排、源码往返、未知标记回退、墨夜折叠查找及正常退出。下一片 F-048i 核对同一本地语法包的 JSX、TSX 方言，重点验证标签、属性和混排。见 [F-048h 迭代](docs/iterations/F-048h-typescript-fences.md)。

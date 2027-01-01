@@ -1,5 +1,9 @@
 # 迁出能力承接登记
 
+## F-048i JSX 和 TSX 代码高亮（2027-01-01）
+
+[F-048i](iterations/F-048i-jsx-tsx-fences.md)（alpha.439，已代验）在同一 Worker 按需启用 JSX 和 TSX。OBL-014、OBL-022 保持实现中，其他语言包的独立加载、调度与缓存配额仍待承接。
+
 ## F-048h TypeScript 代码高亮（2027-01-01）
 
 [F-048h](iterations/F-048h-typescript-fences.md)（alpha.438，已代验）复用现有语法包，每个 Worker 按需创建 TypeScript 解析器。OBL-014、OBL-022 保持实现中，多模块调度与缓存配额仍待承接。

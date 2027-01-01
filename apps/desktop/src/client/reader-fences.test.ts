@@ -1,8 +1,7 @@
 import { expect, test } from "bun:test";
 
-import { parser } from "@lezer/javascript";
-
 import { parseReadingMarkdown } from "./canonical-parser";
+import { fenceParser } from "./fence-grammar";
 import { encodeFenceSpans } from "./fence-spans";
 import type { FenceWorker } from "./fence-worker-client";
 import { bindReaderFences, readerFenceText } from "./reader-fences";
@@ -39,7 +38,7 @@ test("canonical root fences preserve BOM, emoji, line endings and require exact 
   }
   for (const source of [
     "~~~t&#115;\n1\n~~~",
-    "~~~tsx\n1\n~~~",
+    "~~~tsx!\n1\n~~~",
     "~~~j&#115;\n1\n~~~",
     "~~~javascriptX\n1\n~~~",
     "~~~js\n1",
@@ -178,9 +177,7 @@ function harness(values: string[], failFirst = false, labels: string[] = []) {
                     id,
                     ms: 1,
                     rows: encodeFenceSpans(texts, (i) =>
-                      languages[i] === "typescript"
-                        ? parser.configure({ dialect: "ts" })
-                        : parser
+                      fenceParser(languages[i])
                     ),
                   },
                 })
@@ -278,13 +275,41 @@ test("import failure retries on fresh visibility and validates snapshot, owner a
   }
 });
 
+test("reader highlights JSX and TSX in place alongside an unsupported label", async () => {
+  const values = [
+    '<button title="你好">点我🙂</button>',
+    "const x: User = <Card id={42} />;",
+    "<Card id={42} />",
+  ];
+  const h = harness(values, false, ["JsX 示例", "tsx", "tsxx"]);
+  h.see();
+  await Promise.resolve();
+  h.pending.shift()!();
+  expect(h.requests).toEqual([values.slice(0, 2)]);
+  const colors = (key: string) =>
+    h.highlights.get("agentic-code-" + key)?.ranges.map((r) => r.value);
+  expect(colors("name")).toEqual([
+    "button",
+    "title",
+    "button",
+    "x",
+    "User",
+    "Card",
+    "id",
+  ]);
+  expect(colors("string")).toEqual(['"你好"']);
+  expect(colors("value")).toEqual(["42"]);
+  expect(h.samples.map((s) => s.text.data)).toEqual(values);
+  h.dispose();
+});
+
 test("reader assigns TypeScript to raw aliases only and keeps dialects through folding", async () => {
   const t = "type Size = number;";
   const h = harness([t, t, t, t], false, [
     "TS 示例",
     "js",
     "typescript",
-    "tsx",
+    "tsxx",
   ]);
   h.see();
   await Promise.resolve();

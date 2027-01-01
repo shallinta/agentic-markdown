@@ -12,6 +12,7 @@ import {
   switchEditorMode,
 } from "./editor-mode";
 import { boundedFenceRows, fenceColors } from "./fence-colors";
+import { fenceParser } from "./fence-grammar";
 import {
   createEditingFenceHighlighting,
   createFenceLanguageLab,
@@ -79,6 +80,9 @@ test("only visible code text inside a supported raw fence requests JavaScript", 
   for (const info of [
     "",
     "js!",
+    "ts",
+    "jsx",
+    "tsx",
     "j\u202es",
     "js/path",
     "javascriptX",
@@ -329,9 +333,7 @@ function workerLoader(responses: (() => void)[]) {
                   id,
                   ms: 1,
                   rows: encodeFenceSpans(texts, (i) =>
-                    languages[i] === "typescript"
-                      ? parser.configure({ dialect: "ts" })
-                      : parser
+                    fenceParser(languages[i])
                   ),
                 },
               })
@@ -858,7 +860,7 @@ test("ordinary editor reassigns dialects on same-length label changes without st
     labels
       .map((label) => "~~~" + label + "\ntype Size = number;\n~~~")
       .join("\n\n");
-  const text = doc(["js", "TS", "tsx", "TypeScript 示例"]);
+  const text = doc(["js", "TS", "tsxx", "TypeScript 示例"]);
   const view = {
     ...editor(text),
     update() {
@@ -868,7 +870,7 @@ test("ordinary editor reassigns dialects on same-length label changes without st
   const instance = mount({ plugin }, view);
   await Promise.resolve();
   queue.tasks.shift()!();
-  const changed = doc(["ts", "JS", "tsx", "TypeScript 示例"]);
+  const changed = doc(["ts", "JS", "tsxx", "TypeScript 示例"]);
   instance.change(editor(changed).state);
   queue.tasks.shift()!();
   responses.shift()!();
@@ -891,5 +893,43 @@ test("ordinary editor reassigns dialects on same-length label changes without st
     changed.lastIndexOf("Size"),
   ]);
   expect(view.state.doc.toString()).toBe(changed);
+  instance.destroy();
+});
+
+test("editor colors JSX names and TSX types without marking literal child text", async () => {
+  const queue = controlled();
+  const responses: (() => void)[] = [];
+  const [plugin] = createEditingFenceHighlighting(
+    workerLoader(responses),
+    queue.defer
+  );
+  const text =
+    '~~~JsX 示例\n<button title="你好">点我🙂</button>\n~~~\n\n~~~tsx\nconst x: User = <Card id={42} />;\n~~~';
+  const view = {
+    ...editor(text),
+    update() {
+      return;
+    },
+  };
+  const instance = mount({ plugin }, view);
+  await Promise.resolve();
+  queue.tasks.shift()!();
+  responses.shift()!();
+  const names: string[] = [];
+  instance.plugin.decorations.between(
+    0,
+    text.length,
+    (from, to, decoration) => {
+      const style = (decoration.spec as { class?: string }).class;
+      if (
+        style?.includes("tok-typeName") ||
+        style?.includes("tok-propertyName")
+      )
+        names.push(text.slice(from, to));
+      expect(text.slice(from, to)).not.toContain("点我");
+    }
+  );
+  expect(names).toEqual(["button", "title", "button", "User", "Card", "id"]);
+  expect(view.state.doc.toString()).toBe(text);
   instance.destroy();
 });

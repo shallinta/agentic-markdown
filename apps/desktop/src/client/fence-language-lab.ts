@@ -49,7 +49,7 @@ interface Body {
 function scanVisible(
   { state, visibleRanges }: VisibleEditor,
   bodies?: Body[],
-  includeTypeScript = false
+  includeDialects = false
 ) {
   if (
     getEditorMode(state) !== "editing" ||
@@ -88,7 +88,7 @@ function scanVisible(
           Math.min(info.from + FENCE_INFO_PREFIX, info.to)
         );
         const language = fenceLanguageId(prefix);
-        if (!language || (!includeTypeScript && language === "typescript"))
+        if (!language || (!includeDialects && language !== "javascript"))
           return;
         // CM can include short replacements in visibleRanges. A code or
         // ancestor heading fold hides the whole body, even on a full viewport.

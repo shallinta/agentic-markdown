@@ -10,11 +10,13 @@ export const javascriptFence = {
     return () => new LocalWorker();
   },
 };
-// TypeScript is a dialect of the same lazily loaded grammar.
+// These dialects share one lazily loaded grammar.
 const languages = {
   javascript: javascriptFence,
   typescript: { name: "TypeScript", alias: ["ts"] },
-};
+  jsx: { name: "JSX", alias: [] },
+  tsx: { name: "TSX", alias: [] },
+} satisfies Record<FenceLanguage, { name: string; alias: string[] }>;
 const aliases = new Map<string, FenceLanguage>();
 for (const id of Object.keys(languages) as FenceLanguage[]) {
   const entry = languages[id];

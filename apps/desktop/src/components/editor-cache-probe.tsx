@@ -4,9 +4,22 @@ import { sampleEditorCaches } from "@/client/editor-cache-snapshot";
 import type { FenceLanguageLab } from "@/client/fence-language-lab";
 import type { ParserDecisions } from "@/client/parser-retention-lab";
 import type { ParserReuseSample } from "@/client/parser-reuse-sample";
-import type { RegionFenceSample } from "@/client/region-fence-sample";
+import {
+  fenceModuleLabels,
+  fenceModules,
+  type RegionFenceSample,
+} from "@/client/region-fence-sample";
 import type { SourceHighlightSample } from "@/client/source-highlighting";
 import type { TabSwitchTiming } from "@/client/tab-switch-timing";
+
+function describeWorkers(region: ReturnType<RegionFenceSample["read"]>) {
+  return fenceModules
+    .map((id) => {
+      const { created, terminated, sent } = region[id];
+      return `${fenceModuleLabels[id]} ${created}/${terminated}/${sent}`;
+    })
+    .join(" · ");
+}
 
 function redraw(sample?: { before: number; kept: number; ms: number }) {
   return sample
@@ -63,8 +76,8 @@ export function EditorCacheProbe({
             setSample(undefined);
             setReceipt(
               result
-                ? `上次触发时发送 ${result.sent}（脚本 ${result.scripts}，JSON ${result.json}，Python ${result.python}，CSS ${result.css}，共 ${result.units} 码元） · 未入队序号 ${result.deferred.join("/") || "无"} · 区间 ${result.marks.join("/")}`
-                : "请先显示三篇文档，等每篇的高亮任务完成后再试。每篇限一至两块同种代码（JS、JSON、Python 或 CSS），只计入本次高亮范围。"
+                ? `上次触发时发送 ${result.sent}（${fenceModules.map((id) => `${fenceModuleLabels[id]} ${result.counts[id]}`).join("，")}，共 ${result.units} 码元） · 未入队序号 ${result.deferred.join("/") || "无"} · 区间 ${result.marks.join("/")}`
+                : "请先显示三篇文档，等每篇的高亮任务完成后再试。每篇限一至两块同种代码（JS、JSON、Python、CSS 或 HTML），只计入本次高亮范围。"
             );
           }}
         >
@@ -100,7 +113,7 @@ export function EditorCacheProbe({
         {receipt && `${receipt} · `}
         {sample?.marks && `采样区间 ${sample.marks.join("/") || "无"} · `}
         {sample?.region &&
-          `围栏线程创建/终止/发送 脚本 ${sample.region.javascript.created}/${sample.region.javascript.terminated}/${sample.region.javascript.sent} · JSON ${sample.region.json.created}/${sample.region.json.terminated}/${sample.region.json.sent} · Python ${sample.region.python.created}/${sample.region.python.terminated}/${sample.region.python.sent} · CSS ${sample.region.css.created}/${sample.region.css.terminated}/${sample.region.css.sent} · `}
+          `围栏线程创建/终止/发送 ${describeWorkers(sample.region)} · `}
         {sample?.reuse &&
           `重挂累计 树复用 ${sample.reuse.treeHits}/${sample.reuse.trees} · 索引复用 ${sample.reuse.indexHits}/${sample.reuse.indexes} · `}
         {sample

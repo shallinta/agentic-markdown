@@ -8,7 +8,7 @@ export const FENCE_DIALECTS = {
   jsx: "jsx",
   tsx: "ts jsx",
 } as const;
-const standalone = ["json", "python", "css"] as const;
+const standalone = ["json", "python", "css", "html"] as const;
 export type FenceLanguage =
   keyof typeof FENCE_DIALECTS | (typeof standalone)[number];
 export function isScriptDialect(
@@ -82,6 +82,7 @@ export const FENCE_STYLES = [
   "tok-meta",
   "tok-literal",
   "tok-namespace",
+  "tok-typeName tok-invalid",
 ] as const;
 export type FenceRows = (Uint16Array<ArrayBuffer> | null)[];
 

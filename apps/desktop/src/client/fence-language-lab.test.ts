@@ -5,6 +5,7 @@ import { StateEffect, type Transaction } from "@codemirror/state";
 import type { DecorationSet } from "@codemirror/view";
 import { parser as css } from "@lezer/css";
 import { classHighlighter, highlightTree } from "@lezer/highlight";
+import { parser as html } from "@lezer/html";
 import { parser } from "@lezer/javascript";
 import { parser as json } from "@lezer/json";
 import { parser as python } from "@lezer/python";
@@ -349,6 +350,7 @@ function workerLoader(responses: (() => void)[], requests?: string[][]) {
                   ms: 1,
                   rows: encodeFenceSpans(texts, (i) => {
                     const language = languages[i];
+                    if (language === "html") return html;
                     if (language === "css") return css;
                     if (language === "python") return python;
                     if (language === "json") return json;
@@ -1625,45 +1627,57 @@ test("editor colors JSX names and TSX types without marking literal child text",
   instance.destroy();
 });
 
-test("mixed CSS colors survive out-of-order delivery and clear on source switch", async () => {
-  const queue = controlled();
-  const replies: (() => void)[] = [];
-  const sample = createRegionFenceSample(workerLoader(replies), queue.defer);
-  const text = [
-    "~~~CsS 示例\n.card { color: #39a; }\n~~~",
-    "~~~py\n11\n~~~",
-    "~~~js\n22\n~~~",
-    "~~~json\n33\n~~~",
-    "~~~css\n.extra { color: red }\n~~~",
-  ].join("\n\n");
-  const view = {
-    ...editor(text),
-    update() {
-      return;
-    },
-  };
-  const mounted = mount({ plugin: sample.extension[0] }, view);
-  queue.tasks.shift()!();
-  await Promise.resolve();
-  await Promise.resolve();
-  expect(replies).toHaveLength(4);
-  for (const reply of replies.splice(0).reverse()) reply();
-  const seen: string[] = [];
-  mounted.plugin.decorations.between(0, text.length, (from, to) => {
-    seen.push(text.slice(from, to));
-  });
-  expect(seen).toContain("#39a");
-  expect(seen).not.toContain("extra");
-  expect(seen.slice(-3)).toEqual(["11", "22", "33"]);
-  expect(view.state.doc.toString()).toBe(text);
-  mounted.change(
-    view.state.update({ effects: switchEditorMode("source") }).state
+for (const [tag, code, token, unused] of [
+  ["CsS 示例", ".card { color: #39a; }", "#39a", "html"],
+  ["HtM 示例", '<b lang="zh">🙂</wrong>', "wrong", "css"],
+] as const)
+  test(
+    tag + " colors survive out-of-order delivery and clear on source switch",
+    async () => {
+      const queue = controlled();
+      const replies: (() => void)[] = [];
+      const sample = createRegionFenceSample(
+        workerLoader(replies),
+        queue.defer
+      );
+      const text = [
+        "~~~" + tag + "\n" + code + "\n~~~",
+        "~~~py\n11\n~~~",
+        "~~~js\n22\n~~~",
+        "~~~json\n33\n~~~",
+        "~~~css\n.extra { color: red }\n~~~",
+      ].join("\n\n");
+      const view = {
+        ...editor(text),
+        update() {
+          return;
+        },
+      };
+      const mounted = mount({ plugin: sample.extension[0] }, view);
+      queue.tasks.shift()!();
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(replies).toHaveLength(4);
+      for (const reply of replies.splice(0).reverse()) reply();
+      const seen: string[] = [];
+      mounted.plugin.decorations.between(0, text.length, (from, to) => {
+        seen.push(text.slice(from, to));
+      });
+      expect(seen).toContain(token);
+      expect(seen).not.toContain("extra");
+      expect(seen.slice(-3)).toEqual(["11", "22", "33"]);
+      expect(view.state.doc.toString()).toBe(text);
+      mounted.change(
+        view.state.update({ effects: switchEditorMode("source") }).state
+      );
+      expect(mounted.plugin.decorations.size).toBe(0);
+      mounted.destroy();
+      for (const [id, count] of Object.entries(sample.read())) {
+        const n = id === unused ? 0 : 1;
+        expect(count).toEqual({ created: n, terminated: n, sent: n });
+      }
+    }
   );
-  expect(mounted.plugin.decorations.size).toBe(0);
-  mounted.destroy();
-  for (const count of Object.values(sample.read()))
-    expect(count).toEqual({ created: 1, terminated: 1, sent: 1 });
-});
 
 test("Python aliases share one load in a mixed editor and late colors stay out of source", async () => {
   const queue = controlled();

@@ -23,6 +23,11 @@ const workers = {
       await import("./python-fence.worker?worker&inline");
     return () => new LocalWorker();
   },
+  html: async () => {
+    const { default: LocalWorker } =
+      await import("./html-fence.worker?worker&inline");
+    return () => new LocalWorker();
+  },
   css: async () => {
     const { default: LocalWorker } =
       await import("./css-fence.worker?worker&inline");
@@ -40,6 +45,7 @@ const languages = {
   json: { name: "JSON", alias: [] },
   python: { name: "Python", alias: ["py"] },
   css: { name: "CSS", alias: [] },
+  html: { name: "HTML", alias: ["htm"] },
 } satisfies Record<FenceLanguage, { name: string; alias: string[] }>;
 const aliases = new Map<string, FenceLanguage>();
 for (const id of Object.keys(languages) as FenceLanguage[]) {

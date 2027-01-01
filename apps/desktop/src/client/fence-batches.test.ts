@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 
 import { parser as css } from "@lezer/css";
 import { classHighlighter, highlightTree } from "@lezer/highlight";
+import { parser as html } from "@lezer/html";
 import { parser } from "@lezer/json";
 import { parser as python } from "@lezer/python";
 
@@ -10,6 +11,16 @@ import { FENCE_STYLES, readFenceSpans } from "./fence-protocol";
 import type { FenceWorker } from "./fence-worker-client";
 
 for (const [language, grammar, texts] of [
+  [
+    "html",
+    html,
+    [
+      '<!DOCTYPE html>\r\n<p lang="zh" id=demo>中文🙂 &amp; &#67;</p><!-- 注释 -->',
+      "<script>document.body.hidden = true</script><style>body{display:none}</style>",
+      '<?demo?><svg:path xmlns:s="x"/><i></q><a href="unfinished',
+      "<b>".repeat(512),
+    ],
+  ],
   [
     "css",
     css,

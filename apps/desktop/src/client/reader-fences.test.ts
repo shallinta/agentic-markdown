@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 
 import { parser as css } from "@lezer/css";
+import { parser as html } from "@lezer/html";
 import { parser as json } from "@lezer/json";
 import { parser as python } from "@lezer/python";
 
@@ -30,6 +31,7 @@ test("reader fence colors require no static parser and load the local worker on 
   expect(imports.map((i) => i.path).sort()).toEqual([
     "./css-fence.worker?worker&inline",
     "./fence-parser.worker?worker&inline",
+    "./html-fence.worker?worker&inline",
     "./json-fence.worker?worker&inline",
     "./python-fence.worker?worker&inline",
   ]);
@@ -210,6 +212,7 @@ function harness(values: string[], failFirst = false, labels: string[] = []) {
                     ms: 1,
                     rows: encodeFenceSpans(texts, (i) => {
                       if (broken.has(texts[i])) throw new Error("parse");
+                      if (languages[i] === "html") return html;
                       if (languages[i] === "css") return css;
                       if (languages[i] === "python") return python;
                       return languages[i] === "json"
@@ -420,6 +423,37 @@ test("reader combines independent JSON and JS colors in source order and clears 
   expect(h.state().terminated).toBe(1);
   h.dispose();
   expect(h.state().terminated).toBe(2);
+});
+
+test("HTML and htm retry together without changing literal markup or adjacent CSS", async () => {
+  const body = '<p id="demo">中文🙂 &amp;</p><!-- 注释 -->';
+  const script = "<script>document.body.hidden = true</script>";
+  const cssText = "p { color: #39a }";
+  const h = harness([body, cssText, script, "17"], true, [
+    "HtML 示例",
+    "css",
+    "htm",
+    "js",
+  ]);
+  h.see();
+  await Promise.resolve();
+  for (const send of h.pending.splice(0).reverse()) send();
+  const names = () => h.ranges("name").map((r) => r.value);
+  expect(names()).toEqual(["p", "color"]);
+  h.see();
+  await Promise.resolve();
+  expect(h.requests).toEqual([[cssText], ["17"], [body, script]]);
+  h.pending.shift()!();
+  expect(names()).toEqual(["p", "id", "p", "p", "color", "script", "script"]);
+  expect(h.ranges("string").map((r) => r.value)).toEqual(['"demo"', "&amp;"]);
+  expect(h.samples.map((s) => s.text.data)).toEqual([
+    body,
+    cssText,
+    script,
+    "17",
+  ]);
+  h.dispose();
+  expect(h.state().terminated).toBe(3);
 });
 
 test("CSS remains inert and retries independently of three other modules", async () => {

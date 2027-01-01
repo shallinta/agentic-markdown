@@ -3,7 +3,25 @@ import { EditorView } from "@codemirror/view";
 import type { FenceWorkerLoader } from "./fence-batches";
 import { loadFenceWorker } from "./fence-language";
 import { createEditingFenceHighlighting } from "./fence-language-lab";
+import type { FenceModule } from "./fence-protocol";
 import type { FenceWorker } from "./fence-worker-client";
+
+export const fenceModuleLabels = {
+  javascript: "脚本",
+  json: "JSON",
+  python: "Python",
+  css: "CSS",
+  html: "HTML",
+} satisfies Record<FenceModule, string>;
+
+export const fenceModules = Object.keys(fenceModuleLabels) as FenceModule[];
+
+function perModule<T>(read: (id: FenceModule) => T) {
+  return Object.fromEntries(fenceModules.map((id) => [id, read(id)])) as Record<
+    FenceModule,
+    T
+  >;
+}
 
 function counters() {
   return { created: 0, terminated: 0, sent: 0 };
@@ -46,12 +64,7 @@ export function createRegionFenceSample(
   load: FenceWorkerLoader = loadFenceWorker,
   defer?: Parameters<typeof createEditingFenceHighlighting>[1]
 ) {
-  const totals = {
-    javascript: counters(),
-    json: counters(),
-    python: counters(),
-    css: counters(),
-  };
+  const totals = perModule(counters);
   let sentUnits = 0;
   const observe: FenceWorkerLoader = async (id) => {
     const factory = await load(id);
@@ -109,33 +122,21 @@ export function createRegionFenceSample(
     repaint(root: HTMLElement) {
       const probes = visible(root);
       const before = sentUnits;
-      const { javascript, json, python, css } = totals;
-      const scriptsBefore = javascript.sent;
-      const jsonBefore = json.sent;
-      const pythonBefore = python.sent;
-      const cssBefore = css.sent;
+      const sent = perModule((id) => totals[id].sent);
       const result = repaintThree(probes, () =>
         Object.values(totals).reduce((sum, counts) => sum + counts.sent, 0)
       );
       if (!result) return;
       return {
         ...result,
-        scripts: javascript.sent - scriptsBefore,
-        json: json.sent - jsonBefore,
-        python: python.sent - pythonBefore,
-        css: css.sent - cssBefore,
+        counts: perModule((id) => totals[id].sent - sent[id]),
         units: sentUnits - before,
       };
     },
     marks(root: HTMLElement) {
       return visible(root).map((probe) => probe.marks());
     },
-    read: () => ({
-      javascript: { ...totals.javascript },
-      json: { ...totals.json },
-      python: { ...totals.python },
-      css: { ...totals.css },
-    }),
+    read: () => perModule((id) => ({ ...totals[id] })),
   };
 }
 

@@ -24,6 +24,8 @@
 
 同一篇文档可多次引用同一张本地图片。不同目录的文档即使都引用 `a.png`，也会各自按所在目录加载。切换或关闭标签后，另一篇文档仍显示自己的图片。见 [F-039d 迭代](iterations/F-039d-editing-image-pool.md)。
 
+跨文档共享图片预算仅在 [F-039e 实验](iterations/F-039e-shared-image-budget.md)中验证，普通窗口的图片加载规则保持不变。
+
 切走主区标签后，应用清理旧视图的图片装饰；切回时按当前授权重新显示图片。草稿、模式、选区、折叠、位置和撤销历史保留。见[F-039b 迭代](iterations/F-039b-release-inactive-image-decorations.md)。
 
 ## 未知语言代码围栏（F-023b）

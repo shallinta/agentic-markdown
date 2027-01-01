@@ -48,6 +48,27 @@ test("only explicit ordinary window experiments create counters and retain never
   expect(createMainParserLab("retain")!.sample.read()).toEqual(empty);
 });
 
+test("only grace enables the provisional hold within the same retention budget", () => {
+  for (const value of ["grace ", "GRACE", 'grace";', ["grace"]])
+    expect(createMainParserLab(value)).toBeUndefined();
+  const baseline = createMainParserLab("baseline")!;
+  const retained = createMainParserLab("retain")!;
+  const grace = createMainParserLab("grace")!;
+  expect(baseline.label).toBe("切走暂停");
+  expect(retained.label).toBe("保留解析");
+  expect(grace.label).toBe("有限暂留");
+  expect(baseline.options.parserGraceLab).toBe(false);
+  expect(retained.options.parserGraceLab).toBe(false);
+  expect(grace.options.parserGraceLab).toBe(true);
+  expect(grace.options.parserRetentionLabBytes).toBe(
+    retained.options.parserRetentionLabBytes
+  );
+  expect(grace.options.parserDecisions?.read()).toEqual([]);
+  expect(grace.options.parserDecisions).not.toBe(
+    retained.options.parserDecisions
+  );
+});
+
 test("a fault between views invalidates the incoming parse", () => {
   const probe = createParserReuseSample();
   const state = indexed();

@@ -1031,7 +1031,7 @@ export function DocumentServicePanel({ workspace }: { workspace: Workspace }) {
       <DocumentTabStrip state={state} controller={controller} parserLab={workspace.parserLab} />
       {workspace.parserLab && (
         <div className="flex min-w-0 shrink-0 items-center gap-2 text-xs">
-          <span>{workspace.parserLab.options.parserRetentionLabBytes ? "保留解析" : "切走暂停"}</span>
+          <span>{workspace.parserLab.label}</span>
           <EditorCacheProbe controller={controller} parserReuse={workspace.parserLab.sample} switchTiming={workspace.parserLab.timing} parserDecisions={workspace.parserLab.options.parserDecisions} buttonClass={buttonClass} />
         </div>
       )}

@@ -12,14 +12,17 @@ import { createParserDecisions } from "./parser-retention-lab";
 import { createTabSwitchTiming } from "./tab-switch-timing";
 
 export function createMainParserLab(mode: unknown) {
-  if (mode !== "baseline" && mode !== "retain") return undefined;
+  if (mode !== "baseline" && mode !== "retain" && mode !== "grace")
+    return undefined;
+  const retain = mode !== "baseline";
   return {
+    label: mode === "grace" ? "有限暂留" : retain ? "保留解析" : "切走暂停",
     sample: createParserReuseSample(),
     timing: createTabSwitchTiming(),
     options: {
-      parserDecisions: mode === "retain" ? createParserDecisions() : undefined,
-      parserRetentionLabBytes:
-        mode === "retain" ? MARKDOWN_DERIVED_TOTAL_BUDGET : 0,
+      parserGraceLab: mode === "grace",
+      parserDecisions: retain ? createParserDecisions() : undefined,
+      parserRetentionLabBytes: retain ? MARKDOWN_DERIVED_TOTAL_BUDGET : 0,
     },
   };
 }

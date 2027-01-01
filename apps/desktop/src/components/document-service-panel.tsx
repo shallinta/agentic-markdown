@@ -23,6 +23,7 @@ import {
   createDocumentController,
 } from "@/client/documents";
 import { createEditingFenceHighlighting } from "@/client/fence-language-lab";
+import { fenceLineNumbers } from "@/client/fence-line-numbers";
 import { createFolderRemoval } from "@/client/folder-removal";
 import { isExternalTextTarget } from "@/client/history-target";
 import {
@@ -104,8 +105,14 @@ export function useDocumentWorkspace(beforeDiscard?: () => Promise<void>) {
   ));
   const [controller] = useState(() => {
     const transport = createNativeDocumentTransport();
+    const flags = globalThis as typeof globalThis & { __AGENTIC_MARKDOWN_FENCE_NUMBERS_LAB__?: boolean };
     return createDocumentController(transport, discardGuard.ask, undefined, undefined,
-      parserLab?.options ?? { fenceHighlighting: createEditingFenceHighlighting() });
+      parserLab?.options ?? {
+        fenceHighlighting: [
+          createEditingFenceHighlighting(),
+          flags.__AGENTIC_MARKDOWN_FENCE_NUMBERS_LAB__ === true ? fenceLineNumbers.of(true) : [],
+        ],
+      });
   });
   const [folders] = useState(() =>
     createFolderWorkspace((request) => {

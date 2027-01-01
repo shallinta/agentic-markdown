@@ -92,6 +92,10 @@ export async function createMainWindow({
       SHELL_PRELOAD +
       labPreload +
       parserPreload +
+      (url === PACKAGED_VIEW_URL && !labPreload && !parserPreload &&
+        process.env.AGENTIC_MARKDOWN_FENCE_NUMBERS_LAB === "1"
+        ? ";globalThis.__AGENTIC_MARKDOWN_FENCE_NUMBERS_LAB__ = true;"
+        : "") +
       (url === PACKAGED_VIEW_URL && process.env.AGENTIC_MARKDOWN_PERF_LAB === "1" &&
         process.env.AGENTIC_MARKDOWN_REGION_DOCUMENT_LAB === "1"
         ? ";globalThis.__AGENTIC_MARKDOWN_REGION_DOCUMENT_LAB__ = true;" +

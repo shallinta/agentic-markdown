@@ -31,6 +31,7 @@ import { GuardedParser, editorFaultSession } from "./editor-fault";
 import { foldEntry, exactLiveFold } from "./editor-fold-state";
 import { emojiCompletion } from "./emoji-completion";
 import { emojiBudget, emojiPresentation } from "./emoji-presentation";
+import { fenceBodyRows, fenceLineNumbers } from "./fence-line-numbers";
 import {
   longLineProtection,
   protectedPosition,
@@ -161,6 +162,7 @@ export function liveDecorations(
       )
     );
   const codeLines = new Set<number>();
+  const numberFences = state.facet(fenceLineNumbers);
   const listLines = new Set<number>();
   const quoteLines = new Map<
     number,
@@ -186,18 +188,27 @@ export function liveDecorations(
           return false;
         }
         if (ref.name === "FencedCode" || ref.name === "CodeBlock") {
-          const first = state.doc.lineAt(ref.from).from;
-          const last = state.doc.lineAt(Math.max(ref.from, ref.to - 1)).from;
+          const first = state.doc.lineAt(ref.from);
+          const last = state.doc.lineAt(Math.max(ref.from, ref.to - 1));
+          const rows =
+            numberFences && ref.name === "FencedCode"
+              ? fenceBodyRows(state, ref.node, first, last)
+              : undefined;
           let line = state.doc.lineAt(Math.max(ref.from, visible.from));
           while (
             line.from <= Math.min(ref.to, visible.to) &&
-            line.from <= last
+            line.from <= last.from
           ) {
             if (!codeLines.has(line.from)) {
               codeLines.add(line.from);
+              const index = line.number - first.number;
               ranges.push(
                 Decoration.line({
-                  class: `cm-live-code-block${line.from === first ? " cm-live-code-block-first" : ""}${line.from === last ? " cm-live-code-block-last" : ""}`,
+                  class: `cm-live-code-block${line.from === first.from ? " cm-live-code-block-first" : ""}${line.from === last.from ? " cm-live-code-block-last" : ""}`,
+                  attributes:
+                    rows && index > 0 && index <= rows.count
+                      ? { "data-fence-line": String(index), style: rows.style }
+                      : undefined,
                 }).range(line.from)
               );
             }
@@ -978,6 +989,27 @@ const liveTheme = EditorView.baseTheme({
     backgroundColor:
       "color-mix(in oklab, var(--foreground) 6%, var(--background))",
     boxShadow: "inset 2px 0 var(--border), inset -2px 0 var(--border)",
+  },
+  ".cm-live-code-block[data-fence-line]": {
+    position: "relative",
+    paddingLeft: "calc(6px + var(--fence-digits) + 1.5ch)",
+  },
+  ".cm-live-code-block[data-fence-line]::before": {
+    content: "attr(data-fence-line)",
+    position: "absolute",
+    left: "6px",
+    top: "0",
+    width: "var(--fence-digits)",
+    paddingRight: "0.5ch",
+    boxSizing: "content-box",
+    borderRight: "1px solid var(--border)",
+    color: "var(--muted-foreground)",
+    textAlign: "right",
+    whiteSpace: "nowrap",
+    direction: "ltr",
+    unicodeBidi: "isolate",
+    pointerEvents: "none",
+    userSelect: "none",
   },
   ".cm-live-code-block-first": {
     borderTopLeftRadius: "4px",

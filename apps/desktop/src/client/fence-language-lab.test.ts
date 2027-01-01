@@ -6,6 +6,7 @@ import type { DecorationSet } from "@codemirror/view";
 import { classHighlighter, highlightTree } from "@lezer/highlight";
 import { parser } from "@lezer/javascript";
 import { parser as json } from "@lezer/json";
+import { parser as python } from "@lezer/python";
 
 import { editorFaultSession } from "./editor-fault";
 import {
@@ -346,7 +347,11 @@ function workerLoader(responses: (() => void)[], requests?: string[][]) {
                   id,
                   ms: 1,
                   rows: encodeFenceSpans(texts, (i) =>
-                    languages[i] === "json" ? json : fenceParser(languages[i])
+                    languages[i] === "python"
+                      ? python
+                      : languages[i] === "json"
+                        ? json
+                        : fenceParser(languages[i])
                   ),
                 },
               })
@@ -1617,6 +1622,47 @@ test("editor colors JSX names and TSX types without marking literal child text",
   expect(names).toEqual(["button", "title", "button", "User", "Card", "id"]);
   expect(view.state.doc.toString()).toBe(text);
   instance.destroy();
+});
+
+test("Python aliases share one load in a mixed editor and late colors stay out of source", async () => {
+  const queue = controlled();
+  const replies: (() => void)[] = [];
+  const loads: string[] = [];
+  const [plugin] = createEditingFenceHighlighting((id) => {
+    loads.push(id);
+    return workerLoader(replies)();
+  }, queue.defer);
+  const text = ["py", "json", "js", "PyThOn 标签", "py"]
+    .map((tag, i) => "~~~" + tag + "\n" + (i + 1) + "\n~~~")
+    .join("\n\n");
+  const view = {
+    ...editor(text),
+    update() {
+      return;
+    },
+  };
+  const mounted = mount({ plugin }, view);
+  queue.tasks.shift()!();
+  await Promise.resolve();
+  expect(loads).toEqual(["python", "json", "javascript"]);
+  for (const reply of replies.splice(0).reverse()) reply();
+  const seen: string[] = [];
+  mounted.plugin.decorations.between(0, text.length, (from, to) => {
+    seen.push(text.slice(from, to));
+  });
+  expect(seen).toEqual(["1", "2", "3", "4"]);
+  mounted.visible(false);
+  view.visibleRanges = [{ from: 0, to: text.length }];
+  mounted.change(view.state, true);
+  queue.tasks.shift()!();
+  expect(replies).toHaveLength(3);
+  expect(loads).toHaveLength(3);
+  mounted.change(
+    view.state.update({ effects: switchEditorMode("source") }).state
+  );
+  for (const reply of replies) reply();
+  expect(mounted.plugin.decorations.size).toBe(0);
+  mounted.destroy();
 });
 
 test("ordinary editor isolates JSON loading, uses one shared batch and drops obsolete replies", async () => {

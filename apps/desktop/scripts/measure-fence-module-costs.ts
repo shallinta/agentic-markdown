@@ -42,7 +42,7 @@ function input(view: number, scenario: Scenario) {
     }
   }
   const texts = [...scripts, ...values];
-  const languages: FenceModule[] = texts.map((_, i) =>
+  const languages: (typeof grammars)[number][] = texts.map((_, i) =>
     i < scripts.length ? js : "json"
   );
   assert.equal(texts.join("").length, total);

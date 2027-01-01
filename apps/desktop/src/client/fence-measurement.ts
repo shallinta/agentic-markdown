@@ -25,8 +25,15 @@ export function visitFenceSpans(
     enter(node) {
       if (node.from >= tree.length || !node.to) return false;
       const rule = getStyleTags(node);
-      parents.push(current);
+      const parent = current;
       change(node.from, (rule && classHighlighter.style(rule.tags)) || "");
+      // An opaque rule owns the entire range (e.g. Python arithmetic
+      // operators). Skipping children also skips the leave callback.
+      if (rule?.opaque) {
+        change(node.to, parent);
+        return false;
+      }
+      parents.push(parent);
     },
     leave(node) {
       change(node.to, parents.pop()!);

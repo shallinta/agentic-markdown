@@ -8,9 +8,9 @@ export const FENCE_DIALECTS = {
   jsx: "jsx",
   tsx: "ts jsx",
 } as const;
-export type FenceLanguage = keyof typeof FENCE_DIALECTS | "json";
+export type FenceLanguage = keyof typeof FENCE_DIALECTS | "json" | "python";
 export function fenceModule(language: FenceLanguage) {
-  return language === "json" ? "json" : "javascript";
+  return language === "json" || language === "python" ? language : "javascript";
 }
 export type FenceModule = ReturnType<typeof fenceModule>;
 export interface FenceRequest {
@@ -28,6 +28,7 @@ export function validFenceLanguages(
     if (
       typeof language !== "string" ||
       (language !== "json" &&
+        language !== "python" &&
         !Object.prototype.hasOwnProperty.call(FENCE_DIALECTS, language))
     )
       return false;
@@ -54,7 +55,7 @@ export function validTexts(texts: unknown): texts is string[] {
   return units <= FENCE_LIMIT.total;
 }
 
-// Both grammars use this fixed palette. Never accept class names
+// All grammars use this fixed palette. Never accept class names
 // from a message, and never turn a missing style into an unsigned sentinel.
 export const FENCE_STYLES = [
   "tok-number",

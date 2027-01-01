@@ -53,7 +53,7 @@ interface Lane {
   dispatch(owner: object): void;
 }
 
-// Only the two module queues retain jobs. Derive the budget from their
+// Only the module queues retain jobs. Derive the budget from their
 // running requests so cancellation and failure cannot leak a reservation.
 export function fenceWindow(focus: Focus) {
   const lanes = new Set<Lane>();
@@ -79,7 +79,7 @@ export function fenceWindow(focus: Focus) {
         if (!choice) break;
         const { lane, owner } = choice;
         // Rotate ties. A live check, cancellation or synchronous reply can
-        // change both queues, so select afresh after each dispatch.
+        // change other queues, so select afresh after each dispatch.
         lane.dispatch(owner);
         lanes.delete(lane);
         lanes.add(lane);

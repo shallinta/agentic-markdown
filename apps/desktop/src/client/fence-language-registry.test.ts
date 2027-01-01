@@ -18,9 +18,14 @@ test("only exact raw alias tokens select a built-in language, with bounded looka
     expect(fenceLanguageId(info)).toBe("javascript");
   for (const info of ["Ts", "TYPESCRIPT", "ts 标题", "TypeScript\t中文"])
     expect(fenceLanguageId(info)).toBe("typescript");
+  for (const info of ["Py", "PYTHON", "py 标题", "Python\t中文"])
+    expect(fenceLanguageId(info)).toBe("python");
   expect(fenceLanguageId("TsX 中文")).toBe("tsx");
   expect(fenceLanguageId("jSX\texample")).toBe("jsx");
   for (const info of [
+    "python3",
+    "py/path",
+    "p&#121;",
     "tsxx",
     "jsx/",
     "ts&#120;",

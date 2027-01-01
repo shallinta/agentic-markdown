@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 
 import { parser as json } from "@lezer/json";
+import { parser as python } from "@lezer/python";
 
 import { parseReadingMarkdown } from "./canonical-parser";
 import { fenceParser } from "./fence-grammar";
@@ -28,6 +29,7 @@ test("reader fence colors require no static parser and load the local worker on 
   expect(imports.map((i) => i.path).sort()).toEqual([
     "./fence-parser.worker?worker&inline",
     "./json-fence.worker?worker&inline",
+    "./python-fence.worker?worker&inline",
   ]);
   expect(imports.every((i) => i.kind === "dynamic-import")).toBe(true);
 });
@@ -206,6 +208,7 @@ function harness(values: string[], failFirst = false, labels: string[] = []) {
                     ms: 1,
                     rows: encodeFenceSpans(texts, (i) => {
                       if (broken.has(texts[i])) throw new Error("parse");
+                      if (languages[i] === "python") return python;
                       return languages[i] === "json"
                         ? json
                         : fenceParser(languages[i]);
@@ -414,6 +417,32 @@ test("reader combines independent JSON and JS colors in source order and clears 
   expect(h.state().terminated).toBe(1);
   h.dispose();
   expect(h.state().terminated).toBe(2);
+});
+
+test("reader retries a missing Python module without disturbing two other languages", async () => {
+  const body = 'def greet():\n    return "中文🙂" # 问候';
+  const h = harness([body, "17", "23", "42"], true, [
+    "Py 示例",
+    "ts",
+    "json",
+    "PYTHON",
+  ]);
+  h.see();
+  await Promise.resolve();
+  for (const send of h.pending.splice(0).reverse()) send();
+  const values = () => h.ranges("value").map((r) => r.value);
+  expect(values()).toEqual(["17", "23"]);
+  expect(h.samples[0].text.data).toBe(body);
+  h.see();
+  await Promise.resolve();
+  expect(h.requests).toEqual([["17"], ["23"], [body, "42"]]);
+  h.pending.shift()!();
+  expect(values()).toEqual(["17", "23", "42"]);
+  expect(h.ranges("keyword").map((r) => r.value)).toEqual(["def", "return"]);
+  expect(h.ranges("comment").map((r) => r.value)).toEqual(["# 问候"]);
+  expect(h.samples[0].text.data).toBe(body);
+  h.dispose();
+  expect(h.state().terminated).toBe(3);
 });
 
 test("a missing JSON module does not prevent JS colors and fresh visibility retries only JSON", async () => {

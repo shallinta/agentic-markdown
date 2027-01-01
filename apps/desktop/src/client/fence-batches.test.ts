@@ -2,41 +2,74 @@ import { expect, test } from "bun:test";
 
 import { classHighlighter, highlightTree } from "@lezer/highlight";
 import { parser } from "@lezer/json";
+import { parser as python } from "@lezer/python";
 
 import { createFenceModules } from "./fence-batches";
 import { FENCE_STYLES, readFenceSpans } from "./fence-protocol";
 import type { FenceWorker } from "./fence-worker-client";
 
-test("local JSON worker matches Lezer offsets, including incomplete and deeply nested JSON", async () => {
-  const worker = new Worker(new URL("./json-fence.worker.ts", import.meta.url));
-  try {
-    const texts = [
+for (const [language, grammar, texts] of [
+  [
+    "python",
+    python,
+    [
+      '@decorate\r\ndef greet(名字: str = "世界"):\r\n    return f"你好，{名字!r}🙂" # 注释',
+      "class A:\n    async def fetch(self, *args, **kwargs):\n        x = 3**4*2 + a @ b\n        return await self.read()",
+      "if x is not None:\n    print(",
+      "1+".repeat(1024),
+    ],
+  ],
+  [
+    "json",
+    parser,
+    [
       '{"中文":"🙂",\r\n"array":[1.25e-2,true,false,null]}',
       '{"unfinished": [3,',
       "[".repeat(1023) + "0" + "]".repeat(1023),
-    ];
-    const payload = await new Promise<unknown>((resolve, reject) => {
-      worker.onerror = reject;
-      worker.onmessage = (e) => resolve(e.data);
-      worker.postMessage({ id: 3, texts, languages: texts.map(() => "json") });
-    });
-    const checked = readFenceSpans(payload, 3, texts)!;
-    expect(checked.result.blocks).toBe(texts.length);
-    for (const [i, text] of texts.entries()) {
-      const expected: number[] = [];
-      highlightTree(parser.parse(text), classHighlighter, (a, b, style) => {
-        expected.push(
-          a,
-          b,
-          FENCE_STYLES.findIndex((s) => s === style)
-        );
-      });
-      expect(checked.rows[i]).toEqual(new Uint16Array(expected));
+    ],
+  ],
+] as const) {
+  test(
+    "local " +
+      language +
+      " worker matches Lezer offsets including incomplete input",
+    async () => {
+      const worker = new Worker(
+        new URL("./" + language + "-fence.worker.ts", import.meta.url)
+      );
+      try {
+        const payload = await new Promise<unknown>((resolve, reject) => {
+          worker.onerror = reject;
+          worker.onmessage = (e) => resolve(e.data);
+          worker.postMessage({
+            id: 3,
+            texts,
+            languages: texts.map(() => language),
+          });
+        });
+        const checked = readFenceSpans(payload, 3, [...texts])!;
+        expect(checked.result.blocks).toBe(texts.length);
+        for (const [i, text] of texts.entries()) {
+          const expected: number[] = [];
+          highlightTree(
+            grammar.parse(text),
+            classHighlighter,
+            (a, b, style) => {
+              expected.push(
+                a,
+                b,
+                FENCE_STYLES.findIndex((s) => s === style)
+              );
+            }
+          );
+          expect(checked.rows[i]).toEqual(new Uint16Array(expected));
+        }
+      } finally {
+        worker.terminate();
+      }
     }
-  } finally {
-    worker.terminate();
-  }
-});
+  );
+}
 
 test("pending JSON import is shared without retaining stale views or delaying JS", async () => {
   const pending = Promise.withResolvers<() => FenceWorker>();

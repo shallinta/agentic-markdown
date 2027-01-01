@@ -452,7 +452,12 @@ function createFenceSession(
           return false;
         const batch = requested;
         const language = batch[0].language;
-        if (language !== "javascript" && language !== "json") return false;
+        if (
+          language !== "javascript" &&
+          language !== "json" &&
+          language !== "python"
+        )
+          return false;
         const visible: Body[] = [];
         scanVisible(view, visible, true);
         return (

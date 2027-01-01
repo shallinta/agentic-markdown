@@ -12,6 +12,11 @@ export const javascriptFence = {
 };
 export async function loadFenceWorker(id: FenceModule) {
   if (id === "javascript") return javascriptFence.worker();
+  if (id === "python") {
+    const { default: LocalWorker } =
+      await import("./python-fence.worker?worker&inline");
+    return () => new LocalWorker();
+  }
   const { default: LocalWorker } =
     await import("./json-fence.worker?worker&inline");
   return () => new LocalWorker();
@@ -22,6 +27,7 @@ const languages = {
   jsx: { name: "JSX", alias: [] },
   tsx: { name: "TSX", alias: [] },
   json: { name: "JSON", alias: [] },
+  python: { name: "Python", alias: ["py"] },
 } satisfies Record<FenceLanguage, { name: string; alias: string[] }>;
 const aliases = new Map<string, FenceLanguage>();
 for (const id of Object.keys(languages) as FenceLanguage[]) {

@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 
 import type { DocumentSnapshot } from "../../shared/documents";
+import type { MainTabCheckpointViewport } from "../../shared/main-tab-checkpoint";
 import { validRootRosterId } from "../../shared/root-roster";
 import { WORKSPACE_MAX_ROOTS } from "../../shared/workspace";
 import type { TrustedDocumentService } from "../documents";
@@ -9,6 +10,7 @@ import type {
   MainTabGroupRecoveryDependencies,
   MainTabMultiRootRecoveryInput,
 } from "./main-tab-group-recovery";
+import { resolveGroupViewports } from "./main-tab-group-viewports";
 import { createMainTabMixedMetadataBinder } from "./main-tab-mixed-binder";
 import { resolveMixedMainTabCandidates } from "./main-tab-mixed-candidates";
 import type { MixedMainTabRow } from "./main-tab-mixed-metadata";
@@ -17,7 +19,7 @@ import { selectStandaloneForRecovery } from "./main-tab-standalone-recovery";
 
 type Dependencies = Pick<
   MainTabGroupRecoveryDependencies,
-  "roster" | "workspace"
+  "roster" | "workspace" | "resolveViewport"
 > & {
   documents: Pick<
     TrustedDocumentService,
@@ -35,8 +37,9 @@ type Dependencies = Pick<
 };
 type Roots = MainTabMultiRootRecoveryInput["roots"];
 type Release = "released" | "unknown";
-type Tab = Pick<MixedMainTabRow, "mode" | "pinned" | "position"> & {
+type Tab = Pick<MixedMainTabRow, "mode" | "pinned"> & {
   snapshot: DocumentSnapshot;
+  viewport?: MainTabCheckpointViewport;
 };
 type Failure = "unavailable" | "cancelled" | "stale" | "unknown" | "busy";
 type Result =
@@ -279,6 +282,15 @@ export function createMixedMainTabGroupReader(deps: Dependencies) {
         )
           return await fail("unavailable");
         proofs.push(bound);
+        const { viewports } = await resolveGroupViewports(
+          snapshots,
+          saved.map((tab) => tab.position),
+          activeIndex,
+          check,
+          signal,
+          deps.resolveViewport
+        );
+        check();
         const verifyDelivery = () => {
           try {
             live =
@@ -308,12 +320,12 @@ export function createMixedMainTabGroupReader(deps: Dependencies) {
         return {
           status: "ready",
           tabs: snapshots.map((snapshot, i) => {
-            const { mode, pinned, position } = saved[i];
+            const { mode, pinned } = saved[i];
             return {
               snapshot,
               mode,
               pinned,
-              ...(position ? { position } : {}),
+              ...(viewports[i] ? { viewport: viewports[i] } : {}),
             };
           }),
           activeIndex,

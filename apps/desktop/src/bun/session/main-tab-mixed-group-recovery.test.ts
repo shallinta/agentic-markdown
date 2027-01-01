@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
+import { resolveMainTabBlockAnchor } from "./main-tab-anchor-worker-client";
 import { createGuardedMixedMainTabCheckpoint } from "./main-tab-mixed-checkpoint";
 import { createMixedMainTabGroupReader } from "./main-tab-mixed-group-recovery";
 import { createMixedMainTabCheckpointMetadataStore } from "./main-tab-mixed-metadata-store";
@@ -10,6 +11,8 @@ import {
   inputTab,
   mixedTestSession,
 } from "./main-tab-mixed-test-fixture";
+import { encodeMainTabPosition } from "./main-tab-position-codec";
+import { createMarkdownBlockAnchorProbe } from "./markdown-block-anchor-probe";
 
 const current = () => true;
 const geometry = { from: 1, offset: -2, ratio: 0.25 };
@@ -106,7 +109,7 @@ test("mixed recovery reads each same-name file once, preserves layout, checks de
         ["external", "source", false],
       ]
     );
-    expect(result.tabs[1].position).toEqual(geometry);
+    expect(result.tabs[1].viewport).toEqual(geometry);
     expect(result.activeIndex).toBe(2);
     expect(await result.revalidate()).toBe(true);
     expect(result.verifyDelivery()).toBe(true);
@@ -126,6 +129,161 @@ test("mixed recovery reads each same-name file once, preserves layout, checks de
     await f.close();
   }
 });
+
+async function preparePositions(f: Awaited<ReturnType<typeof setup>>) {
+  const saved = await f.store.read();
+  if (saved.status !== "valid") throw Error("missing record");
+  const original = "前段 😀\r\n\r\n## 目标\r\n\r\n后段";
+  const shifted = "前插\r\n\r\n" + original;
+  const removed = original.replace("## 目标\r\n\r\n", "");
+  for (const [index, file] of [
+    f.files[0],
+    f.explicitPath,
+    f.files[1],
+  ].entries()) {
+    const raw = index ? original : await readFile(file, "utf8");
+    const probe = createMarkdownBlockAnchorProbe(raw);
+    if (probe.status !== "ready") throw Error("missing parser");
+    const position = encodeMainTabPosition(
+      probe.capturePosition({
+        from: index ? original.indexOf("##") : 0,
+        offset: index - 4,
+        ratio: index / 4,
+      })
+    );
+    if (!position?.block) throw Error("missing anchor");
+    saved.data.tabs[index].position = position;
+  }
+  await writeFile(f.explicitPath, removed);
+  await writeFile(f.files[1], shifted);
+  await writeFile(f.path, JSON.stringify({ version: 1, data: saved.data }));
+  return { shifted, removed, original, bytes: await readFile(f.path) };
+}
+
+test("mixed viewports follow moved and deleted blocks, skip unchanged tabs and preserve display order", async () => {
+  const f = await setup();
+  try {
+    const { shifted, removed, bytes } = await preparePositions(f);
+    const order: string[] = [];
+    const result = await createMixedMainTabGroupReader({
+      ...f,
+      resolveViewport(raw, position, signal) {
+        order.push(raw);
+        return resolveMainTabBlockAnchor(raw, position, signal);
+      },
+    }).read(f.participants, current);
+    if (result.status !== "ready") throw Error(result.status);
+    expect(order).toEqual([shifted, removed]);
+    expect(result.tabs.map((t) => t.viewport)).toEqual([
+      { from: 0, offset: -4, ratio: 0 },
+      { from: removed.indexOf("后段"), offset: 0, ratio: 0.25 },
+      { from: shifted.indexOf("##"), offset: -2, ratio: 0.5 },
+      undefined,
+    ]);
+    expect(result.tabs.some((t) => "position" in t)).toBe(false);
+    expect(f.counts.reads).toBe(4);
+    expect(await result.revalidate()).toBe(true);
+    expect(result.verifyDelivery()).toBe(true);
+    expect(await result.release()).toBe("released");
+    expect(await readFile(f.path)).toEqual(bytes);
+  } finally {
+    await f.close();
+  }
+});
+
+test("failed parser and invalid geometry retain only each tab's saved coordinates", async () => {
+  const f = await setup();
+  try {
+    const { shifted, original } = await preparePositions(f);
+    const result = await createMixedMainTabGroupReader({
+      ...f,
+      resolveViewport(raw) {
+        if (raw === shifted) throw Error("parser unavailable");
+        return Promise.resolve({ ...geometry, ratio: 2 });
+      },
+    }).read(f.participants, current);
+    if (result.status !== "ready") throw Error(result.status);
+    expect(result.tabs.slice(1, 3).map((t) => t.viewport)).toEqual([
+      { from: original.indexOf("##"), offset: -3, ratio: 0.25 },
+      { from: original.indexOf("##"), offset: -2, ratio: 0.5 },
+    ]);
+    expect(await result.release()).toBe("released");
+  } finally {
+    await f.close();
+  }
+});
+
+test("malformed parser fields fall back and later mutations cannot alter a resolved viewport", async () => {
+  const f = await setup();
+  try {
+    const { shifted, original } = await preparePositions(f);
+    const reply = Object.defineProperty({ ...geometry }, "block", {
+      value: "private",
+    });
+    const result = await createMixedMainTabGroupReader({
+      ...f,
+      resolveViewport(raw) {
+        if (raw === shifted)
+          return Promise.resolve(
+            Object.defineProperty({ ...geometry }, "from", {
+              get() {
+                throw Error("invalid response");
+              },
+            })
+          );
+        return Promise.resolve(reply);
+      },
+    }).read(f.participants, current);
+    if (result.status !== "ready") throw Error(result.status);
+    reply.from++;
+    expect(result.tabs[1].viewport).toEqual(geometry);
+    expect("block" in result.tabs[1].viewport!).toBe(false);
+    expect(result.tabs[2].viewport).toEqual({
+      from: original.indexOf("##"),
+      offset: -2,
+      ratio: 0.5,
+    });
+    expect(await result.release()).toBe("released");
+  } finally {
+    await f.close();
+  }
+});
+
+for (const change of ["cancel", "peer", "record"] as const) {
+  test(
+    "mixed viewport resolution rejects a stale group and cleans all grants: " +
+      change,
+    async () => {
+      const f = await setup();
+      const abort = new AbortController();
+      try {
+        const { bytes } = await preparePositions(f);
+        let interrupted = false;
+        const result = await createMixedMainTabGroupReader({
+          ...f,
+          async resolveViewport(_raw, _position, signal) {
+            if (change === "cancel") {
+              signal?.addEventListener("abort", () => {
+                interrupted = true;
+              });
+              abort.abort();
+            } else if (change === "peer") await writeFile(f.extra, "late edit");
+            else await writeFile(f.path, "{}");
+            return geometry;
+          },
+        }).read(f.participants, current, abort.signal);
+        expect(result.status).toBe("stale");
+        expect(interrupted).toBe(change === "cancel");
+        expect(f.documents.locations()).toHaveLength(0);
+        expect(await readFile(f.path)).toEqual(
+          change === "record" ? Buffer.from("{}") : bytes
+        );
+      } finally {
+        await f.close();
+      }
+    }
+  );
+}
 
 test("missing roots trigger no picker; cancellation of the second selection leaves unrelated documents open and permits retry", async () => {
   const f = await setup();

@@ -16,9 +16,11 @@
 
 在独立阅读窗，点击顶层标题左侧箭头即可收起或展开章节，也可用键盘聚焦后按空格。父章节重新展开后，子章节保留原先状态。全文查找仍统计折叠正文；选择上一项或下一项时，应用会展开命中所需的章节。折叠只在当前阅读窗口生效，不改 Markdown，也不改变主窗折叠状态。见[F-040d 迭代](iterations/F-040d-independent-reader-heading-folds.md)。
 
-## 切换标签后的折叠和撤销（F-039c、F-039l）
+## 切换标签后的折叠和撤销（F-039c、F-039l、F-039m）
 
 切到另一篇再回来，原先折叠的标题仍可展开。即使中途切换过标签，撤销仍作用于当前文档的编辑记录。见 [F-039c 迭代](iterations/F-039c-inactive-cache-inventory.md)。
+
+[长文切换](iterations/F-039m-async-tree-ownership.md)（普通窗口 alpha.393 已代验）。在长文末尾输入内容，切到含超长行的文档再回来，仍能看到文末的修改。按 ⌘Z 可以撤销刚才的输入。
 
 [副区压缩与恢复](iterations/F-039l-visible-cache-inventory.md)（实验窗口 alpha.392 已代验）。把副区文档压到只剩标题栏，切换到主区再展开，草稿和未保存标记仍在。重新激活这篇文档后可以继续撤销。标题折叠快捷键从 [alpha.393](iterations/F-035q-real-region-fold-commands.md) 起可用。
 

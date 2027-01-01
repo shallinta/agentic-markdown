@@ -1,0 +1,98 @@
+{
+  "version": "0.1.0-alpha.393",
+  "build": "2zre30pa9fqgb",
+  "bun": "1.4.0",
+  "bytes": [518030, 12030],
+  "rows": [
+    {
+      "phase": "both",
+      "labels": ["indexed+shared", "indexed+shared"],
+      "references": 6,
+      "roots": 2,
+      "byReference": 3039312,
+      "byRoot": 1013104,
+      "buffers": 192000
+    },
+    {
+      "phase": "hide-active",
+      "labels": ["indexed+shared", "indexed"],
+      "references": 5,
+      "roots": 2,
+      "byReference": 2988512,
+      "byRoot": 1013104,
+      "buffers": 192000
+    },
+    {
+      "phase": "remount-active",
+      "labels": ["indexed+shared", "indexed+duplicate"],
+      "references": 6,
+      "roots": 3,
+      "byReference": 3039312,
+      "byRoot": 1063904,
+      "buffers": 240000
+    },
+    {
+      "phase": "switch",
+      "labels": ["indexed+shared", "indexed+duplicate"],
+      "references": 6,
+      "roots": 3,
+      "byReference": 3039312,
+      "byRoot": 1063904,
+      "buffers": 240000
+    },
+    {
+      "phase": "hide-passive",
+      "labels": ["indexed+shared", "paused"],
+      "references": 3,
+      "roots": 1,
+      "byReference": 2886912,
+      "byRoot": 962304,
+      "buffers": 144000
+    },
+    {
+      "phase": "remount-passive",
+      "labels": ["indexed+shared", "editor+shared"],
+      "references": 5,
+      "roots": 2,
+      "byReference": 2988512,
+      "byRoot": 1013104,
+      "buffers": 192000
+    },
+    {
+      "phase": "refocus",
+      "labels": ["indexed+shared", "indexed+shared"],
+      "references": 6,
+      "roots": 2,
+      "byReference": 3039312,
+      "byRoot": 1013104,
+      "buffers": 192000
+    },
+    {
+      "phase": "edit",
+      "labels": ["indexed+shared", "indexed+shared"],
+      "references": 6,
+      "roots": 2,
+      "byReference": 3039312,
+      "byRoot": 1013104,
+      "buffers": 192000
+    },
+    {
+      "phase": "undo",
+      "labels": ["indexed+shared", "indexed+shared"],
+      "references": 6,
+      "roots": 2,
+      "byReference": 3039312,
+      "byRoot": 1013104,
+      "buffers": 192000
+    },
+    {
+      "phase": "remount-multiline",
+      "labels": ["indexed+duplicate", "indexed+shared"],
+      "references": 6,
+      "roots": 3,
+      "byReference": 3039312,
+      "byRoot": 1975408,
+      "buffers": 336000
+    }
+  ]
+}

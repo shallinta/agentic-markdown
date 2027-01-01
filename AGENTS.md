@@ -1,5 +1,9 @@
 # AGENTS.md
 
+## F-039m alpha.393 长文解析会话与语法树计量（2027-01-01）
+
+控制器与真实 Worker 复现活动视图重挂后同一正文多出一棵树。普通 WK 长文切换、撤销与折叠回归通过。下一片 F-039n 验证复用已就绪的树，保留未完成解析和编辑后的请求。见 [F-039m 迭代](docs/iterations/F-039m-async-tree-ownership.md)。
+
 ## F-035q alpha.393 真实文件移区实验的折叠命令（2027-01-01）
 
 已修复 F-039l 发现的标题快捷键失效。实验 WK 已验标题、围栏、YAML 折叠及副区压缩重挂，普通 WK 标题折叠回归通过。下一片 F-039m 核对长文解析会话与语法树的重复计量。见 [F-035q 迭代](docs/iterations/F-035q-real-region-fold-commands.md)。

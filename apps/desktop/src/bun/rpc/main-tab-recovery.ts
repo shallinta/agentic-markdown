@@ -22,13 +22,17 @@ type Group = Extract<MainTabGroupRecoveryResult, { status: "ready" }>;
 type Reader = ReturnType<typeof createSingleMainTabRecoveryReader>;
 type IndependentReader = ReturnType<typeof createIndependentTabReader>;
 type Independent = Awaited<ReturnType<IndependentReader["read"]>>;
+type Sequence = NonNullable<Awaited<ReturnType<IndependentReader["prepare"]>>>;
+type StepResult = Awaited<ReturnType<Sequence["select"]>>;
 type Ready = Extract<SingleMainTabRecoveryResult, { status: "ready" }>;
 interface Slot {
   id: string;
   epoch: number;
   cancelled: boolean;
   openAbort: AbortController;
-  result?: Ready | Group | Extract<Independent, { status: "ready" }>;
+  result?: Ready | Group | Extract<Independent | StepResult, { status: "ready" }>;
+  sequence?: Sequence;
+  waitingStep?: number;
   delivered?: number;
   itemPending?: boolean;
   quarantined?: boolean;
@@ -293,18 +297,28 @@ export function createMainTabRecoveryRPC(
         })();
         return target.finishing;
       }
-      if (!available() || slot || seen.has(requestId) || seen.size >= maxSeen)
-        return response(requestId, "rejected");
-      seen.add(requestId);
-      const target: Slot = {
-        id: requestId,
-        epoch,
-        cancelled: false,
-        openAbort: new AbortController(),
-        claim: prepareClaim?.(),
-        opening: Promise.resolve(response(requestId, "rejected")),
-      };
-      slot = target;
+      let target: Slot;
+      if (input.op === "continue") {
+        if (!available() || slot?.id !== requestId || slot.epoch !== epoch ||
+            slot.cancelled || slot.finishing || slot.quarantined || !slot.sequence ||
+            slot.waitingStep !== input.step) return response(requestId, "rejected");
+        target = slot;
+        // Consume the step before awaiting the picker. Replays cannot show a second dialog.
+        target.waitingStep = undefined;
+      } else {
+        if (!available() || slot || seen.has(requestId) || seen.size >= maxSeen)
+          return response(requestId, "rejected");
+        seen.add(requestId);
+        target = {
+          id: requestId,
+          epoch,
+          cancelled: false,
+          openAbort: new AbortController(),
+          claim: prepareClaim?.(),
+          opening: Promise.resolve(response(requestId, "rejected")),
+        };
+        slot = target;
+      }
       target.opening = (async () => {
         try {
           const current = () =>
@@ -312,8 +326,23 @@ export function createMainTabRecoveryRPC(
             !target.cancelled &&
             target.epoch === epoch &&
             available();
-          let result: SingleMainTabRecoveryResult | MainTabGroupRecoveryResult | Independent;
-          if (input.op === "open-standalone" || input.op === "open-mixed") {
+          let result: SingleMainTabRecoveryResult | MainTabGroupRecoveryResult | Independent | StepResult;
+          if (input.op === "open-stepped" || input.op === "continue") {
+            if (input.op === "open-stepped") {
+              if (!createIndependentReader) return response(requestId, "rejected");
+              independentReader ??= createIndependentReader();
+              target.sequence = await independentReader.prepare(input.roots, current, target.openAbort.signal);
+              if (target.sequence?.total !== input.total) return response(requestId, "rejected");
+            }
+            if (!target.sequence || !current()) return response(requestId, "rejected");
+            result = await target.sequence.select();
+            if (result.status === "pending") {
+              if (!current()) return response(requestId, "rejected");
+              const step = input.op === "continue" ? input.step + 1 : 1;
+              target.waitingStep = step;
+              return { protocolVersion: 1, requestId, step, ...result };
+            }
+          } else if (input.op === "open-standalone" || input.op === "open-mixed") {
             if (!createIndependentReader) return response(requestId, "rejected");
             independentReader ??= createIndependentReader();
             result = await independentReader.read(current, target.openAbort.signal,
@@ -368,6 +397,9 @@ export function createMainTabRecoveryRPC(
               count: result.tabs.length,
               activeIndex: result.activeIndex,
               ...("standaloneIndex" in result ? { standaloneIndex: result.standaloneIndex } : {}),
+              ...(target.sequence ? {
+                standaloneIndices: result.tabs.flatMap(({ snapshot }, i) => snapshot.explicitStandalone ? [i] : []),
+              } : {}),
             };
           return {
             protocolVersion: 1,
@@ -385,10 +417,13 @@ export function createMainTabRecoveryRPC(
           if (
             slot === target &&
             !target.result &&
+            !target.waitingStep &&
             !target.finishing &&
             !target.quarantined
-          )
+          ) {
+            target.openAbort.abort();
             settleClean(target);
+          }
         }
       })();
       return target.opening;

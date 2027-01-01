@@ -1,9 +1,12 @@
-import { createMixedMainTabGroupReader } from "./main-tab-mixed-group-recovery";
+import {
+  createMixedMainTabGroupReader,
+  prepareSteppedTabRecovery,
+} from "./main-tab-mixed-group-recovery";
 import { createMixedMainTabCheckpointMetadataStore } from "./main-tab-mixed-metadata-store";
 import { deliveredMixedRecord } from "./main-tab-recovery-record";
 
 type Dependencies = Omit<
-  Parameters<typeof createMixedMainTabGroupReader>[0],
+  Parameters<typeof prepareSteppedTabRecovery>[0],
   "store"
 >;
 
@@ -16,6 +19,18 @@ export function createIndependentTabReader(
   const store = createMixedMainTabCheckpointMetadataStore(directory);
   return {
     close: () => store.close(),
+    prepare(
+      roots: Parameters<typeof prepareSteppedTabRecovery>[1],
+      current: () => boolean,
+      signal: AbortSignal
+    ) {
+      return prepareSteppedTabRecovery(
+        { ...dependencies, store },
+        roots,
+        current,
+        signal
+      );
+    },
     async read(
       current: () => boolean,
       signal: AbortSignal,

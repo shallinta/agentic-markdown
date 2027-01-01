@@ -22,6 +22,7 @@ import {
 } from "../shared/documents";
 import type { FolderRemovalPublication, FolderRemovalDocument } from "../shared/folder-removal";
 import { validMainTabCheckpointViewport, type MainTabCheckpointSourceInput, type MainTabCheckpointViewport } from "../shared/main-tab-checkpoint";
+import { validStandaloneIndices } from "../shared/main-tab-recovery";
 import { READER_SNAPSHOT_MAX_BYTES } from "../shared/reader-snapshot";
 import type { BufferReadingSnapshotSource, ReadingSnapshotSource } from "../shared/rpc";
 import { validRemovalResponse, type RemovalRequest, type RemovalOperation } from "../shared/standalone-removal";
@@ -2541,12 +2542,12 @@ export function createDocumentController(
       read: (index: number) => Promise<RecoveredPrimaryTab | undefined>,
       current: () => boolean,
       onAdopt: (tabs: readonly DocumentSnapshot[]) => void,
-      standaloneIndex?: number
+      standaloneIndices: readonly number[] = []
     ) {
       if (!Number.isSafeInteger(count) || count < 2 || count > CLEAN_PRIMARY_TAB_CAPTURE_LIMIT ||
           !Number.isSafeInteger(activeIndex) || activeIndex < 0 || activeIndex >= count) return false;
-      if (standaloneIndex !== undefined && (!Number.isSafeInteger(standaloneIndex) || standaloneIndex < 0 || standaloneIndex >= count))
-        return false;
+      if (!validStandaloneIndices(standaloneIndices, count)) return false;
+      const independent = new Set(standaloneIndices);
       const eligible = () => current() && pristinePrimaryTabRecovery();
       const started = performance.now();
       const tabs: DocumentSnapshot[] = [];
@@ -2560,7 +2561,7 @@ export function createDocumentController(
         const tab = await read(index);
         if (!tab || !eligible()) return false;
         const { snapshot, mode, pinned, viewport } = tab;
-        if (!isDocumentSnapshot(snapshot) || snapshot.explicitStandalone !== (index === standaloneIndex) || !snapshot.locationId || !snapshot.displayPath ||
+        if (!isDocumentSnapshot(snapshot) || snapshot.explicitStandalone !== independent.has(index) || !snapshot.locationId || !snapshot.displayPath ||
             tabs.some(peer => sharesDocumentLocation(peer, snapshot)) || (seenUnpinned && pinned)) return false;
         seenUnpinned ||= !pinned;
         const stateStarted = performance.now();

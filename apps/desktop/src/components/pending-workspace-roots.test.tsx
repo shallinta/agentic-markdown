@@ -82,7 +82,7 @@ test("transient I/O warning offers a manual refresh", () => {
   expect(html).not.toContain(' disabled=""');
 });
 
-test("restore requires an eligible empty window and exactly one independent file", () => {
+test("restore requires an eligible empty window and all roots before the first file", () => {
   const render = (
     rootCount = 0,
     standaloneCount = 1,
@@ -115,5 +115,7 @@ test("restore requires an eligible empty window and exactly one independent file
   expect(render(1, 1)).toContain(label);
   expect(render(2, 1)).toContain("一起恢复所有标签");
   expect(render(2, 1, true, false, [entry.id])).not.toContain(label);
-  expect(render(1, 2)).toContain("逐个打开");
+  expect(render(1, 2)).toContain("独立文件已选 0/2");
+  expect(render(0, 2)).toContain("选择独立文件");
+  expect(render(1, 2, true, false, [entry.id])).not.toContain("独立文件已选");
 });

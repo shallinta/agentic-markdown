@@ -2,6 +2,7 @@ import {
   validMainTabRecoveryRequest,
   validMainTabRecoveryResponse,
   type MainTabRecoveryRequest,
+  type MainTabRecoveryResponse,
 } from "../shared/main-tab-recovery";
 
 import type { createDocumentController, PrimaryTabLastClose } from "./documents";
@@ -13,6 +14,10 @@ type Folders = Pick<ReturnType<typeof createFolderWorkspace>, "getSnapshot" | "s
 interface Intent { cancel?: () => void }
 type RootParticipant = Extract<MainTabRecoveryRequest, { op: "open-multi" }>["roots"][number];
 interface Collection {
+  pending?: {
+    progress: Extract<MainTabRecoveryResponse, {status: "pending"}>;
+    cancel: () => void;
+  };
   roots: RootParticipant[];
   selecting: boolean;
   adoptingSingle: boolean;
@@ -47,6 +52,7 @@ export function createMainTabRecovery(
   function stopCollection() {
     const previous = collection;
     collection = undefined;
+    previous?.pending?.cancel();
     previous?.stop();
   }
   function cancel() {
@@ -96,12 +102,18 @@ export function createMainTabRecovery(
     });
   }
 
-  async function recover(intent: Intent, gathered: Collection, current: () => boolean, mixed = false) {
-    const requestId = crypto.randomUUID();
+  async function recover(intent: Intent, gathered: Collection, current: () => boolean, mixed = false, total = 1) {
+    const pending = gathered.pending?.progress;
+    const stepped = total > 1;
+    const requestId = pending?.requestId ?? crypto.randomUUID();
     const envelope = { protocolVersion: 1, requestId } as const;
     const multi = gathered.roots.length > 1;
     const standalone = gathered.roots.length === 0;
-    const open = mixed
+    const open = pending
+      ? { ...envelope, op: "continue", step: pending.step } as const
+      : stepped
+      ? { ...envelope, op: "open-stepped", roots: [...gathered.roots], total } as const
+      : mixed
       ? { ...envelope, op: "open-mixed", roots: [...gathered.roots] } as const
       : standalone
       ? { ...envelope, op: "open-standalone" } as const
@@ -109,6 +121,7 @@ export function createMainTabRecovery(
       ? { ...envelope, op: "open-multi", roots: [...gathered.roots] } as const
       : { ...envelope, op: "open", ...gathered.roots[0] } as const;
     if (!validMainTabRecoveryRequest(open) || !current() || !documents.canRestorePrimaryTab()) return;
+    gathered.pending = undefined;
     let finishing: Promise<unknown> | undefined;
     const finish = (adopted: boolean) => {
       if (!finishing) {
@@ -125,10 +138,10 @@ export function createMainTabRecovery(
     const isFinished = (reply: unknown) => validMainTabRecoveryResponse(reply, requestId) && reply.status === "finished";
     intent.cancel = () => { void finish(false); };
     const eligible = () => !finishing && current() && documents.canRestorePrimaryTab();
-    async function groupItem(index: number, standaloneIndex?: number) {
+    async function groupItem(index: number, independent: boolean) {
       if (!eligible()) return;
       const item = await send({ ...envelope, op: "group-item", index });
-      if (eligible() && validMainTabRecoveryResponse(item, requestId, index === standaloneIndex ? "standalone-item" : false) &&
+      if (eligible() && validMainTabRecoveryResponse(item, requestId, independent ? "standalone-item" : false) &&
           item.status === "group-item" && item.index === index)
         return item;
     }
@@ -146,22 +159,31 @@ export function createMainTabRecovery(
     let adopted = false;
     try {
       const reply = await send(open);
-      if (!eligible() || !validMainTabRecoveryResponse(reply, requestId, mixed ? "mixed" : standalone)) return;
+      if (!eligible() || !validMainTabRecoveryResponse(reply, requestId, stepped ? "stepped" : mixed ? "mixed" : standalone)) return;
+      if (reply.status === "pending") {
+        if (reply.total !== total || reply.step !== (pending?.step ?? 0) + 1 ||
+            reply.selected !== (pending?.selected ?? 0) + (reply.reason ? 0 : 1)) return;
+        gathered.pending = { progress: reply, cancel: () => { void finish(false); } };
+        return "pending" as const;
+      }
       if ((standalone || mixed) && reply.status === "cancelled") return "cancelled" as const;
       if (reply.status === "ready" && !multi) {
         gathered.adoptingSingle = true;
         adopted = await documents.adoptRecoveredPrimaryTab(reply.snapshot, reply.mode, reply.pinned, current,
           () => registerAdoption([reply.snapshot]), reply.viewport, standalone);
-      } else if (!standalone && reply.status === "group") {
+      } else if ((!standalone || stepped) && reply.status === "group") {
+        const indices = reply.standaloneIndices ?? (reply.standaloneIndex === undefined ? [] : [reply.standaloneIndex]);
+        if (stepped && (indices.length !== total || pending?.selected !== total - 1 ||
+            (standalone ? reply.count !== total : reply.count < total + gathered.roots.length))) return;
         adopted = await documents.adoptRecoveredPrimaryGroup(reply.count, reply.activeIndex,
-          index => groupItem(index, reply.standaloneIndex),
-          () => !finishing && current(), registerAdoption, reply.standaloneIndex);
+          index => groupItem(index, indices.includes(index)),
+          () => !finishing && current(), registerAdoption, indices);
       }
       if (adopted) return "restored" as const;
     } finally {
       gathered.adoptingSingle = false;
       intent.cancel = undefined;
-      await finish(adopted);
+      if (!gathered.pending) await finish(adopted);
     }
   }
 
@@ -169,13 +191,16 @@ export function createMainTabRecovery(
     const workspace = folders.getSnapshot();
     if (active || !available() || !documents.canRestorePrimaryTab() || workspace.busy ||
         workspace.error || workspace.roots.length !== expectedRoots) return false;
-    return expectedRoots === 0 ? !collection : !!collection && !collection.selecting &&
+    return expectedRoots === 0 ? !collection || !!collection.pending : !!collection && !collection.selecting &&
       rootsCurrent(collection) && workspace.roots.every(root => root.status === "complete");
   }
   return {
     cancel,
     canReselectStandalone,
-    async reselectStandalone(expectedRoots = 0) {
+    fileProgress() {
+      return collection?.pending?.progress;
+    },
+    async reselectStandalone(expectedRoots = 0, total = 1) {
       if (!canReselectStandalone(expectedRoots)) return;
       const gathered = collection ?? beginCollection();
       const intent: Intent = {};
@@ -184,12 +209,17 @@ export function createMainTabRecovery(
         !folders.getSnapshot().busy && rootsCurrent(gathered);
       try {
         if (previousCleanup && !(await previousCleanup)) return;
-        return await recover(intent, gathered, current, expectedRoots > 0);
+        if (gathered.pending && gathered.pending.progress.total !== total) {
+          gathered.pending.cancel();
+          gathered.pending = undefined;
+          return;
+        }
+        return await recover(intent, gathered, current, expectedRoots > 0, total);
       } catch {
         return;
       } finally {
         if (active === intent) active = undefined;
-        if (collection === gathered && !expectedRoots) stopCollection();
+        if (collection === gathered && !expectedRoots && !gathered.pending) stopCollection();
       }
     },
     settlementForRecord(this: void, target: Target) {
@@ -212,6 +242,8 @@ export function createMainTabRecovery(
         }
         const gathered = collection ?? beginCollection();
         stopAttempt();
+        gathered.pending?.cancel();
+        gathered.pending = undefined;
         let selected: WorkspaceSelectionReceipt | undefined;
         gathered.selecting = true;
         try {

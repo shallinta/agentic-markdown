@@ -26,7 +26,7 @@ import { createMainTabRecoveryRPC } from "./main-tab-recovery";
 const allowed = () => true;
 const ready = { data: { detail: PACKAGED_VIEW_URL } };
 const opening = () => ({ ...request(), op: "open-standalone" as const });
-async function setup(dropCleanup = false, mixed = false) {
+async function setup(dropCleanup = false, mixed = false, stepped = false) {
   const f = await fixture();
   const dir = f.settingsDir;
   const path = join(dir, "main-tab-session-mixed-checkpoint.json");
@@ -37,6 +37,7 @@ async function setup(dropCleanup = false, mixed = false) {
     input.tabs.push(inputTab(await f.openFolderTab(0)));
     input.activeIndex = 1;
   }
+  if (stepped) input.tabs.push(inputTab(await f.openExplicit(f.files[1])));
   expect(await writer.write(input, allowed)).toEqual({ status: "committed" });
   const bytes = await readFile(path);
   const choices: (() => Promise<string | null>)[] = [];
@@ -141,6 +142,166 @@ async function setup(dropCleanup = false, mixed = false) {
     },
   };
 }
+
+for (const mixed of [false, true])
+  test(
+    "stepped picker resumes without partial tabs, mixed=" + String(mixed),
+    async () => {
+      const t = await setup(false, mixed, true);
+      try {
+        if (mixed) await t.reselectRoot();
+        const roots = mixed ? 1 : 0;
+        const select = () => t.recovery.reselectStandalone(roots, 2);
+        const sizes: number[] = [];
+        t.controller.subscribe(() =>
+          sizes.push(t.controller.getSnapshot().tabs.length)
+        );
+        t.choices.push(
+          () => Promise.resolve(t.f.files[1]),
+          () => Promise.resolve(null),
+          () => Promise.resolve(t.f.files[1]),
+          () => Promise.resolve(t.f.files[0]),
+          () => Promise.resolve(t.f.explicitPath)
+        );
+        for (const reason of [
+          undefined,
+          "cancelled",
+          "unavailable",
+          "unavailable",
+        ] as const) {
+          const before = t.picks;
+          expect(t.recovery.canReselectStandalone(roots)).toBe(true);
+          expect(await select()).toBe("pending");
+          expect(t.recovery.fileProgress()?.reason).toBe(reason);
+          expect(t.recovery.fileProgress()?.selected).toBe(1);
+          expect(t.picks).toBe(before + 1);
+          expect(t.fresh.documents.locations()).toEqual([]);
+          expect(t.controller.getSnapshot().tabs).toHaveLength(0);
+          expect(await readFile(t.path)).toEqual(t.bytes);
+        }
+        expect(await select()).toBe("restored");
+        expect(t.picks).toBe(5);
+        expect(t.recovery.fileProgress()).toBeUndefined();
+        const { tabs, snapshot } = t.controller.getSnapshot();
+        expect(tabs.map((tab) => tab.explicitStandalone)).toEqual(
+          mixed ? [true, false, true] : [true, true]
+        );
+        expect(sizes.every((size) => size === 0 || size === tabs.length)).toBe(
+          true
+        );
+        expect(snapshot).toBe(tabs[roots]);
+        expect(t.controller.isTabPinned(tabs[0].documentId)).toBe(true);
+        expect(t.controller.getMode(tabs[0].documentId)).toBe("source");
+        expect((await t.owner.prune(tabs[0], allowed)).status).toBe(
+          "committed"
+        );
+      } finally {
+        await t.close();
+      }
+    }
+  );
+
+test("step receipts reject replay, injected paths, premature adoption and late continuation", async () => {
+  const t = await setup(false, false, true);
+  try {
+    const base = request();
+    const open = { ...base, op: "open-stepped", roots: [], total: 2 };
+    const next = { ...base, op: "continue", step: 1 };
+    expect(
+      validMainTabRecoveryRequest({ ...open, path: t.f.explicitPath })
+    ).toBe(false);
+    expect(validMainTabRecoveryRequest({ ...next, step: 0 })).toBe(false);
+    expect(
+      validMainTabRecoveryRequest({ ...next, path: t.f.explicitPath })
+    ).toBe(false);
+    expect(
+      (await t.rpc.request({ ...open, ...request(), total: 3 })).status
+    ).toBe("rejected");
+    expect(t.picks).toBe(0);
+    t.choices.push(
+      () => Promise.resolve(t.f.explicitPath),
+      () => Promise.resolve(null)
+    );
+    const first = await t.rpc.request(open);
+    expect(first).toEqual({
+      ...base,
+      status: "pending",
+      selected: 1,
+      total: 2,
+      step: 1,
+    });
+    expect(
+      validMainTabRecoveryResponse(
+        { ...first, path: "leak" },
+        base.requestId,
+        "stepped"
+      )
+    ).toBe(false);
+    expect(
+      (await t.rpc.request({ ...base, op: "finish", adopted: true })).status
+    ).toBe("rejected");
+    expect(
+      (await t.rpc.request({ ...base, op: "group-item", index: 0 })).status
+    ).toBe("rejected");
+    expect((await t.rpc.request({ ...next, step: 2 })).status).toBe("rejected");
+    const pending = t.rpc.request(next);
+    expect((await t.rpc.request(next)).status).toBe("rejected");
+    expect(await pending).toEqual({
+      ...base,
+      status: "pending",
+      reason: "cancelled",
+      selected: 1,
+      total: 2,
+      step: 2,
+    });
+    expect((await t.rpc.request(next)).status).toBe("rejected");
+    expect(
+      (await t.rpc.request({ ...base, op: "finish", adopted: false })).status
+    ).toBe("finished");
+    expect((await t.rpc.request({ ...next, step: 2 })).status).toBe("rejected");
+    expect(t.picks).toBe(2);
+    for (const standaloneIndices of [[0], [0, 0], [1, 0], [0, 2]]) {
+      expect(
+        validMainTabRecoveryResponse(
+          {
+            ...base,
+            status: "group",
+            count: 2,
+            activeIndex: 1,
+            standaloneIndices,
+          },
+          base.requestId,
+          "stepped"
+        )
+      ).toBe(false);
+    }
+  } finally {
+    await t.close();
+  }
+});
+
+test("abandoning a paused sequence releases the slot before retry even after a lost cleanup reply", async () => {
+  const t = await setup(true, false, true);
+  try {
+    const select = () => t.recovery.reselectStandalone(0, 2);
+    t.choices.push(
+      () => Promise.resolve(t.f.explicitPath),
+      () => Promise.resolve(t.f.files[1])
+    );
+    expect(await select()).toBe("pending");
+    t.recovery.cancel();
+    expect(t.recovery.fileProgress()).toBeUndefined();
+    expect(await select()).toBe("pending");
+    expect(t.recovery.fileProgress()?.selected).toBe(1);
+    await writeFile(t.path, Buffer.concat([t.bytes, Buffer.from("\n")]));
+    expect(await select()).toBeUndefined();
+    expect(t.picks).toBe(2);
+    expect(t.fresh.documents.locations()).toEqual([]);
+    expect(t.controller.getSnapshot().tabs).toHaveLength(0);
+  } finally {
+    await t.close();
+  }
+});
 
 test("mixed selection waits for an explicit action and can retry before atomic group adoption", async () => {
   const t = await setup(true, true);

@@ -26,6 +26,7 @@ export function PendingWorkspaceRoots({
   state,
   showSessionHint,
   preparingSession,
+  fileProgress,
   restoreStandalone,
   disabled,
   canReselect,
@@ -36,6 +37,7 @@ export function PendingWorkspaceRoots({
   state: WorkspaceRootRosterState;
   showSessionHint?: boolean;
   preparingSession?: boolean;
+  fileProgress?: { selected: number; total: number; reason?: "busy" | "unavailable" | "cancelled" };
   restoreStandalone?: () => void;
   disabled: boolean;
   canReselect: boolean;
@@ -48,27 +50,36 @@ export function PendingWorkspaceRoots({
   if (!state.pending.length && !state.failure && !hint) return null;
   const title = state.pending.length || state.failure ? "待重新授权的目录" : "会话记录";
   const actionsDisabled = disabled || state.busy || state.readOnly;
+  const progress = fileProgress?.total === hint?.standaloneCount ? fileProgress : undefined;
   return (
     <section
       aria-label={title}
       className="flex shrink-0 flex-col gap-2"
     >
       <h2 className="text-sm font-medium">{title}</h2>
-      {hint && (!hint.pendingRootIds.length && hint.standaloneCount === 1 && restoreStandalone ? (
+      {hint && (!hint.pendingRootIds.length && restoreStandalone ? (
         <div className="flex flex-wrap items-center gap-2">
-          <p className="text-muted-foreground text-sm">
-            {hint.rootCount
+          <p role="status" className="text-muted-foreground text-sm">
+            {hint.standaloneCount > 1 ? (
+              <>
+                {progress?.reason === "unavailable" && "文件不匹配、重复或暂不可用，请重新选择。"}
+                {progress?.reason === "busy" && "暂时无法选择文件，请稍后重试。"}
+                {progress?.reason === "cancelled" && "已取消本次选择。"}
+                {`独立文件已选 ${progress?.selected ?? 0}/${hint.standaloneCount}。请逐个选择上次的文件，选齐后一起恢复标签。`}
+              </>
+            ) : hint.rootCount
               ? "会话目录已选齐。请重新选择上次的独立文件，一起恢复所有标签和阅读位置。"
               : "上次打开了一个独立文件。请重新选择原文件，恢复标签和阅读位置。"}
           </p>
           <button type="button" className={buttonClass} disabled={actionsDisabled} onClick={restoreStandalone}>
-            重新选择并恢复标签
+            {hint.standaloneCount === 1 ? "重新选择并恢复标签" :
+              progress?.selected ? "选择下一个独立文件" : "选择独立文件"}
           </button>
         </div>
       ) : (
         <p role="status" className="text-muted-foreground text-sm">
           {hint.rootCount > 0 && `会话中的目录已重新选择 ${hint.rootCount - hint.pendingRootIds.length}/${hint.rootCount}。`}
-          {preparingSession ? "正在核对会话，请稍候。" : hint.standaloneCount === 1 && hint.pendingRootIds.length
+          {preparingSession ? "正在核对会话，请稍候。" : hint.pendingRootIds.length
             ? "选齐并扫描完会话目录后，可重新选择独立文件，一起恢复标签。"
             : `会话中有 ${hint.standaloneCount} 个独立文件，请使用「打开文件」逐个打开。`}
         </p>

@@ -117,7 +117,8 @@ export function useDocumentWorkspace(beforeDiscard?: () => Promise<void>) {
       const rpc = electrobun.rpc;
       if (!rpc) return Promise.reject(new Error("RPC unavailable"));
       // A native file picker needs the same timeout as an ordinary open.
-      if (request.op === "open-standalone" || request.op === "open-mixed") return rpc.request.mainTabRecovery(request);
+      if (request.op === "open-standalone" || request.op === "open-mixed" ||
+          request.op === "open-stepped" || request.op === "continue") return rpc.request.mainTabRecovery(request);
       return rpc.request.mainTabRecovery(request, { maxRequestTime: request.op === "finish" ? 4000 : 12000 });
     },
     () => {
@@ -135,8 +136,8 @@ export function useDocumentWorkspace(beforeDiscard?: () => Promise<void>) {
     setRestoringFile(true);
     try {
       const hint = rootRoster.model.getSnapshot().sessionHint;
-      if (!hint || hint.pendingRootIds.length || hint.standaloneCount !== 1) return;
-      const outcome = await mainTabRecovery.reselectStandalone(hint.rootCount);
+      if (!hint || hint.pendingRootIds.length) return;
+      const outcome = await mainTabRecovery.reselectStandalone(hint.rootCount, hint.standaloneCount);
       if (!outcome && controller.canRestorePrimaryTab())
         toast.error("未能恢复标签。请重新选择上次的原文件，或使用「打开文件」。");
     } finally {
@@ -582,6 +583,7 @@ export function useDocumentWorkspace(beforeDiscard?: () => Promise<void>) {
     rootRoster,
     reselectWorkspaceRoot,
     canRestoreFile,
+    fileProgress: mainTabRecovery.fileProgress(),
     preparingSession,
     restoringFile,
     restoreStandalone,
@@ -1050,6 +1052,7 @@ export function DocumentServicePanel({ workspace }: { workspace: Workspace }) {
         state={workspace.rootRoster.state}
         showSessionHint={controller.canRestorePrimaryTab()}
         preparingSession={workspace.preparingSession}
+        fileProgress={workspace.fileProgress}
         restoreStandalone={workspace.canRestoreFile &&
           isCommandEnabled("selectDocument") ? () => { void workspace.restoreStandalone(); } : undefined}
         disabled={state.busy || state.frozen || workspace.folderState.busy || workspace.restoringFile}

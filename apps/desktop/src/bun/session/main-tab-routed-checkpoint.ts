@@ -1,3 +1,5 @@
+import { resolve } from "node:path";
+
 import {
   validMainTabCheckpointTabs,
   type MainTabSourceInput,
@@ -5,8 +7,12 @@ import {
 import type { TrustedDocumentService } from "../documents";
 
 import { createGuardedMainTabCheckpoint } from "./main-tab-checkpoint";
-import type { MainTabMetadataObservation } from "./main-tab-metadata";
+import {
+  checkpointPublicationGuard,
+  type MainTabMetadataObservation,
+} from "./main-tab-metadata";
 import { createGuardedMixedMainTabCheckpoint } from "./main-tab-mixed-checkpoint";
+import { mixedRecoveryRecord } from "./main-tab-recovery-record";
 
 type Dependencies = Parameters<
   typeof createGuardedMixedMainTabCheckpoint
@@ -37,6 +43,9 @@ export function createRoutedMainTabCheckpoint(
         ? dependencies.captureViewportSource(tab, current)
         : dependencies.documents.captureViewportSource(tab, current, "mixed"),
   });
+  // A manual directory activation may replace only the version seen on
+  // window startup, never a different window's subsequent publication.
+  const startup = mixed.observeInitial().catch(() => undefined);
   let mixedActive = false,
     closed = false,
     queued = 0;
@@ -153,9 +162,14 @@ export function createRoutedMainTabCheckpoint(
             else if (!binding.scope || binding.verifyStandalone)
               return { status: "rejected", reason: "unavailable" };
           }
-          if (!standalone && !mixedActive) return directory.write(input, proof);
+          const initial =
+            !standalone && !mixedActive ? await startup : undefined;
+          if (!proof()) return { status: "rejected", reason: "stale" };
+          if (!standalone && !mixedActive && initial?.status !== "valid")
+            return directory.write(input, proof);
           const first = await mixed.write(input, proof, undefined, {
-            requireOwned: !standalone,
+            requireOwned: !standalone && mixedActive,
+            initial: initial?.status === "valid" ? initial : undefined,
           });
           mixedActive ||= first.status === "committed" && mixed.hasOwnership();
           if (standalone) return first;
@@ -178,7 +192,25 @@ export function createRoutedMainTabCheckpoint(
     ) {
       return enqueue(
         current,
-        (check) => directory.claim(receipt, check, sources),
+        async (check) => {
+          const authoritative = mixedRecoveryRecord(receipt, sources);
+          if (authoritative === false) return false;
+          if (authoritative) {
+            if (
+              !sources ||
+              !(await mixed.claimDirectory(authoritative, sources, check))
+            )
+              return false;
+            mixedActive = true;
+            return true;
+          }
+          const missing = checkpointPublicationGuard(
+            undefined,
+            resolve(dataDir, "main-tab-session-mixed-checkpoint.json"),
+            check
+          );
+          return directory.claim(receipt, missing, sources);
+        },
         () => false
       );
     },

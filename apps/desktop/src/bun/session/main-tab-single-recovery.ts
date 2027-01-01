@@ -14,11 +14,11 @@ import type { TrustedWorkspaceService } from "../workspace";
 
 import { resolveMainTabBlockAnchor } from "./main-tab-anchor-worker-client";
 import {
-  createMainTabCheckpointMetadataStore,
   validMainTabSessionMetadata,
   type MainTabMetadataRead,
   type MainTabMetadataObservation,
 } from "./main-tab-metadata";
+import { createDirectoryRecoveryStore } from "./main-tab-recovery-record";
 
 interface Dependencies {
   workspace: Pick<
@@ -83,7 +83,7 @@ export function createSingleMainTabRecoveryReader(
     resolveViewport = resolveMainTabBlockAnchor,
   }: Dependencies
 ) {
-  const store = createMainTabCheckpointMetadataStore(directory);
+  const store = createDirectoryRecoveryStore(directory);
   let running = false;
   let closed = false;
   let pendingResolution: AbortController | undefined;
@@ -215,7 +215,7 @@ export function createSingleMainTabRecoveryReader(
           releasing ??= releaseGrant(documents, handle);
           return releasing;
         };
-        if (observed.positioned && !store.exactCurrent(observed)) valid = false;
+        if (!store.exactCurrent(observed)) valid = false;
         if (!current())
           return (await release()) === "released"
             ? { status: "rejected", reason: "stale" }
@@ -274,18 +274,12 @@ export function createSingleMainTabRecoveryReader(
           pinned,
           current,
           release,
-          ownership: observed,
-          ...(observed.positioned
-            ? {
-                verifyDelivery() {
-                  valid =
-                    current() &&
-                    physicalCurrent() &&
-                    store.exactCurrent(observed);
-                  return valid;
-                },
-              }
-            : {}),
+          ownership: store.delivered(observed, [snapshot]),
+          verifyDelivery() {
+            valid =
+              current() && physicalCurrent() && store.exactCurrent(observed);
+            return valid;
+          },
           ...(viewport ? { viewport } : {}),
         };
       } catch {

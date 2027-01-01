@@ -12,10 +12,8 @@ import type { TrustedWorkspaceService } from "../workspace";
 
 import type { resolveMainTabBlockAnchor } from "./main-tab-anchor-worker-client";
 import { resolveGroupViewports } from "./main-tab-group-viewports";
-import {
-  type MainTabMetadataObservation,
-  createMainTabCheckpointMetadataStore,
-} from "./main-tab-metadata";
+import type { MainTabMetadataObservation } from "./main-tab-metadata";
+import { createDirectoryRecoveryStore } from "./main-tab-recovery-record";
 import type { SingleMainTabRecoveryInput } from "./main-tab-single-recovery";
 
 const isArray = (value: unknown): boolean => Array.isArray(value);
@@ -119,7 +117,7 @@ function createRecoveryGroupCore(
   exactPair: boolean,
   minimumRoots: 1 | 2
 ) {
-  const store = createMainTabCheckpointMetadataStore(directory);
+  const store = createDirectoryRecoveryStore(directory);
   let running = false;
   let closed = false;
   let pendingResolution: AbortController | undefined;
@@ -445,18 +443,14 @@ function createRecoveryGroupCore(
           })),
           activeIndex: observed.data.activeIndex,
           current: resultCurrent,
-          ownership: observed,
-          ...(observed.positioned
-            ? {
-                verifyDelivery() {
-                  valid =
-                    resultCurrent() &&
-                    physicalCurrent() &&
-                    store.exactCurrent(observed);
-                  return valid;
-                },
-              }
-            : {}),
+          ownership: store.delivered(observed, owned),
+          verifyDelivery() {
+            valid =
+              resultCurrent() &&
+              physicalCurrent() &&
+              store.exactCurrent(observed);
+            return valid;
+          },
           async revalidate() {
             try {
               if (!resultCurrent()) return false;

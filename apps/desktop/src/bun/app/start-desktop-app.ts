@@ -130,7 +130,8 @@ export async function startDesktopApp(): Promise<DesktopAppRuntime> {
       documents,
       workspace,
       roster: rootRoster,
-    })
+    }),
+    true
   );
   const mainTabRecovery = createMainTabRecoveryRPC(
     sessionEnabled,

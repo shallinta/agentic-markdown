@@ -24,7 +24,10 @@ import {
   decodeMixedMainTabMetadata,
   type MixedMainTabRow,
 } from "./main-tab-mixed-metadata";
-import { createMixedMainTabCheckpointMetadataStore } from "./main-tab-mixed-metadata-store";
+import {
+  createMixedMainTabCheckpointMetadataStore,
+  type MixedObservation,
+} from "./main-tab-mixed-metadata-store";
 import {
   copyStoredMainTabPosition,
   type StoredMainTabPosition,
@@ -108,6 +111,31 @@ export function createGuardedMixedMainTabCheckpoint(
   }
   return {
     hasOwnership: () => !closed && mixed.hasOwnership(),
+    observeInitial: () => mixed.readObserved(),
+    async claimDirectory(
+      receipt: MixedObservation,
+      sources: readonly MainTabSourceInput[],
+      current: () => boolean
+    ) {
+      const input = captureMainTabMetadataInput({
+        tabs: sources,
+        activeIndex: receipt.data.activeIndex,
+      });
+      if (!input || closed || !current()) return false;
+      const bound = await binder.bind(input);
+      if (
+        bound.status !== "ready" ||
+        bound.data.tabs.some((row) => row.kind !== "root")
+      )
+        return false;
+      const claimed = await mixed.claimRecovered(
+        receipt,
+        bound.data,
+        () => !closed && current() && bound.current()
+      );
+      if (claimed) ownedSources = input.tabs;
+      return claimed;
+    },
     async read(): Promise<MainTabCheckpointCoexistenceRead> {
       await tail;
       if (closed) return { status: "closed" };
@@ -121,7 +149,7 @@ export function createGuardedMixedMainTabCheckpoint(
       value: unknown,
       current: () => boolean,
       signal?: AbortSignal,
-      options?: { requireOwned: boolean }
+      options?: { requireOwned: boolean; initial?: MixedObservation }
     ): Promise<MixedCheckpointWrite> {
       if (closed || queued >= 64)
         return Promise.resolve({
@@ -129,6 +157,7 @@ export function createGuardedMixedMainTabCheckpoint(
           reason: closed ? "closed" : "queue-full",
         });
       const requireOwned = options?.requireOwned === true;
+      const initial = options?.initial;
       let input: ReturnType<typeof captureMainTabMetadataInput>;
       const measured: (MainTabCheckpointViewport | undefined)[] = [];
       const resets: boolean[] = [];
@@ -365,7 +394,8 @@ export function createGuardedMixedMainTabCheckpoint(
                   };
               }
               return result;
-            }
+            },
+            initial
           );
           if (result.status === "committed")
             ownedSources = mixed.hasOwnership() ? captured.tabs : [];

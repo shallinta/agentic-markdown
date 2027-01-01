@@ -18,7 +18,8 @@ type Writer = Pick<
 export function createMainTabCheckpointRPC(
   enabled: boolean,
   isPackagedMain: () => boolean,
-  createWriter: () => Writer
+  createWriter: () => Writer,
+  observeAtStartup = false
 ) {
   let ready = false,
     closed = false,
@@ -42,6 +43,7 @@ export function createMainTabCheckpointRPC(
         typeof event.data === "object" &&
         "detail" in event.data &&
         event.data.detail === PACKAGED_VIEW_URL;
+      if (observeAtStartup && available()) writer ??= createWriter();
     },
     navigate() {
       ready = false;

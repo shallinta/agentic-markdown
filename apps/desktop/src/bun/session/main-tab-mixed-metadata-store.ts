@@ -28,8 +28,30 @@ type MixedMainTabMetadataRead =
 // Same-process writes to one fixed slot retire older ownership, including ABA.
 const slotObservations = new Map<
   string,
-  { token: object; readEpoch: object; stores: number; tail: Promise<unknown> }
+  {
+    token: object;
+    readEpoch: object;
+    stores: number;
+    tail: Promise<unknown>;
+    bytes?: string;
+  }
 >();
+
+// A receipt is process-local and unforgeable by a serialized RPC payload.
+const witnesses = new WeakMap<
+  object,
+  {
+    path: string;
+    bytes: string;
+    token: object;
+    exactCurrent(): boolean;
+  }
+>();
+
+export type MixedObservation = Extract<
+  Awaited<ReturnType<ReturnType<typeof createMixedStore>["readObserved"]>>,
+  { status: "valid" }
+>;
 
 /** Isolated probe only. The ordinary checkpoint file is not a source for this store. */
 export function createMixedMainTabMetadataStore(isolatedDir: string) {
@@ -93,10 +115,18 @@ function createMixedStore(path: string) {
     token: {},
     readEpoch: {},
     stores: 0,
+    bytes: undefined,
     tail: Promise.resolve(),
   };
   observation.stores++;
   slotObservations.set(path, observation);
+  // Retire all earlier witnesses on an observed external change, even if
+  // another process subsequently restores byte-for-byte identical content.
+  function noteBytes(bytes: string | undefined) {
+    if (observation.bytes !== undefined && observation.bytes !== bytes)
+      observation.token = {};
+    observation.bytes = bytes;
+  }
   let owner: { bytes: string; token: object } | undefined;
   const store = createSettingsStore<unknown>(path, (value) => value, {
     maxBytes: MAIN_TAB_METADATA_MAX_BYTES,
@@ -129,6 +159,7 @@ function createMixedStore(path: string) {
     observe?: (bytes: string) => void
   ): Promise<MixedMainTabMetadataRead> {
     const persisted = await store.observePersisted((value, bytes) => {
+      noteBytes(value.status === "valid" ? bytes : undefined);
       if (typeof bytes === "string") observe?.(bytes);
       if (owner && (owner.token !== observation.token || owner.bytes !== bytes))
         owner = undefined;
@@ -171,11 +202,64 @@ function createMixedStore(path: string) {
           const exactCurrent = checkpointPublicationGuard(
             original,
             path,
-            current
+            current,
+            () => {
+              if (token === observation.token) noteBytes(undefined);
+            }
           );
-          return { ...result, current, exactCurrent };
+          const receipt = { ...result, current, exactCurrent };
+          witnesses.set(receipt, {
+            path,
+            bytes: original,
+            token,
+            exactCurrent,
+          });
+          return receipt;
         },
         (status) => ({ status })
+      );
+    },
+    claimRecovered(
+      receipt: object,
+      expected: MixedMainTabMetadata,
+      current: () => boolean
+    ) {
+      const witness = witnesses.get(receipt);
+      if (witness?.path !== path) return Promise.resolve(false);
+      const captured = copyMixedMainTabMetadata(expected);
+      if (!captured?.tabs.length) return Promise.resolve(false);
+      return enqueue(
+        () => {
+          const saved = decodeMixedMainTabMetadata(
+            (JSON.parse(witness.bytes) as { data: unknown }).data
+          );
+          if (
+            saved.status !== "valid" ||
+            saved.data.activeIndex !== captured.activeIndex ||
+            saved.data.tabs.length !== captured.tabs.length ||
+            saved.data.tabs.some((row, i) => {
+              const source = { ...row };
+              delete source.position;
+              return (
+                JSON.stringify(source) !== JSON.stringify(captured.tabs[i])
+              );
+            })
+          )
+            return Promise.resolve(false);
+          if (
+            closed ||
+            !current() ||
+            closed ||
+            witness.token !== observation.token ||
+            !witness.exactCurrent()
+          )
+            return Promise.resolve(false);
+          // Transfer ownership once, even if two windows read the same bytes.
+          observation.token = {};
+          owner = { bytes: witness.bytes, token: observation.token };
+          return Promise.resolve(true);
+        },
+        () => false
       );
     },
     write(
@@ -184,7 +268,8 @@ function createMixedStore(path: string) {
       merge?: (
         previous: MixedMainTabMetadata | undefined,
         owned: boolean
-      ) => MixedMainTabMetadata | undefined
+      ) => MixedMainTabMetadata | undefined,
+      initial?: object
     ): Promise<MainTabMetadataWrite> {
       let live = true;
       const admitted = () => {
@@ -213,6 +298,12 @@ function createMixedStore(path: string) {
       )
         return Promise.resolve({ status: "rejected", reason: "capacity" });
       let encoded = JSON.stringify(candidate);
+      const prior = initial && witnesses.get(initial);
+      if (
+        initial &&
+        (prior?.path !== path || prior.token !== observation.token)
+      )
+        return Promise.resolve({ status: "rejected", reason: "stale" });
       return enqueue<MainTabMetadataWrite>(
         async () => {
           if (!admitted()) return { status: "rejected", reason: "stale" };
@@ -222,6 +313,14 @@ function createMixedStore(path: string) {
           let publicationCurrent: (() => boolean) | undefined;
           const result = await store.updateObserved(
             (previous, format, original) => {
+              noteBytes(original);
+              if (
+                prior &&
+                (prior.token !== observation.token || prior.bytes !== original)
+              ) {
+                mergeFailure = "not-owned";
+                throw Error("Initial mixed checkpoint changed");
+              }
               publicationCurrent = checkpointPublicationGuard(
                 original,
                 path,
@@ -279,7 +378,10 @@ function createMixedStore(path: string) {
           if ("stale" in result && result.stale)
             return { status: "rejected", reason: "stale" };
           if (result.attempted) {
-            if (publishedBytes !== undefined) observation.token = {};
+            if (publishedBytes !== undefined) {
+              observation.token = {};
+              observation.bytes = publishedBytes;
+            }
             const persisted = result.persisted;
             if (
               persisted.status === "valid" &&

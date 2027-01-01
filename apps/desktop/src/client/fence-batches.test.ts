@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 
 import { parser as css } from "@lezer/css";
+import { parser as go } from "@lezer/go";
 import { classHighlighter, highlightTree } from "@lezer/highlight";
 import { parser as html } from "@lezer/html";
 import { parser } from "@lezer/json";
@@ -13,6 +14,16 @@ import type { FenceWorker } from "./fence-worker-client";
 import { shellGrammar } from "./shell-grammar";
 
 for (const [language, grammar, texts] of [
+  [
+    "go",
+    go,
+    [
+      'package main\nimport "fmt"\nfunc main() { fmt.Println("茶🙂") }',
+      "type Box[T any] struct { Value T }\nconst r = '茶'\nvar z = nil",
+      "func 你好(n int) { /* 说明 */ if n > 1 { return `未结束",
+      "1+".repeat(1024),
+    ],
+  ],
   [
     "shell",
     shellGrammar,
@@ -114,6 +125,37 @@ for (const [language, grammar, texts] of [
     }
   );
 }
+
+test("Go line comments and raw strings retain their exact source ranges", async () => {
+  const lines = ["// 茶🙂", "var s = `第一行", "第二行`", "const n = 42"];
+  const texts = ["\n", "\r", "\r\n"].map((eol) => lines.join(eol));
+  texts.push("// 茶🙂\rvar s = `第一行\r\n第二行`\nconst n = 42");
+  const worker = new Worker(new URL("./go-fence.worker.ts", import.meta.url));
+  try {
+    const payload = await new Promise<unknown>((resolve, reject) => {
+      worker.onerror = reject;
+      worker.onmessage = (e) => resolve(e.data);
+      worker.postMessage({ id: 1, texts, languages: texts.map(() => "go") });
+    });
+    const checked = readFenceSpans(payload, 1, texts)!;
+    expect(checked.result.blocks).toBe(4);
+    for (const [i, text] of texts.entries()) {
+      const row = checked.rows[i]!;
+      const spans = new Map<string, string>();
+      for (let j = 0; j < row.length; j += 3)
+        spans.set(text.slice(row[j], row[j + 1]), FENCE_STYLES[row[j + 2]]);
+      expect(spans.get("// 茶🙂")).toBe("tok-comment");
+      expect(spans.get("var")).toBe("tok-keyword");
+      expect(
+        spans.get(text.slice(text.indexOf("`"), text.lastIndexOf("`") + 1))
+      ).toBe("tok-string");
+      expect(spans.get("const")).toBe("tok-keyword");
+      expect(spans.get("42")).toBe("tok-number");
+    }
+  } finally {
+    worker.terminate();
+  }
+});
 
 test("Shell maps keywords and multiline strings back to exact original offsets", async () => {
   const lines = [

@@ -28,6 +28,7 @@ import {
 import { measure, visitFenceSpans } from "./fence-measurement";
 import { encodeFenceSpans } from "./fence-spans";
 import type { FenceWorker } from "./fence-worker-client";
+import { goGrammar } from "./go-grammar";
 import {
   codeToggleTransaction,
   headingStructureReady,
@@ -354,6 +355,7 @@ function workerLoader(responses: (() => void)[], requests?: string[][]) {
                   rows: encodeFenceSpans(texts, (i) => {
                     const language = languages[i];
                     if (language === "shell") return shellGrammar;
+                    if (language === "go") return goGrammar;
                     if (language === "yaml")
                       return yaml.configure({ bufferLength: 0 });
                     if (language === "html") return html;
@@ -1728,6 +1730,7 @@ for (const [tag, code, token, moduleId] of [
   ["HtM 示例", '<b lang="zh">🙂</wrong>', "wrong", "html"],
   ["YmL 示例", 'name: &demo "中文🙂"\ncopy: *demo', "*demo", "yaml"],
   ["BaSh 示例", 'echo "茶🙂"\ngit status --short', "git", "shell"],
+  ["GoLang 示例", '// 说明\nfunc 你好() { println("茶🙂") }', "你好", "go"],
 ] as const)
   test(
     tag + " colors survive out-of-order delivery and clear on source switch",

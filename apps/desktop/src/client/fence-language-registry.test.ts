@@ -30,7 +30,14 @@ test("only exact raw alias tokens select a built-in language, with bounded looka
   expect(fenceLanguageId("jSX\texample")).toBe("jsx");
   for (const info of ["sh", "Sh 示例", "SHELL", "Bash\t中文"])
     expect(fenceLanguageId(info)).toBe("shell");
+  for (const info of ["go", "GO 示例", "GoLang", "golang\t中文"])
+    expect(fenceLanguageId(info)).toBe("go");
   for (const info of [
+    "go.mod",
+    "gopher",
+    "golang/path",
+    "g&#111;",
+    "go\u00a0title",
     "shell-session",
     "bashx",
     "sh/path",

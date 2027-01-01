@@ -8,9 +8,12 @@ import {
   type FenceRows,
 } from "./fence-protocol";
 import {
-  createFenceWorkerClient,
-  type FenceWorker,
-} from "./fence-worker-client";
+  directFenceClient,
+  sharedFenceQueue,
+  type FenceClient,
+  type FenceOutcome,
+} from "./fence-queue";
+import type { FenceWorker } from "./fence-worker-client";
 
 type Factory = () => FenceWorker;
 type Listener = (factory?: Factory, attempt?: object) => void;
@@ -24,26 +27,26 @@ interface Flight {
   positions: number[];
   languages: FenceLanguage[];
   texts: string[];
-  receive?: (result: FenceRows | null) => void;
+  receive?: (result: FenceOutcome) => void;
   // The editor waits briefly before dispatch. Keep at most one response
   // per matching module during that interval, never its old view callback.
-  ready?: FenceRows | null;
+  ready?: FenceOutcome;
+  live?: () => boolean;
 }
 
-function startFlight(
-  client: ReturnType<typeof createFenceWorkerClient>,
-  flight: Flight
-) {
-  function settle(result: FenceRows | null) {
+function startFlight(client: FenceClient, flight: Flight) {
+  function settle(result: FenceOutcome) {
     if (flight.receive) flight.receive(result);
     else flight.ready = result;
   }
-  client.run(
-    flight.split ? flight.texts.slice(0, 1) : flight.texts,
-    (_, result) => settle(result),
-    flight.split ? flight.languages.slice(0, 1) : flight.languages,
-    () => settle(null)
-  );
+  client.start({
+    texts: flight.split ? flight.texts.slice(0, 1) : flight.texts,
+    languages: flight.split ? flight.languages.slice(0, 1) : flight.languages,
+    get live() {
+      return flight.live;
+    },
+    settle,
+  });
 }
 
 // The initial attempt and at most two retries on fresh demand. Only failures
@@ -57,7 +60,27 @@ interface Failures {
 
 // One import per module and window. A pending import retains at most one
 // callback per interested view, even while the user scrolls or edits.
-export function createFenceModules(load: FenceWorkerLoader = loadFenceWorker) {
+export function createFenceModules(
+  load: FenceWorkerLoader = loadFenceWorker,
+  options?: { waitingPerModule: number }
+) {
+  const capacity = options?.waitingPerModule;
+  if (
+    options &&
+    (!Number.isSafeInteger(capacity) || options.waitingPerModule < 1)
+  )
+    throw new RangeError("Invalid fence queue capacity");
+  const focus: { active?: object } = {};
+  const shared = new Map<FenceModule, ReturnType<typeof sharedFenceQueue>>();
+  function open(id: FenceModule, factory: Factory, owner: object) {
+    if (capacity === undefined) return directFenceClient(factory);
+    let lease = shared.get(id);
+    if (!lease) {
+      lease = sharedFenceQueue(factory, capacity, focus);
+      shared.set(id, lease);
+    }
+    return lease(owner);
+  }
   const failures = new WeakMap<object, Failures>();
   const modules = new Map<
     FenceModule,
@@ -107,10 +130,8 @@ export function createFenceModules(load: FenceWorkerLoader = loadFenceWorker) {
   }
 
   return function createView() {
-    const clients = new Map<
-      FenceModule,
-      ReturnType<typeof createFenceWorkerClient>
-    >();
+    const token = {};
+    const clients = new Map<FenceModule, FenceClient>();
     const pending = new Map<FenceModule, () => void>();
     const flights = new Map<FenceModule, Flight>();
     let generation = 0;
@@ -120,7 +141,7 @@ export function createFenceModules(load: FenceWorkerLoader = loadFenceWorker) {
       keep: readonly FenceLanguage[],
       matches?: (id: FenceModule, flight: Flight) => boolean
     ) {
-      generation++;
+      const turn = ++generation;
       retry = false;
       waiting.clear();
       for (const release of pending.values()) release();
@@ -130,17 +151,25 @@ export function createFenceModules(load: FenceWorkerLoader = loadFenceWorker) {
         const flight = flights.get(id);
         if (flight) {
           flight.receive = undefined;
+          flight.live = undefined;
           if (retain && matches?.(id, flight)) continue;
           flights.delete(id);
         }
-        client.cancel(!retain);
         if (!retain) clients.delete(id);
+        client.cancel(!retain);
+        // Releasing a slot may synchronously run a different view which
+        // submits a newer batch for this view. Never reset its clients.
+        if (turn !== generation) return;
       }
+      return turn;
     }
     function cancel(keep: readonly FenceLanguage[] = []) {
       reset(keep);
     }
     return {
+      activate() {
+        focus.active = token;
+      },
       cancel,
       // Pure scroll only. An immutable document plus the exact same ranges
       // guarantees equal text. Recheck the actual slices before delivery.
@@ -192,12 +221,12 @@ export function createFenceModules(load: FenceWorkerLoader = loadFenceWorker) {
           completed?: readonly boolean[];
         }
       ) {
-        if (
-          !validTexts(texts) ||
-          !validFenceLanguages(languages, texts.length) ||
-          !live()
-        )
+        if (!validTexts(texts) || !validFenceLanguages(languages, texts.length))
           return cancel();
+        const before = generation;
+        const available = live();
+        if (generation !== before) return;
+        if (!available) return cancel();
         const { document, positions, completed } = task;
         let failed = failures.get(document);
         if (!failed) {
@@ -225,7 +254,7 @@ export function createFenceModules(load: FenceWorkerLoader = loadFenceWorker) {
           indices.push(i);
           groups.set(id, indices);
         });
-        reset(languages, (id, flight) => {
+        const current = reset(languages, (id, flight) => {
           const indices = groups.get(id);
           return (
             flight.document === document &&
@@ -239,7 +268,7 @@ export function createFenceModules(load: FenceWorkerLoader = loadFenceWorker) {
             )
           );
         });
-        const current = generation;
+        if (current === undefined) return;
         const valid = () =>
           current === generation && live() && current === generation;
         waiting = new Set(groups.keys());
@@ -261,7 +290,7 @@ export function createFenceModules(load: FenceWorkerLoader = loadFenceWorker) {
               return;
             }
             imports.delete(id);
-            const client = clients.get(id) ?? createFenceWorkerClient(factory);
+            const client = clients.get(id) ?? open(id, factory, token);
             clients.set(id, client);
             // A bad reply cannot identify its offending block. On fresh
             // demand, probe those bodies separately on the same client.
@@ -281,12 +310,18 @@ export function createFenceModules(load: FenceWorkerLoader = loadFenceWorker) {
                 languages: remaining.map((i) => languages[i]),
                 texts: remaining.map((i) => texts[i]),
               };
-              function receive(result: FenceRows | null) {
+              function receive(result: FenceOutcome) {
                 if (flights.get(id) !== flight || flight.receive !== receive)
                   return;
                 flights.delete(id);
                 flight.receive = undefined;
+                flight.live = undefined;
                 if (!valid()) return;
+                if (result === "deferred") {
+                  waiting.delete(id);
+                  retry = true;
+                  return;
+                }
                 if (!queue.length) waiting.delete(id);
                 if (result) {
                   group.forEach((index, i) => {
@@ -306,8 +341,12 @@ export function createFenceModules(load: FenceWorkerLoader = loadFenceWorker) {
                 }
                 submit();
               }
+              flight.live = valid;
               flight.receive = receive;
-              if (!previous) {
+              // A paused job may have yielded its place before the new
+              // viewport was scanned. This run is already fresh demand.
+              if (!previous || previous.ready === "deferred") {
+                flight.ready = undefined;
                 flights.set(id, flight);
                 startFlight(client, flight);
               } else if (flight.ready !== undefined) receive(flight.ready);

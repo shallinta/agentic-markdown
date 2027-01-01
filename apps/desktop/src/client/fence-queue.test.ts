@@ -1,0 +1,352 @@
+import { expect, test } from "bun:test";
+
+import { createFenceModules } from "./fence-batches";
+import type { FenceLanguage } from "./fence-protocol";
+import type { FenceWorker } from "./fence-worker-client";
+
+function fixture(waitingPerModule = 1) {
+  const sent: string[][] = [];
+  const replies: ((fail?: boolean) => void)[] = [];
+  let started = 0,
+    stopped = 0;
+  const create = createFenceModules(
+    () =>
+      Promise.resolve((): FenceWorker => {
+        started++;
+        return {
+          onmessage: null,
+          onerror: null,
+          onmessageerror: null,
+          postMessage({ id, texts }) {
+            sent.push(texts);
+            const deliver = this.onmessage!;
+            replies.push((fail = false) =>
+              deliver(
+                new MessageEvent("message", {
+                  data: fail
+                    ? {}
+                    : {
+                        id,
+                        ms: 1,
+                        rows: texts.map(
+                          (text) => new Uint16Array([0, text.length, 0])
+                        ),
+                      },
+                })
+              )
+            );
+          },
+          terminate() {
+            stopped++;
+          },
+        };
+      }),
+    { waitingPerModule }
+  );
+  const views = Array.from({ length: 5 }, () => create());
+  const paints: unknown[] = [];
+  function submit(
+    i: number,
+    texts: string[],
+    completed?: boolean[],
+    live = () => true
+  ) {
+    const languages: FenceLanguage[] = texts.map((t) =>
+      t.startsWith("s") ? "javascript" : "json"
+    );
+    views[i].run(
+      texts,
+      languages,
+      live,
+      (rows, waiting) => paints.push([i, rows.map(Boolean), [...waiting]]),
+      { document: views[i], positions: texts.map((_, j) => 10 * j), completed }
+    );
+  }
+  return {
+    views,
+    submit,
+    sent,
+    replies,
+    paints,
+    focus: (i: number) => {
+      views[i].activate();
+    },
+    close: () => {
+      for (const v of views) v.cancel();
+      expect(stopped).toBe(started);
+    },
+  };
+}
+
+test("only the rejected grammar retries, without spending a Worker attempt", async () => {
+  const { views, submit, sent, replies, paints, close } = fixture();
+  submit(0, ["0"]);
+  submit(1, ["1"]);
+  submit(2, ["2", "script"]);
+  await Promise.resolve();
+  expect(sent).toEqual([["0"], ["script"]]);
+  expect(views[2].needsRetry()).toBe(false);
+  replies[1]();
+  expect(paints).toEqual([[2, [false, true], []]]);
+  for (let n = 0; n < 5; n++) {
+    expect(views[2].needsRetry()).toBe(true);
+    submit(2, ["2", "script"], [false, true]);
+  }
+  expect(sent).toHaveLength(2);
+  views[1].cancel();
+  views[0].cancel();
+  for (let i = 0; i < 3; i++) {
+    submit(2, ["2", "script"], [false, true]);
+    replies[2 + i](true);
+    expect(views[2].needsRetry()).toBe(i < 2);
+  }
+  submit(2, ["2", "script"], [false, true]);
+  expect(sent).toEqual([["0"], ["script"], ["2"], ["2"], ["2"]]);
+  expect(paints).toHaveLength(1);
+  close();
+});
+
+test("evicted after script paint, JSON resumes on demand without a second script request", async () => {
+  const { views, submit, sent, replies, paints, focus, close } = fixture();
+  submit(0, ["0"]);
+  submit(1, ["1", "script"]);
+  await Promise.resolve();
+  replies[1]();
+  expect(paints).toEqual([[1, [false, true], ["json"]]]);
+  focus(2);
+  submit(2, ["2"]);
+  expect(views[1].needsRetry()).toBe(true);
+  replies[0]();
+  expect(sent[2]).toEqual(["2"]);
+  submit(1, ["1", "script"], [false, true]);
+  replies[2]();
+  replies[3]();
+  expect(sent).toEqual([["0"], ["script"], ["2"], ["1"]]);
+  expect(paints).toEqual([
+    [1, [false, true], ["json"]],
+    [0, [true], []],
+    [2, [true], []],
+    [1, [true, false], []],
+  ]);
+  expect(views[1].needsRetry()).toBe(false);
+  close();
+});
+
+test("a paused waiting job can resume after the lane becomes idle", async () => {
+  const { views, submit, sent, replies, paints, close } = fixture();
+  submit(0, ["0"]);
+  submit(1, ["1"]);
+  await Promise.resolve();
+  views[1].pause(views[1], [{ from: 0, to: 1, language: "json" }]);
+  replies[0]();
+  expect(sent).toEqual([["0"]]);
+  submit(1, ["1"]);
+  expect(sent).toEqual([["0"], ["1"]]);
+  replies[1]();
+  expect(paints).toEqual([
+    [0, [true], []],
+    [1, [true], []],
+  ]);
+  close();
+});
+
+test("cancel and replace waiting or active views without publishing late replies", async () => {
+  const { views, submit, sent, replies, paints, focus, close } = fixture(3);
+  submit(0, ["0"]);
+  submit(1, ["1"]);
+  submit(2, ["2"]);
+  submit(3, ["3"]);
+  await Promise.resolve();
+  submit(1, ["11"]);
+  views[3].cancel();
+  focus(1);
+  views[0].cancel();
+  replies[0]();
+  expect(paints).toEqual([]);
+  replies[1]();
+  replies[2]();
+  expect(sent).toEqual([["0"], ["11"], ["2"]]);
+  expect(paints).toEqual([
+    [1, [true], []],
+    [2, [true], []],
+  ]);
+  close();
+});
+
+test("queued validity can revoke the entire view during dispatch", async () => {
+  const { views, submit, sent, replies, close } = fixture(2);
+  let revoke = false;
+  submit(0, ["0"]);
+  submit(1, ["1"], undefined, () => {
+    if (revoke) views[1].cancel();
+    return true;
+  });
+  submit(2, ["2"]);
+  await Promise.resolve();
+  revoke = true;
+  replies[0]();
+  expect(sent).toEqual([["0"], ["2"]]);
+  replies[1]();
+  close();
+});
+
+test("an evicted split retry leaves the rest for fresh demand", async () => {
+  const { views, submit, sent, replies, focus, close } = fixture();
+  submit(1, ["1", "11"]);
+  await Promise.resolve();
+  replies[0](true);
+  submit(0, ["0"]);
+  submit(1, ["1", "11"]);
+  focus(2);
+  submit(2, ["2"]);
+  expect(views[1].needsRetry()).toBe(true);
+  replies[1]();
+  replies[2]();
+  submit(1, ["1", "11"]);
+  replies[3]();
+  replies[4]();
+  expect(sent).toEqual([["1", "11"], ["0"], ["2"], ["1"], ["11"]]);
+  expect(views[1].needsRetry()).toBe(false);
+  close();
+});
+
+test("reentrant disposal does not release another view's client", async () => {
+  const { views, submit, sent, replies, paints, close } = fixture(2);
+  let revoke = false;
+  submit(0, ["0"]);
+  submit(1, ["1"], undefined, () => {
+    if (revoke) {
+      revoke = false;
+      views[0].cancel();
+    }
+    return true;
+  });
+  submit(2, ["2"]);
+  await Promise.resolve();
+  revoke = true;
+  views[0].cancel();
+  replies[1]();
+  views[1].cancel();
+  replies[2]();
+  expect(sent).toEqual([["0"], ["1"], ["2"]]);
+  expect(paints).toEqual([
+    [1, [true], []],
+    [2, [true], []],
+  ]);
+  close();
+});
+
+test("replacement during cancellation owns the newest flight and callback", async () => {
+  const { views, submit, sent, replies, close } = fixture(2);
+  const received: string[] = [];
+  const replace = (text: string) =>
+    views[0].run(
+      [text],
+      ["json"],
+      () => true,
+      () => received.push(text),
+      { document: views[0], positions: [0] }
+    );
+  let replaceAgain = false;
+  replace("a");
+  submit(1, ["b"], undefined, () => {
+    if (replaceAgain) {
+      replaceAgain = false;
+      replace("a3");
+    }
+    return true;
+  });
+  await Promise.resolve();
+  replaceAgain = true;
+  replace("a2");
+  replies[0]();
+  replies[1]();
+  replies[2]();
+  expect(sent).toEqual([["a"], ["b"], ["a3"]]);
+  expect(received).toEqual(["a3"]);
+  close();
+});
+
+test("a live check can hand the same queued request to a new batch", async () => {
+  const { views, submit, sent, replies, paints, close } = fixture(2);
+  let resubmit = false;
+  submit(0, ["0"]);
+  submit(1, ["1"], undefined, () => {
+    if (resubmit) {
+      resubmit = false;
+      submit(1, ["1"]);
+    }
+    return true;
+  });
+  await Promise.resolve();
+  resubmit = true;
+  replies[0]();
+  expect(sent).toEqual([["0"], ["1"]]);
+  replies[1]();
+  expect(paints).toEqual([
+    [0, [true], []],
+    [1, [true], []],
+  ]);
+  expect(views[1].needsRetry()).toBe(false);
+  close();
+});
+
+test("shared parsing handles real JSON and TypeScript across ten batch views", async () => {
+  const started: Worker[] = [];
+  const closing: Promise<void>[] = [];
+  const create = createFenceModules(
+    (id) =>
+      Promise.resolve(() => {
+        const worker = new Worker(
+          new URL(
+            id === "json"
+              ? "./json-fence.worker.ts"
+              : "./fence-parser.worker.ts",
+            import.meta.url
+          )
+        );
+        started.push(worker);
+        closing.push(
+          new Promise<void>((resolve) =>
+            worker.addEventListener("close", () => resolve(), { once: true })
+          )
+        );
+        return worker;
+      }),
+    { waitingPerModule: 9 }
+  );
+  const views = Array.from({ length: 10 }, () => create());
+  try {
+    await Promise.all(
+      views.map(
+        (view, i) =>
+          new Promise<void>((resolve, reject) => {
+            const prefix = " ".repeat(i);
+            const inputs = [
+              prefix + '{"中文":22}',
+              prefix + "const x:number=33;",
+            ];
+            view.run(
+              inputs,
+              ["json", "typescript"],
+              () => true,
+              (rows, waiting) => {
+                if (waiting.size) return;
+                try {
+                  expect(rows.map((row) => row?.[0])).toEqual([i, i]);
+                  resolve();
+                } catch (e) {
+                  reject(e instanceof Error ? e : new Error(String(e)));
+                }
+              },
+              { document: view, positions: [0, 32] }
+            );
+          })
+      )
+    );
+    expect(started).toHaveLength(2);
+  } finally {
+    for (const v of views) v.cancel();
+    await Promise.all(closing);
+  }
+});

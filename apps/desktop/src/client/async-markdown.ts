@@ -1,5 +1,9 @@
-import { ParseContext } from "@codemirror/language";
-import { StateField, type Text } from "@codemirror/state";
+import {
+  ParseContext,
+  syntaxTree,
+  syntaxTreeAvailable,
+} from "@codemirror/language";
+import { StateField, type EditorState, type Text } from "@codemirror/state";
 import { ViewPlugin } from "@codemirror/view";
 import {
   Parser,
@@ -69,6 +73,13 @@ export class MarkdownParseSession {
   private serial = 0;
   private latest?: Request;
   private running?: Request;
+  // A viewport-limited CM parse can already hold the complete worker tree.
+  // Keep only its provenance across view destruction, not the document or tree.
+  private accepted?: {
+    doc: WeakRef<Text>;
+    tree: WeakRef<Tree>;
+    cost: MarkdownTreeCost;
+  };
   private timer?: ReturnType<typeof setTimeout>;
   private quietTimer?: ReturnType<typeof setTimeout>;
   private restartedSinceCompletion = false;
@@ -117,6 +128,29 @@ export class MarkdownParseSession {
     // Avoid flattening/posting the document inside synchronous state.update.
     queueMicrotask(() => this.pump());
     return this.latest;
+  }
+  mount(state: EditorState) {
+    if (
+      this.factory &&
+      needsBackgroundParsing(state) &&
+      !syntaxTreeAvailable(state)
+    ) {
+      const previous = this.accepted;
+      const tree = syntaxTree(state);
+      // Length alone cannot distinguish a full-size placeholder. Seed the
+      // request before activation so scrolling can reuse the same tree too.
+      const reuse =
+        !this.latest &&
+        previous?.doc.deref() === state.doc &&
+        previous.tree.deref() === tree;
+      const request = this.request(state.doc);
+      if (reuse) {
+        request.tree = tree;
+        request.cost = previous.cost;
+        request.resolve();
+      }
+    }
+    this.activate();
   }
   activate() {
     this.active = true;
@@ -241,6 +275,12 @@ export class MarkdownParseSession {
               // Once per accepted tree, never per key or snapshot call. The tree
               // shared with CM is counted once, not separately as latest.tree.
               running.cost = estimateMarkdownTreeCost(running.tree);
+              if (typeof WeakRef !== "undefined")
+                this.accepted = {
+                  doc: new WeakRef(running.doc),
+                  tree: new WeakRef(running.tree),
+                  cost: running.cost,
+                };
             }
           } catch {
             this.fail();
@@ -278,9 +318,7 @@ export const asyncMarkdownLifecycle = ViewPlugin.fromClass(
     private session: MarkdownParseSession;
     constructor(view: import("@codemirror/view").EditorView) {
       this.session = view.state.field(asyncMarkdownSession);
-      if (this.session.factory && needsBackgroundParsing(view.state))
-        this.session.request(view.state.doc);
-      this.session.activate();
+      this.session.mount(view.state);
     }
     destroy() {
       this.session.destroy();

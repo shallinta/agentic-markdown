@@ -1,7 +1,11 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
 
 import { undo, redo } from "@codemirror/commands";
-import { ensureSyntaxTree, syntaxTreeAvailable } from "@codemirror/language";
+import {
+  ensureSyntaxTree,
+  syntaxTree,
+  syntaxTreeAvailable,
+} from "@codemirror/language";
 import { NodeProp, Tree } from "@lezer/common";
 
 import {
@@ -108,6 +112,122 @@ test("grammar mismatch in reply or nested wire faults before accepting an old nu
   }
 });
 const dense = "**bold** [link](x) &amp; ".repeat(9000);
+
+for (const [route, body] of [
+  [
+    "multiline",
+    ("**bold** [link](local.md) " + "abcdefghij ".repeat(21) + "\n\n").repeat(
+      2000
+    ),
+  ],
+  ["long line", "**x** ".repeat(2000)],
+]) {
+  test(`ready ${route} remount keeps the tree without restarting the worker, then reparses edits and undo`, async () => {
+    setMarkdownWorkerFactory(
+      () =>
+        new Worker(new URL("./markdown-parser.worker.ts", import.meta.url).href)
+    );
+    const original = "# 文档\n\n" + body + "\n\n# 尾部\n\n末段\n";
+    let state = createRawEditorState(original);
+    const session = state.field(asyncMarkdownSession);
+    session.mount(state);
+    async function finish(started: number, firstNode: string) {
+      // Observe a request already sent by the editor. Do not start one here.
+      await Promise.resolve();
+      expect(session.snapshot().started).toBe(started);
+      const request = session.request(state.doc);
+      await request.promise;
+      expect(request.tree).toBeDefined();
+      expect(ensureSyntaxTree(state, state.doc.length, 1000)).toBe(
+        request.tree!
+      );
+      state = state.update({}).state;
+      expect(syntaxTreeAvailable(state)).toBe(true);
+      expect(syntaxTree(state)).toBe(request.tree!);
+      expect(syntaxTree(state).topNode.firstChild?.name).toBe(firstNode);
+    }
+    try {
+      await finish(1, "ATXHeading1");
+      const ready = syntaxTree(state);
+      for (let i = 0; i < 2; i++) {
+        session.destroy();
+        state = state.update({ selection: { anchor: i } }).state;
+        session.mount(state);
+        await Promise.resolve();
+        expect(session.snapshot()).toMatchObject({
+          started: 1,
+          completed: 1,
+          terminated: 1,
+          runningCount: 0,
+          pendingCount: 0,
+          treeAccountedBytes: 0,
+          textReferenceCount: 0,
+        });
+        expect(syntaxTree(state)).toBe(ready);
+      }
+      state = state.update({ changes: { from: 0, to: 1, insert: "A" } }).state;
+      await finish(2, "Paragraph");
+      expect(
+        undo({
+          state,
+          dispatch: (tr) => {
+            state = tr.state;
+          },
+        })
+      ).toBe(true);
+      await finish(3, "ATXHeading1");
+      expect(state.field(rawText)).toBe(original);
+      expect(state.field(editorFaultSession).fault).toBeNull();
+    } finally {
+      session.destroy();
+    }
+  });
+}
+
+test("a worker tree published for the first viewport survives remount and scrolling to the end", async () => {
+  setMarkdownWorkerFactory(
+    () =>
+      new Worker(new URL("./markdown-parser.worker.ts", import.meta.url).href)
+  );
+  const text = "# 文档\n\n" + ("a".repeat(255) + "\n\n").repeat(2000);
+  let state = createRawEditorState(text);
+  const session = state.field(asyncMarkdownSession);
+  session.mount(state);
+  try {
+    const first = session.request(state.doc);
+    await first.promise;
+    expect(first.tree).toBeDefined();
+    expect(ensureSyntaxTree(state, 103000, 1000)).toBe(first.tree!);
+    state = state.update({}).state;
+    expect(syntaxTreeAvailable(state, 103000)).toBe(true);
+    expect(syntaxTreeAvailable(state)).toBe(false);
+    expect(syntaxTree(state)).toBe(first.tree!);
+    session.destroy();
+    session.mount(state);
+    await Promise.resolve();
+    expect(session.snapshot()).toMatchObject({
+      started: 1,
+      completed: 1,
+      terminated: 1,
+      treeAccountedBytes: first.cost!.accountedBytes,
+    });
+    expect(ensureSyntaxTree(state, state.doc.length, 1000)).toBe(first.tree!);
+    expect(syntaxTreeAvailable(state)).toBe(true);
+    expect(session.snapshot().started).toBe(1);
+    // After an equal-length edit the old accepted tree must not mask a
+    // new pending request, even if that request is interrupted by unmount.
+    state = state.update({ changes: { from: 0, to: 1, insert: "A" } }).state;
+    session.destroy();
+    session.mount(state);
+    expect(session.snapshot().started).toBe(2);
+    await session.request(state.doc).promise;
+    expect(
+      ensureSyntaxTree(state, state.doc.length, 1000)?.topNode.firstChild?.name
+    ).toBe("Paragraph");
+  } finally {
+    session.destroy();
+  }
+});
 
 test("multiline routing decides before the first synchronous parse and preserves independent presentation", () => {
   const parser = spyOn(BomAwareParser.prototype, "createParse");
@@ -435,19 +555,21 @@ test("worker failure reports parser fault without synchronous retry", () => {
   expect(syntaxTreeAvailable(state, state.doc.length)).toBe(false);
 });
 
-test("destroyed worker late errors cannot fault or terminate a resumed session", () => {
+test("a full-length placeholder restarts on remount and ignores retired worker errors", () => {
   const first = new ControlledWorker(),
     second = new ControlledWorker();
   let calls = 0;
   setMarkdownWorkerFactory(() => (calls++ === 0 ? first : second));
   const state = createRawEditorState(dense);
   const session = state.field(asyncMarkdownSession);
-  session.activate();
+  session.mount(state);
   const staleError = first.onerror,
     staleDecodeError = first.onmessageerror;
   session.destroy();
-  session.request(state.doc);
-  session.activate();
+  expect(syntaxTree(state).length).toBe(state.doc.length);
+  expect(syntaxTreeAvailable(state)).toBe(false);
+  session.mount(state);
+  expect(second.requests).toHaveLength(1);
   staleError?.(new ErrorEvent("error"));
   staleDecodeError?.(new MessageEvent("messageerror"));
   expect(state.field(editorFaultSession).fault).toBeNull();

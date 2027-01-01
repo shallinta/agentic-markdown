@@ -22,6 +22,7 @@ import { READER_IMAGE_SNAPSHOT_MAX_SLOTS, type ReaderImageSnapshotSlot } from ".
 import { READER_SNAPSHOT_MAX_BYTES } from "../../shared/reader-snapshot";
 import { validMirror } from "../../shared/save-content";
 import { analyzeTextFidelity } from "../../shared/text-fidelity";
+import { copyMainTabStandaloneSource, type MainTabStandaloneSource } from "../session/main-tab-standalone-source";
 
 import {
   atomicSave,
@@ -132,6 +133,8 @@ type PastedRasterSourceResult<T> =
   | { ok: false; error: DocumentErrorCode | "UNKNOWN" };
 
 export interface TrustedDocumentService extends DocumentService {
+  /** The picker authorizes the path. Historical metadata is only a comparison. */
+  selectForRecovery(request: unknown, expected: MainTabStandaloneSource, current: () => boolean): Promise<DocumentResponse>;
   /** Internal recovery snapshots only; stat/identity revalidation, not a second body read. */
   ownsRecoverySnapshot(snapshot: DocumentSnapshot, requestId: string): boolean;
   verifyRecoverySnapshots(snapshots: readonly DocumentSnapshot[], check: () => void): Promise<boolean>;
@@ -350,7 +353,10 @@ export function createDocumentService({
     })();
   };
   const grants = new Map<string, Grant>();
-  const recoveryStamps = new WeakMap<DocumentSnapshot, { stamp: BigIntStats; grant: Grant; scope: DocumentScope | undefined; requestId: string }>();
+  const recoveryStamps = new WeakMap<DocumentSnapshot, {
+    stamp: BigIntStats; grant: Grant; scope: DocumentScope | undefined; requestId: string;
+    standaloneSelection?: true;
+  }>();
   let trashGuard: (path: string, fingerprint?: string, directories?: SingleFileAuthorization["directories"]) => boolean = () => false;
   const observations = new Map<string, ObservationBinding & { last?: string }>();
   const observationEpochs = new Map<string, { epoch: number; token: string; active: boolean }>();
@@ -1065,7 +1071,123 @@ export function createDocumentService({
       return reject(codeOf(error));
     }
   }
+  async function selectFile(
+    request: unknown,
+    prepareStartingFolder?: (check: () => void) => Promise<string | undefined>,
+    recovery?: { expected: MainTabStandaloneSource; current: () => boolean }
+  ): Promise<DocumentResponse> {
+    if (!validate(request, false)) return failure("", "INVALID_REQUEST");
+    if (disposing || createAdmissionOwner || saving || writeBarrier || acceptance.busy()) return failure(request.requestId, "BUSY");
+    if (disposed) return failure(request.requestId, "INVALID_HANDLE");
+    if (selecting || duplicate(request.requestId))
+      return failure(request.requestId, "BUSY");
+    if (recovery && !searchIdle()) return failure(request.requestId, "BUSY");
+    const { task, promise } = taskFor(request.requestId);
+    selecting = task;
+    searchAdmissionGeneration++;
+    const generation = epoch;
+    const selectedBarrier = selectBarrierGeneration;
+    const checkRecovery = () => {
+      if (!recovery) return;
+      checkTask(task, generation);
+      if (recovery.current() !== true || writeBarrier || selectedBarrier !== selectBarrierGeneration)
+        throw new DocumentFailure("CANCELLED");
+      checkTask(task, generation);
+    };
+    void (async () => {
+      try {
+        const checkSelection = () => { checkTask(task, generation); if (writeBarrier || selectedBarrier !== selectBarrierGeneration) throw new DocumentPathError("BUSY"); };
+        const startingFolder = prepareStartingFolder ? await prepareStartingFolder(checkSelection) : undefined;
+        checkTask(task, generation);
+        if (writeBarrier || selectedBarrier !== selectBarrierGeneration) {
+          task.resolve(failure(request.requestId, "BUSY"));
+          return;
+        }
+        checkRecovery();
+        const pickerStart = onTiming ? performance.now() : 0;
+        const selected = await pickFile(startingFolder);
+        onTiming?.("pickerMs", performance.now() - pickerStart);
+        checkTask(task, generation);
+        checkRecovery();
+        if (recovery && (running || pending || revealing)) throw new DocumentFailure("BUSY");
+        if (selected === null) {
+          task.resolve(result(request.requestId, null));
+          return;
+        }
+        enqueue(task, async () => {
+          let candidate: Grant | null = null;
+          try {
+            checkTask(task, generation);
+            const authorizeStart = onTiming ? performance.now() : 0;
+            const authorization = await authorize(selected);
+            onTiming?.("authorizeMs", performance.now() - authorizeStart);
+            candidate = {
+              ...authorization,
+              handle: randomUUID(),
+              identityKey: `${authorization.path}:${authorization.fingerprint}`,
+              explicitStandalone: true,
+              ...(recovery ? { searchPrepared: true } : {}),
+              assetEpoch: randomUUID(),
+            };
+            checkTask(task, generation);
+            let stamp: BigIntStats | undefined;
+            if (recovery) {
+              checkRecovery();
+              // Compare against the picker grant before reading any body.
+              if (candidate.path !== recovery.expected.path ||
+                  candidate.fingerprint !== recovery.expected.fingerprint ||
+                  [...grants.values()].some(grant => grant.path === authorization.path))
+                throw new DocumentFailure("FILE_CHANGED");
+            }
+            const next = await snapshot(candidate, generation, task, undefined,
+              recovery ? checkRecovery : undefined,
+              recovery ? value => { stamp = value; } : undefined);
+            if (recovery) {
+              checkRecovery();
+              if (!stamp || trashGuard(candidate.path, candidate.fingerprint, candidate.directories) ||
+                  !sameReadingStamp(stamp, lstatSync(candidate.path, { bigint: true })))
+                throw new DocumentFailure("FILE_CHANGED");
+            }
+            if (writeBarrier || selectedBarrier !== selectBarrierGeneration) return failure(request.requestId, "BUSY");
+            commit(candidate, next, task, generation);
+            // The renderer adopts the new grant before releasing its old one.
+            // A committed selection can still arrive after it was cancelled.
+            grants.set(candidate.handle, candidate);
+            if (stamp) {
+              recoveryStamps.set(next, {
+                stamp, grant: candidate, scope: undefined, requestId: task.id, standaloneSelection: true,
+              });
+            } else {
+              try {
+                const recorded = onStandaloneSelected?.(Object.freeze({ path: candidate.path, accessedAt: Date.now() }));
+                if (recorded) void recorded.catch(() => undefined);
+              } catch { /* Ancillary metadata must not turn a successful open into failure. */ }
+            }
+            watchGrant(candidate);
+            return result(request.requestId, next);
+          } catch (error) {
+            return failure(request.requestId, codeOf(error));
+          } finally {
+            await close(candidate);
+          }
+        });
+      } catch (error) {
+        task.resolve(failure(request.requestId, codeOf(error)));
+      } finally {
+        if (selecting === task) selecting = null;
+        candidates.wake();
+      }
+    })();
+    return promise;
+  }
   const service: TrustedDocumentService = {
+    select: (request, prepareStartingFolder) => selectFile(request, prepareStartingFolder),
+    selectForRecovery(request, source, current) {
+      const expected = copyMainTabStandaloneSource(source);
+      if (!expected || typeof current !== "function")
+        return Promise.resolve(failure("", "INVALID_REQUEST"));
+      return selectFile(request, undefined, { expected, current });
+    },
     ownsRecoverySnapshot(value, requestId) {
       const proof = recoveryStamps.get(value);
       return !!proof && proof.requestId === requestId && grants.get(value.handle) === proof.grant;
@@ -1113,8 +1235,11 @@ export function createDocumentService({
         if (proof?.requestId !== requestId || !searchIdle()) return false;
         const { grant, scope, stamp } = proof;
         const identity = identities.get(grant.identityKey);
-        return grants.get(value.handle) === grant && !!scope && grant.scope === scope &&
-          grant.explicitStandalone === false && identity?.documentId === value.documentId &&
+        return grants.get(value.handle) === grant && grant.scope === scope &&
+          (proof.standaloneSelection
+            ? !scope && grant.explicitStandalone === true
+            : !!scope && grant.explicitStandalone === false) &&
+          identity?.documentId === value.documentId &&
           identity.revision === value.revision && identity.hash === value.hash &&
           !uncertain.has(value.documentId) && !trashGuard(grant.path, grant.fingerprint, grant.directories) &&
           sameReadingStamp(stamp, lstatSync(grant.path, { bigint: true }));
@@ -2048,76 +2173,6 @@ export function createDocumentService({
         candidates.wake();
       }
     },
-    async select(request, prepareStartingFolder) {
-      if (!validate(request, false)) return failure("", "INVALID_REQUEST");
-      if (disposing || createAdmissionOwner || saving || writeBarrier || acceptance.busy()) return failure(request.requestId, "BUSY");
-      if (disposed) return failure(request.requestId, "INVALID_HANDLE");
-      if (selecting || duplicate(request.requestId))
-        return failure(request.requestId, "BUSY");
-      const { task, promise } = taskFor(request.requestId);
-      selecting = task;
-      searchAdmissionGeneration++;
-      const generation = epoch;
-      const selectedBarrier = selectBarrierGeneration;
-      void (async () => {
-        try {
-          const checkSelection = () => { checkTask(task, generation); if (writeBarrier || selectedBarrier !== selectBarrierGeneration) throw new DocumentPathError("BUSY"); };
-          const startingFolder = prepareStartingFolder ? await prepareStartingFolder(checkSelection) : undefined;
-          checkTask(task, generation);
-          if (writeBarrier || selectedBarrier !== selectBarrierGeneration) {
-            task.resolve(failure(request.requestId, "BUSY"));
-            return;
-          }
-          const pickerStart = onTiming ? performance.now() : 0;
-          const selected = await pickFile(startingFolder);
-          onTiming?.("pickerMs", performance.now() - pickerStart);
-          checkTask(task, generation);
-          if (selected === null) {
-            task.resolve(result(request.requestId, null));
-            return;
-          }
-          enqueue(task, async () => {
-            let candidate: Grant | null = null;
-            try {
-              checkTask(task, generation);
-              const authorizeStart = onTiming ? performance.now() : 0;
-              const authorization = await authorize(selected);
-              onTiming?.("authorizeMs", performance.now() - authorizeStart);
-              candidate = {
-                ...authorization,
-                handle: randomUUID(),
-                identityKey: `${authorization.path}:${authorization.fingerprint}`,
-                explicitStandalone: true,
-                assetEpoch: randomUUID(),
-              };
-              checkTask(task, generation);
-              const next = await snapshot(candidate, generation, task);
-              if (writeBarrier || selectedBarrier !== selectBarrierGeneration) return failure(request.requestId, "BUSY");
-              commit(candidate, next, task, generation);
-              // The renderer adopts the new grant before releasing its old one.
-              // A committed selection can still arrive after it was cancelled.
-              grants.set(candidate.handle, candidate);
-              try {
-                const recorded = onStandaloneSelected?.(Object.freeze({ path: candidate.path, accessedAt: Date.now() }));
-                if (recorded) void recorded.catch(() => undefined);
-              } catch { /* Ancillary metadata must not turn a successful open into failure. */ }
-              watchGrant(candidate);
-              return result(request.requestId, next);
-            } catch (error) {
-              return failure(request.requestId, codeOf(error));
-            } finally {
-              await close(candidate);
-            }
-          });
-        } catch (error) {
-          task.resolve(failure(request.requestId, codeOf(error)));
-        } finally {
-          if (selecting === task) selecting = null;
-          candidates.wake();
-        }
-      })();
-      return promise;
-    },
     async read(request) {
       if (!validate(request, true)) return failure("", "INVALID_REQUEST");
       if (saving || writeBarrier || acceptance.busy()) return failure(request.requestId, "BUSY");
@@ -2182,7 +2237,7 @@ export function createDocumentService({
       if (!validate(request, true))
         return failure("", "INVALID_REQUEST");
       const grant = grants.get(request.handle);
-      // A late search receipt may need cleanup after another operation began.
+      // A late search or recovery receipt may need cleanup after another operation began.
       // Keep the ordinary release barrier and wait only for these exact grants.
       while (grant?.searchPrepared && (saving || writeBarrier) && !disposing &&
              grants.get(request.handle) === grant) {

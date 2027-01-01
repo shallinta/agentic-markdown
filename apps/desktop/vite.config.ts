@@ -11,6 +11,10 @@ import { electrobunViteAliases } from "./.hutch/devkit/api/config/electrobun-vit
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const readerEntry = path.resolve(__dirname, "src/mainview/reader.html");
 const readerSnapshotEntry = path.resolve(__dirname, "src/mainview/reader-snapshot.html");
+// Use the same pure entity table for editor hints and Markdown workers.
+const entityDecoder = createRequire(
+  createRequire(import.meta.url).resolve("mdast-util-from-markdown")
+).resolve("decode-named-character-reference");
 
 export default defineConfig({
   worker: {
@@ -21,10 +25,7 @@ export default defineConfig({
         // This dependency's browser export requires document. Its public default
         // export is the same pure table implementation as its worker export.
         resolveId(id) {
-          if (id === "decode-named-character-reference")
-            return createRequire(
-              createRequire(import.meta.url).resolve("mdast-util-from-markdown")
-            ).resolve(id);
+          if (id === "decode-named-character-reference") return entityDecoder;
         },
       },
     ],
@@ -61,6 +62,7 @@ export default defineConfig({
   root: "src/mainview",
   resolve: {
     alias: [
+      { find: "decode-named-character-reference", replacement: entityDecoder },
       { find: "@", replacement: path.resolve(__dirname, "src") },
       ...electrobunViteAliases(path.resolve(__dirname, ".hutch/devkit")),
     ],

@@ -13,6 +13,9 @@ import {
   type DecorationSet,
   type ViewUpdate,
 } from "@codemirror/view";
+import { decodeString } from "micromark-util-decode-string";
+
+import { localImageReference } from "../shared/local-images";
 
 import {
   createEditingImagePool,
@@ -332,6 +335,40 @@ function imageScanRanges(
   }
   return output;
 }
+// This is only a hint for renewing existing byte reservations. Never use it
+// to render an image, resolve a definition, or start a read.
+export function visibleInlineImagePaths(
+  state: EditorState,
+  ranges: readonly { from: number; to: number }[]
+) {
+  const paths = new Set<string>();
+  const tree = syntaxTree(state);
+  let remaining = 512;
+  for (const range of imageScanRanges(state, ranges)) {
+    const cursor = tree.cursorAt(range.from, 1);
+    do {
+      if (--remaining < 0) return paths;
+      if (cursor.from >= range.to) break;
+      if (cursor.name !== "URL" || cursor.to - cursor.from > 12288) continue;
+      const image = cursor.node.parent;
+      if (
+        image?.name !== "Image" ||
+        image.from < range.from ||
+        image.to > range.to ||
+        !syntaxTreeAvailable(state, image.to) ||
+        active(state, image.from, image.to)
+      )
+        continue;
+      const raw = state.sliceDoc(cursor.from, cursor.to);
+      const url =
+        raw.startsWith("<") && raw.endsWith(">") ? raw.slice(1, -1) : raw;
+      const path = localImageReference(decodeString(url));
+      if (path !== null) paths.add(path);
+    } while (cursor.next());
+  }
+  return paths;
+}
+
 /** Current-tree lookup is limited to summary images intersecting visible ranges.
  * No asynchronous range is installed unless current Lezer has that exact Image. */
 export function* iterateImageCandidates(
@@ -426,6 +463,18 @@ export class EditingImages {
       this.refresh();
     }, 0);
   }
+  private renewalPaths() {
+    if (this.dead) return;
+    const current = bindings.get(this.view)?.current();
+    const status = this.owner?.getSnapshot().status;
+    if (
+      current?.doc !== this.view.state.doc ||
+      this.poolKey !== `${current.handle}:${current.assetEpoch}` ||
+      (status !== "waiting" && status !== "running")
+    )
+      return;
+    return visibleInlineImagePaths(this.view.state, this.view.visibleRanges);
+  }
   private refresh() {
     if (this.dead) return;
     const binding = bindings.get(this.view),
@@ -461,7 +510,9 @@ export class EditingImages {
       else {
         this.pool?.dispose();
         this.pool = binding.sharedBudget
-          ? binding.sharedBudget.attach(source.handle, binding.transport)
+          ? binding.sharedBudget.attach(source.handle, binding.transport, () =>
+              this.renewalPaths()
+            )
           : createEditingImagePool(source.handle, binding.transport);
       }
       this.poolKey = key;

@@ -4,6 +4,8 @@ import type { TransactionSpec } from "@codemirror/state";
 import { EditorView, type WidgetType } from "@codemirror/view";
 import type { ViewUpdate } from "@codemirror/view";
 
+import { localImageReference } from "../shared/local-images";
+
 import { createEditingImagePool } from "./editing-image-pool";
 import {
   editingImageField,
@@ -13,10 +15,66 @@ import {
   EditingImages,
   registerEditingImages,
   setImageSummaryWorkerFactory,
+  visibleInlineImagePaths,
 } from "./editing-images";
 import { summarizeImages } from "./image-summary";
 import type { ImageSummaryWorker } from "./image-summary-owner";
 import { createRawEditorState, rawText } from "./raw-buffer";
+
+test("renewal and the image worker agree on escapes, entities and URL decoding", () => {
+  for (const url of [
+    "a&amp;b.png",
+    "a%26amp%3Bb.png",
+    "<a&amp;b.png>",
+    "a&#46;png",
+    "foo\\(1\\).png",
+    "a\\&amp;b.png",
+    "a&#x80;.png",
+    "a%2520b.png",
+    "a&#47;b.png",
+  ]) {
+    const raw = `![a](${url})\n\nend`;
+    const state = createRawEditorState(raw).update({
+      selection: { anchor: raw.length },
+    }).state;
+    const { sources } = summarizeImages(raw);
+    const paths = visibleInlineImagePaths(state, [{ from: 0, to: raw.length }]);
+    const expected = localImageReference(sources[0].url);
+    if (expected === null) throw Error("Expected a local fixture");
+    expect([...paths]).toEqual([expected]);
+  }
+});
+
+test("renewal hints skip selected, hidden, protected and indirect images", () => {
+  const raw = [
+    "![first](%61.png)",
+    "![second](<file name.png>)",
+    "[link](not.png)",
+    "![ref][id]",
+    "[id]: indirect.png",
+    "`![code](code.png)`",
+    "![remote](https://example.com/r.png)",
+    "![large](large.png)" + "x".repeat(10000),
+    "![hidden](hidden.png)",
+    "end",
+  ].join("\n\n");
+  const state = createRawEditorState(raw).update({
+    selection: { anchor: raw.length },
+  }).state;
+  const ranges = [{ from: 0, to: raw.indexOf("![hidden]") }];
+  expect([...visibleInlineImagePaths(state, ranges)]).toEqual([
+    "a.png",
+    "file name.png",
+  ]);
+  const selected = state.update({ selection: { anchor: 2 } }).state;
+  expect([...visibleInlineImagePaths(selected, ranges)]).toEqual([
+    "file name.png",
+  ]);
+  const removed = state.update({
+    changes: { from: 0, to: raw.indexOf("[link]") },
+  }).state;
+  expect(visibleInlineImagePaths(removed, [{ from: 0, to: 100 }]).size).toBe(0);
+});
 
 test("direct StateField supplies multiline inline replacement, selection reveals raw without editing", () => {
   const raw = "before\n\n![a\nb](a.png)\n\nafter",

@@ -19,17 +19,21 @@ const success = (request: LocalImageRequest, width = 1, height = 1) => ({
 });
 const noop = () => undefined;
 
-function competingViews(width = 3000) {
+function competingViews(width = 3000, visible?: () => ReadonlySet<string>) {
   const timers: (() => void)[] = [];
   const shared = createSharedEditingImageBudget(undefined, (run) => {
     timers.push(run);
     return noop;
   });
   const reads: string[] = [];
-  const a = shared.attach("one", (r) => {
-    reads.push(r.reference);
-    return Promise.resolve(success(r, width, 1024));
-  });
+  const a = shared.attach(
+    "one",
+    (r) => {
+      reads.push(r.reference);
+      return Promise.resolve(success(r, width, 1024));
+    },
+    visible
+  );
   const b = shared.attach("two", (r) =>
     Promise.resolve(success(r, 1024, 1024))
   );
@@ -37,6 +41,73 @@ function competingViews(width = 3000) {
   const other = b.acquire("a.png", noop)!;
   return { a, b, shared, timers, reads, first, other };
 }
+
+test("continuous edits renew only the matching image, once per interval", async () => {
+  let probes = 0;
+  const { a, b, first, shared, timers, reads, other } = competingViews(
+    3000,
+    () => {
+      probes++;
+      return new Set(["a.png"]);
+    }
+  );
+  await flush();
+  a.beginEdit();
+  first.release();
+  await flush();
+  for (let i = 0; i < 3; i++) {
+    for (let j = 0; j < 40; j++) a.beginEdit();
+    expect(probes).toBe(i);
+    expect(timers).toHaveLength(i + 1);
+    timers[i]();
+    timers[i]();
+    await flush();
+    expect(probes).toBe(i + 1);
+    expect(shared.reservedBytes()).toBe(3000 * 1024 * 8 + 8);
+    expect(other.getSnapshot().status).toBe("budget");
+  }
+  expect(reads).toEqual(["a.png"]);
+  const result = a.acquire("%61.png", noop)!;
+  await flush();
+  expect(result.getSnapshot().status).toBe("ready");
+  expect(reads).toEqual(["a.png", "%61.png"]);
+  expect(shared.reservedBytes()).toBe(0);
+  a.dispose();
+  b.dispose();
+});
+
+test("stopping, removing or revoking during continued edits releases space", async () => {
+  for (const end of ["stop", "remove", "invalidate", "dispose"] as const) {
+    const visible = new Set(["a.png"]);
+    const { a, b, shared, first, timers, other } = competingViews(
+      3000,
+      () => visible
+    );
+    await flush();
+    a.beginEdit();
+    first.release();
+    await flush();
+    a.beginEdit();
+    timers[0]();
+    expect(timers).toHaveLength(2);
+    if (end === "remove") {
+      visible.delete("a.png");
+      visible.add("other.png");
+      a.beginEdit();
+    } else if (end !== "stop") {
+      a.beginEdit();
+      a[end]();
+      expect(shared.reservedBytes()).toBe(0);
+    }
+    timers[1]();
+    await flush();
+    expect(shared.reservedBytes()).toBe(0);
+    expect(other.getSnapshot().status).toBe("ready");
+    expect(timers).toHaveLength(2);
+    a.dispose();
+    b.dispose();
+  }
+});
 
 test("edits reserve only bytes and re-read the current spelling before redisplay", async () => {
   const { a, b, shared, timers, reads, first, other } = competingViews();

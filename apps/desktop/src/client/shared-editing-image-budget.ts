@@ -30,7 +30,11 @@ export function createSharedEditingImageBudget(
     scheduleRetry
   );
 
-  function attach(handle: string, read: ImageTransport) {
+  function attach(
+    handle: string,
+    read: ImageTransport,
+    visibleDuringTyping?: () => ReadonlySet<string> | undefined
+  ) {
     let closed = false,
       invalidating = false;
     let keys = new Map<string, { id: string; uses: number }>();
@@ -38,7 +42,7 @@ export function createSharedEditingImageBudget(
     const releasing = new Set<string>();
     let editing = false;
     const held = new Map<string, string>();
-    let expiry: { cancel: () => void } | undefined;
+    let expiry: { cancel: () => void; edited: boolean } | undefined;
     function stopExpiry() {
       expiry?.cancel();
       expiry = undefined;
@@ -47,6 +51,30 @@ export function createSharedEditingImageBudget(
       stopExpiry();
       for (const id of held.values()) pool.cancelReservation(id);
       held.clear();
+    }
+    function armExpiry() {
+      if (expiry) return;
+      const ticket = {
+        edited: false,
+        cancel: scheduleExpiry(() => {
+          if (expiry !== ticket) return;
+          expiry = undefined;
+          // Check once per interval, never parse or reschedule per keystroke.
+          // A revision that stops changing cannot keep an unused reservation.
+          let visible: ReadonlySet<string> | undefined;
+          try {
+            if (ticket.edited) visible = visibleDuringTyping?.();
+          } finally {
+            for (const [path, id] of held) {
+              if (visible?.has(path)) continue;
+              pool.cancelReservation(id);
+              held.delete(path);
+            }
+            if (held.size) armExpiry();
+          }
+        }),
+      };
+      expiry = ticket;
     }
     function invalidate() {
       if (invalidating) return;
@@ -69,7 +97,9 @@ export function createSharedEditingImageBudget(
     }
     return {
       beginEdit() {
-        if (closed || invalidating || editing || !leases.size) return;
+        if (closed || invalidating) return;
+        if (expiry) expiry.edited = true;
+        if (editing || !leases.size) return;
         // CodeMirror removes the old widgets synchronously after plugin update.
         // Selection changes, scroll and other later releases are not edits.
         editing = true;
@@ -118,15 +148,7 @@ export function createSharedEditingImageBudget(
               inner.release(() => {
                 if (!editing || generation !== keys) return false;
                 held.set(path, key.id);
-                // Bound the whole burst, including edits that remove the image.
-                if (!expiry) {
-                  const ticket = {
-                    cancel: scheduleExpiry(() => {
-                      if (expiry === ticket) expire();
-                    }),
-                  };
-                  expiry = ticket;
-                }
+                armExpiry();
                 return true;
               });
             } finally {

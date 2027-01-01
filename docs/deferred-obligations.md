@@ -1,5 +1,9 @@
 # 迁出能力承接登记
 
+## F-048g 独立阅读窗 JavaScript 围栏高亮（2027-01-01）
+
+OBL-014、OBL-022 保持实现中。alpha.436 在独立阅读窗复用本地语法模块，按视口和折叠状态控制工作，已代验。其他语言、长代码、多模块调度和配额仍开放。见 [F-048g](iterations/F-048g-reader-javascript-fences.md)。
+
 ## F-048f 普通主窗 JavaScript 围栏高亮（2027-01-01）
 
 OBL-014、OBL-022 仍由 F-024 等原承接项跟踪。alpha.435 普通主窗接入本地按需语法，保留逐行密度保护，已代验。阅读消费者、多模块调度及配额仍开放。见 [F-048f 迭代](iterations/F-048f-editing-javascript-fences.md)。

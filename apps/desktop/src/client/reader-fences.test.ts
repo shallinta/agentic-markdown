@@ -1,0 +1,250 @@
+import { expect, test } from "bun:test";
+
+import { parser } from "@lezer/javascript";
+
+import { parseReadingMarkdown } from "./canonical-parser";
+import { encodeFenceSpans } from "./fence-spans";
+import type { FenceWorker } from "./fence-worker-client";
+import { bindReaderFences, readerFenceText } from "./reader-fences";
+import { retainReadingCode } from "./reading-code-ownership";
+import { createReadingHeadingFolds } from "./reading-heading-folds";
+import { createReadingSearchRegistry } from "./reading-search-registry";
+
+const fence = (value: string) => "~~~js\n" + value + "\n~~~";
+test("canonical root fences preserve BOM, emoji, line endings and require exact raw aliases and closure", () => {
+  for (const eol of ["\n", "\r\n", "\r"]) {
+    const value = "const n = 1; // 中文🙂" + eol + "42";
+    const source =
+      "\uFEFF~~~~  JaVaScRiPt\t说明" + eol + value + eol + "  ~~~~~ ";
+    expect(
+      readerFenceText(parseReadingMarkdown(source).children[0], source)
+    ).toBe(value);
+  }
+  for (const source of [
+    "~~~j&#115;\n1\n~~~",
+    "~~~javascriptX\n1\n~~~",
+    "~~~js\n1",
+    "~~~~js\n1\n~~~",
+    " ~~~js\n1\n~~~",
+    "> ~~~js\n> 1\n> ~~~",
+    fence("1".repeat(2049)),
+    fence(""),
+  ]) {
+    expect(
+      readerFenceText(parseReadingMarkdown(source).children[0], source)
+    ).toBeUndefined();
+  }
+});
+
+function harness(values: string[], failFirst = false) {
+  const source = values.map(fence).join("\n\n");
+  const tree = parseReadingMarkdown(source);
+  const registry = createReadingSearchRegistry();
+  const folds = createReadingHeadingFolds(
+    { blocks: [], sections: [] },
+    registry
+  );
+  const highlights = new Map<
+    string,
+    { priority: number; ranges: { value: string }[] }
+  >();
+  let intersect!: (
+    events: { target: object; isIntersecting: boolean }[]
+  ) => void;
+  let toggle!: () => void;
+  let loads = 0,
+    terminated = 0,
+    disconnected = false,
+    current = true;
+  const pending: (() => void)[] = [];
+  const requests: string[][] = [];
+  const targets: object[] = [];
+  const win = {
+    CSS: { highlights },
+    Highlight: class {
+      ranges: unknown[];
+      constructor(...ranges: unknown[]) {
+        this.ranges = ranges;
+      }
+    },
+    IntersectionObserver: class {
+      constructor(callback: typeof intersect) {
+        intersect = callback;
+      }
+      observe(target: object) {
+        targets.push(target);
+      }
+      disconnect() {
+        disconnected = true;
+      }
+    },
+    addEventListener() {
+      return;
+    },
+    removeEventListener() {
+      return;
+    },
+  };
+  const doc = {
+    defaultView: win,
+    createRange() {
+      let start = 0;
+      return {
+        value: "",
+        setStart(_: Text, at: number) {
+          start = at;
+        },
+        setEnd(text: Text, at: number) {
+          this.value = text.data.slice(start, at);
+        },
+      };
+    },
+  };
+  const article = { ownerDocument: doc, children: [] as object[] };
+  const samples = values.map((data, id) => {
+    const text = { nodeType: 3, data };
+    const block = {
+      parentElement: article,
+      firstElementChild: { querySelector: () => pre },
+      hidden: false,
+    };
+    const owner = { parentElement: block };
+    const pre = {
+      hidden: false,
+      parentElement: owner,
+      firstElementChild: {
+        localName: "code",
+        childNodes: [text],
+        firstChild: text,
+      },
+    };
+    article.children.push(block);
+    registry.mount(block as unknown as HTMLElement, { kind: "block", id });
+    retainReadingCode(owner as unknown as Element);
+    const release = folds.registerCodeBody(id, pre as unknown as HTMLElement);
+    return { pre, text, block, release };
+  });
+  const dispose = bindReaderFences(
+    article as unknown as HTMLElement,
+    source,
+    tree,
+    registry,
+    {
+      subscribe(listener) {
+        toggle = listener;
+        return () => undefined;
+      },
+    },
+    () => current,
+    () => {
+      loads++;
+      if (failFirst && loads === 1) return Promise.reject(new Error("missing"));
+      return Promise.resolve(() => {
+        const worker: FenceWorker = {
+          onmessage: null,
+          onerror: null,
+          onmessageerror: null,
+          terminate() {
+            terminated++;
+          },
+          postMessage({ id, texts }) {
+            requests.push(texts);
+            const send = worker.onmessage!;
+            pending.push(() =>
+              send(
+                new MessageEvent("message", {
+                  data: { id, ms: 1, rows: encodeFenceSpans(texts, parser) },
+                })
+              )
+            );
+          },
+        };
+        return worker;
+      });
+    }
+  )!;
+  return {
+    samples,
+    highlights,
+    pending,
+    requests,
+    dispose,
+    toggle,
+    state: () => ({ loads, terminated, disconnected }),
+    invalidate() {
+      current = false;
+    },
+    see(isIntersecting = true) {
+      intersect(
+        targets.map((target) => ({ target, isIntersecting })).reverse()
+      );
+    },
+  };
+}
+
+test("reader leaves text and search unchanged, ignores dense lines and releases its own ranges", async () => {
+  const text =
+    "const n = 42; // 中文🙂\r\n" + "1+".repeat(129) + "\r\nlet s = 'ok';";
+  const h = harness([text]);
+  expect(h.state().loads).toBe(0);
+  h.see();
+  await Promise.resolve();
+  h.pending.shift()!();
+  expect(
+    h.highlights.get("agentic-code-value")!.ranges.map((r) => r.value)
+  ).toEqual(["42"]);
+  expect(h.highlights.get("agentic-code-keyword")!.priority).toBeLessThan(0);
+  expect(h.highlights.get("agentic-code-string")!.ranges[0].value).toBe("'ok'");
+  expect(h.samples[0].text.data).toBe(text);
+  const other = { priority: 1, ranges: [] };
+  h.highlights.set("agentic-reader-find", other);
+  h.highlights.set("agentic-code-name", other);
+  h.samples[0].block.hidden = true;
+  h.toggle();
+  expect([...h.highlights.keys()].sort()).toEqual([
+    "agentic-code-name",
+    "agentic-reader-find",
+  ]);
+  h.dispose();
+  expect(h.state()).toEqual({ loads: 1, terminated: 1, disconnected: true });
+});
+
+test("visible work follows document order and budgets, fold and page teardown reject old replies", async () => {
+  const values = ["1", "2", "3", "4", "5"];
+  const h = harness(values);
+  h.see();
+  await Promise.resolve();
+  h.samples[0].pre.hidden = true;
+  h.toggle();
+  await Promise.resolve();
+  expect(h.requests).toEqual([values.slice(0, 4), values.slice(1)]);
+  h.pending.shift()!();
+  expect(h.highlights.size).toBe(0);
+  h.dispose();
+  h.pending.shift()!();
+  expect(h.highlights.size).toBe(0);
+  const large = harness(["1".repeat(2048), "2".repeat(2048), "3"]);
+  large.see();
+  await Promise.resolve();
+  expect(large.requests[0]).toHaveLength(2);
+  large.dispose();
+});
+
+test("import failure retries on fresh visibility and validates snapshot, owner and text on delivery", async () => {
+  for (const reason of ["text", "owner", "snapshot"]) {
+    const h = harness(["42"], true);
+    h.see();
+    await Promise.resolve();
+    expect(h.requests).toHaveLength(0);
+    h.see(false);
+    h.see();
+    await Promise.resolve();
+    expect(h.state().loads).toBe(2);
+    if (reason === "text") h.samples[0].text.data = "43";
+    if (reason === "owner") h.samples[0].release();
+    if (reason === "snapshot") h.invalidate();
+    h.pending.shift()!();
+    expect(h.highlights.size).toBe(0);
+    h.dispose();
+  }
+});

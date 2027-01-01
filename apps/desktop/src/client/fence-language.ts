@@ -1,0 +1,28 @@
+// Shared by both windows, without pulling CodeMirror into the reader.
+export const javascriptFence = {
+  name: "JavaScript",
+  alias: ["js"],
+  async worker() {
+    const { default: LocalWorker } =
+      await import("./fence-parser.worker?worker&inline");
+    return () => new LocalWorker();
+  },
+};
+const languages = { javascript: javascriptFence };
+type LanguageId = keyof typeof languages;
+const aliases = new Map<string, LanguageId>();
+for (const id of Object.keys(languages) as LanguageId[]) {
+  const entry = languages[id];
+  for (const name of [entry.name, ...entry.alias])
+    aliases.set(name.toLowerCase(), id);
+}
+
+// Include the separator or one extra character to reject longer names.
+export const FENCE_INFO_PREFIX =
+  Math.max(...Array.from(aliases.keys(), (name) => name.length)) + 1;
+export function fenceLanguageId(info: string) {
+  const prefix = info.slice(0, FENCE_INFO_PREFIX);
+  const separator = prefix.search(/[ \t]/);
+  const word = separator < 0 ? prefix : prefix.slice(0, separator);
+  return aliases.get(word.toLowerCase());
+}

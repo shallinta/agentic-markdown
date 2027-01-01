@@ -3,6 +3,7 @@ import { createRoot, type Root } from "react-dom/client";
 
 import { createCurrentCanonical } from "../client/current-canonical";
 import ReaderWorker from "../client/current-canonical.worker?worker&inline";
+import { bindReaderFences } from "../client/reader-fences";
 import { readerImageCandidates } from "../client/reader-image-candidate";
 import { createReaderImageReceiver, type ReaderImageReceiver } from "../client/reader-image-receiver";
 import { createReadingHeadingFolds, type ReadingHeadingFolds } from "../client/reading-heading-folds";
@@ -74,7 +75,7 @@ function checkBridge(name: string, handlerName: string) {
   }
 }
 
-function Reader({ content, label, experimental, retainVerifiedArticle, searchRegistry, current, folds }: {
+function Reader({ content, label, experimental, retainVerifiedArticle, searchRegistry, current, folds, bindFences }: {
   content: ReactNode;
   label: string;
   experimental: boolean;
@@ -82,6 +83,7 @@ function Reader({ content, label, experimental, retainVerifiedArticle, searchReg
   searchRegistry?: ReadingSearchRegistry;
   current?: () => boolean;
   folds?: ReadingHeadingFolds;
+  bindFences?: (article: HTMLElement) => (() => void) | undefined;
 }) {
   const [auditResult, setAuditResult] = useState<{ safe: boolean; details: string }>();
   const [theme, setTheme] = useState<ReadingThemeId>("paper");
@@ -120,6 +122,9 @@ function Reader({ content, label, experimental, retainVerifiedArticle, searchReg
     });
   }, [folds, retainVerifiedArticle]);
   const safe = auditResult?.safe;
+  useLayoutEffect(() => {
+    if (article.current && safe && !experimental) return bindFences?.(article.current);
+  }, [bindFences, experimental, safe]);
   useLayoutEffect(() => {
     const element = article.current;
     if (!element || experimental || !safe || !current) return;
@@ -251,6 +256,9 @@ function renderReadingContent(root: Root, source: typeof fixture, label: string,
         retainVerifiedArticle={retainVerifiedArticle}
         searchRegistry={searchRegistry}
         current={current}
+        bindFences={current && searchRegistry && folds && headingProjection?.blocks.some(block => block.codeFoldable)
+          ? element => bindReaderFences(element, source.text, result.tree, searchRegistry, folds, current)
+          : undefined}
         folds={headingProjection?.sections.length || headingProjection?.blocks.some((block) => block.codeFoldable) ? folds : undefined}
       />
     );

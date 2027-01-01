@@ -71,6 +71,26 @@
   opacity: 0.5;
 }
 
+[data-reading-theme="paper"] {
+  --fence-keyword: #8540a0;
+  --fence-value: #ac3a12;
+  --fence-string: #096849;
+  --fence-name: #125ca8;
+  --fence-comment: #535e6b;
+}
+[data-reading-theme="ink"] {
+  --fence-keyword: #dbabff;
+  --fence-value: #ffb388;
+  --fence-string: #89d9ad;
+  --fence-name: #89c5ff;
+  --fence-comment: #b3c1d2;
+}
+::highlight(agentic-code-keyword) { color: var(--fence-keyword); }
+::highlight(agentic-code-value) { color: var(--fence-value); }
+::highlight(agentic-code-string) { color: var(--fence-string); }
+::highlight(agentic-code-name) { color: var(--fence-name); }
+::highlight(agentic-code-comment) { color: var(--fence-comment); }
+
 ::highlight(agentic-reader-find) {
   background-color: var(--reading-search-match);
   color: var(--reading-search-text);

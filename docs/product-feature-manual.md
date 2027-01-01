@@ -54,6 +54,8 @@
 
 [解析就绪后复查](iterations/F-039ak-parser-publication-check.md)（alpha.415，沿用 `grace` 实验开关）。切换标签后，如果新文档还没解析完，最多暂留刚离开的一篇。看到「解析就绪」表示已用最新语法树重新核算，能否保留还取决于预算。如果一直没就绪，会在约 800 毫秒后按「延后」复查并释放。输入不延长等待，受保护的操作结束后补查。默认启动仍在切走时暂停解析。
 
+[图片与解析共用预算](iterations/F-039al-shared-image-parser-budget.md)（alpha.417，仅分栏实验）。设置 `AGENTIC_MARKDOWN_PERF_LAB=1`、`AGENTIC_MARKDOWN_REGION_DOCUMENT_LAB=1` 和 `AGENTIC_MARKDOWN_PERF_PARSER_WORK=1`。点击「采样缓存」可比较大图进入视口前后的「后台独占」。空间不足时，后台标签的语法树和索引可以释放，正文、草稿与撤销记录保留。两篇都可见时优先保留，合计估算允许超过 24 MiB。读数不代表实际内存用量。普通窗口未启用此策略。
+
 [多标签回归](iterations/F-039s-multitab-tree-budget.md)（alpha.400）。实测打开五篇文档后，切回首篇可以撤销临时编辑。正常退出并重启，重新授权原目录后，五篇已保存文档按原顺序恢复，仍选中退出前的标签。此轮未更改缓存策略。
 
 [分栏与后台文档计量](iterations/F-039r-tree-ownership-by-visibility.md)（alpha.400）。内部诊断能区分活动文档、其余可见文档和后台文档占用的语法树，用户无需设置。普通窗口切换标签、分栏实验窗口来回移动文档后，都能保留草稿和撤销历史。本轮未启用新的缓存淘汰策略。

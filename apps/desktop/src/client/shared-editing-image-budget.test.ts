@@ -1,6 +1,9 @@
 import { expect, test } from "bun:test";
 
-import type { LocalImageRequest } from "../shared/local-images";
+import {
+  MAX_IMAGE_CACHE_BYTES,
+  type LocalImageRequest,
+} from "../shared/local-images";
 
 import { createSharedEditingImageBudget } from "./shared-editing-image-budget";
 
@@ -18,6 +21,37 @@ const success = (request: LocalImageRequest, width = 1, height = 1) => ({
   identity: "a".repeat(64),
 });
 const noop = () => undefined;
+
+test("growth coalesces displays, reads live costs and honors unsubscribe", async () => {
+  const pool = createSharedEditingImageBudget();
+  const scope = pool.attach("one", (r) => Promise.resolve(success(r, 4, 2)));
+  const samples: number[] = [];
+  const stop = pool.onGrowth(() => {
+    samples.push(MAX_IMAGE_CACHE_BYTES - pool.remainingLiveBytes());
+  });
+  const a = scope.acquire("a.png", noop)!;
+  const b = scope.acquire("a.png", noop)!;
+  expect(pool.remainingLiveBytes()).toBe(MAX_IMAGE_CACHE_BYTES);
+  await flush();
+  expect(samples).toEqual([104]);
+  const c = scope.acquire("%61.png", noop)!;
+  scope.acquire("a.png", noop)!.release();
+  await flush();
+  expect(samples).toEqual([104, 136]);
+  scope.beginEdit();
+  for (const lease of [a, b, c]) lease.release();
+  expect(pool.reservedBytes()).toBe(136);
+  expect(pool.remainingLiveBytes()).toBe(MAX_IMAGE_CACHE_BYTES);
+  await flush();
+  scope.acquire("a.png", noop);
+  await flush();
+  expect(samples).toEqual([104, 136, 72]);
+  scope.acquire("a.png", noop);
+  stop();
+  await flush();
+  expect(samples).toEqual([104, 136, 72]);
+  scope.dispose();
+});
 
 function competingViews(width = 3000, visible?: () => ReadonlySet<string>) {
   const timers: (() => void)[] = [];

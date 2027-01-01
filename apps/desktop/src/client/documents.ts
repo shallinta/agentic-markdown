@@ -62,6 +62,7 @@ import { measureMarkdownTrees } from "./markdown-tree-inventory";
 import { hasPublishedParse, parserCostChanged, trimLabParsers, type ParserDecisions, type TrimTrigger } from "./parser-retention-lab";
 import { createRawEditorState, editorOffset, rawText, sourceSearchPresentation } from "./raw-buffer";
 import { incrementalSave } from "./save-channel";
+import type { createSharedEditingImageBudget } from "./shared-editing-image-budget";
 import { createSearchStore } from "./source-search-store";
 
 export interface DocumentTransport {
@@ -257,6 +258,7 @@ export function createDocumentController(
   options: {
     activeDocumentInputOnly?: boolean;
     parserRetentionLabBytes?: number;
+    imageBudgetLab?: Pick<ReturnType<typeof createSharedEditingImageBudget>, "remainingLiveBytes" | "onGrowth">;
     parserDecisions?: ParserDecisions;
     parserGraceLab?: boolean;
   } = {}
@@ -267,6 +269,7 @@ export function createDocumentController(
   // background write contract without registering any visible split views.
   const retainInLab = Number.isSafeInteger(labBytes) &&
     labBytes > 0 && labBytes <= MARKDOWN_DERIVED_TOTAL_BUDGET;
+  const images = retainInLab && activeDocumentInputOnly ? options.imageBudgetLab : undefined;
   let state: DocumentViewState = {
     entries: [],
     tabs: [],
@@ -965,6 +968,11 @@ export function createDocumentController(
   let recentTabIds: string[] = [];
   const parserEstimates = retainInLab ? new WeakMap<object, number>() : undefined;
   let hasRetainedParser = false;
+  let stopImageChecks: (() => void) | undefined;
+  function checkImagePressure() {
+    if (hasRetainedParser && images && images.remainingLiveBytes() < labBytes)
+      trimRetainedParsers();
+  }
   let trimPending = false;
   let gracePending = false;
   let publicationBlocked = false;
@@ -1024,11 +1032,18 @@ export function createDocumentController(
     hasRetainedParser = trimLabParsers(
       editors, recentTabIds,
       (id, editor) => state.snapshot?.documentId === id || hasVisibleView(id, editor),
-      labBytes, id => setViewResources(id, "pause"), parserEstimates,
+      images ? Math.min(labBytes, images.remainingLiveBytes()) : labBytes,
+      id => setViewResources(id, "pause"), parserEstimates,
       options.parserDecisions?.begin(trigger),
       options.parserGraceLab && !activeDocumentInputOnly && departing && trigger === "active"
         ? { departing, schedule: scheduleGraceCheck } : undefined
     );
+    if (images && hasRetainedParser)
+      stopImageChecks ??= images.onGrowth(checkImagePressure);
+    else if (stopImageChecks) {
+      stopImageChecks();
+      stopImageChecks = undefined;
+    }
   }
   let recentTabSwitch: { order: readonly string[]; index: number; generation: number } | undefined;
   const getRecentTabCandidate = () => recentTabSwitch?.order[recentTabSwitch.index] ?? null;
@@ -1102,7 +1117,7 @@ export function createDocumentController(
       trimRetainedParsers(previousId !== nextId ? "active" : "tabs", previousId);
     else if (publicationBlocked) checkPublishedParser();
     else if (trimPending && trimTimer === undefined && canTrimParsers()) {
-      if (gracePending) trimRetainedParsers("idle");
+      if (gracePending || (images && images.remainingLiveBytes() < labBytes)) trimRetainedParsers("idle");
       else scheduleParserTrim();
     }
     if (previousTabs !== next.tabs) prunePinnedTabs(next.tabs);
@@ -2877,6 +2892,7 @@ export function createDocumentController(
         revealPending = null;
       }
       metadataDisposed = true;
+      stopImageChecks?.();
       cancelParserTrim();
       viewportResets.clear();
       viewportCaptures.clear();

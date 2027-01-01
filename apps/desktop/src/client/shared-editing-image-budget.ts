@@ -174,6 +174,8 @@ export function createSharedEditingImageBudget(
   }
   return {
     attach,
+    remainingLiveBytes: pool.remainingLiveBytes,
+    onGrowth: pool.onGrowth,
     reservedBytes: pool.reservedBytes,
     diagnostics: () => ({ ...pool.diagnostics(), routes: routes.size }),
   };

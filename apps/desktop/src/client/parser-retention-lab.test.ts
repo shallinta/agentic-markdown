@@ -9,6 +9,7 @@ import {
 } from "@codemirror/language";
 import type { EditorState } from "@codemirror/state";
 
+import { MAX_IMAGE_CACHE_BYTES } from "../shared/local-images";
 import { analyzeTextFidelity } from "../shared/text-fidelity";
 
 import {
@@ -38,6 +39,7 @@ import {
   trimLabParsers,
 } from "./parser-retention-lab";
 import { createRawEditorState, rawText } from "./raw-buffer";
+import { createSharedEditingImageBudget } from "./shared-editing-image-budget";
 
 const body = "# 标题\n\n中文 **粗体**\n\n# 末尾\n\n结束";
 function setup(
@@ -47,7 +49,8 @@ function setup(
   parserDecisions?: ReturnType<typeof createParserDecisions>,
   parserGraceLab = false,
   second = body,
-  third = body
+  third = body,
+  imageBudgetLab?: ReturnType<typeof createSharedEditingImageBudget>
 ) {
   const docs = [first, second, third].map((text, i) => ({
     documentId: crypto.randomUUID(),
@@ -79,6 +82,7 @@ function setup(
     undefined,
     {
       activeDocumentInputOnly: guard,
+      imageBudgetLab,
       parserRetentionLabBytes: bytes,
       parserDecisions,
       parserGraceLab,
@@ -777,6 +781,108 @@ test("tree plus index fits exactly, one byte less pauses until needed", async ()
     } finally {
       c.dispose();
     }
+  }
+});
+
+function splitBudget() {
+  const pool = createSharedEditingImageBudget();
+  const controller = setup(
+    limit,
+    body,
+    true,
+    undefined,
+    false,
+    body,
+    body,
+    pool
+  );
+  // Four Base64 characters cost eight bytes. One decoded pixel and one
+  // display together cost eight more. Only image metadata is simulated.
+  const leaving = (bytes: number) =>
+    pool.attach("image", (request) =>
+      Promise.resolve({
+        protocolVersion: 1,
+        requestId: request.requestId,
+        ok: true,
+        mime: "image/png",
+        data: "AAAA",
+        width: (MAX_IMAGE_CACHE_BYTES - bytes - 8) / 8,
+        height: 1,
+        identity: "b".repeat(64),
+      })
+    );
+  return { ...controller, pool, leaving };
+}
+
+test("image growth charges active and recent parses first, without a tab switch", async () => {
+  const { a, b, d, c, state, pool, leaving } = splitBudget();
+  const bytes = cost(createRawEditorState(body));
+  const scope = leaving(bytes * 2);
+  try {
+    await c.select();
+    await c.select();
+    await c.select();
+    const active = state(d);
+    const recent = state(b);
+    const lease = scope.acquire("a.png", () => undefined)!;
+    expect(pool.remainingLiveBytes()).toBe(MAX_IMAGE_CACHE_BYTES);
+    expect(state(a).facet(language)).not.toBeNull();
+    await Bun.sleep(0);
+    expect(lease.getSnapshot().status).toBe("ready");
+    expect(pool.remainingLiveBytes()).toBe(bytes * 2);
+    expect(state(a).facet(language)).toBeNull();
+    expect(state(b)).toBe(recent);
+    expect(state(d)).toBe(active);
+    lease.release();
+    expect(pool.remainingLiveBytes()).toBe(MAX_IMAGE_CACHE_BYTES);
+    await Bun.sleep(0);
+    expect(state(a).facet(language)).toBeNull();
+    c.activateTab(a);
+    expect(state(a).facet(language)).not.toBeNull();
+  } finally {
+    scope.dispose();
+    c.dispose();
+  }
+});
+
+test("full image pool protects visible editors, waits for input and preserves undo", async () => {
+  const { a, b, d, c, state, pool, leaving } = splitBudget();
+  const scope = leaving(0);
+  try {
+    await c.select();
+    const change = state(a).update({
+      changes: { from: 0, insert: "草稿" },
+      userEvent: "input.type",
+    });
+    expect(c.updateEditor(a, change)).toBe(true);
+    await c.select();
+    const view = c.registerVisibleImageView(b)!;
+    await c.select();
+    const old = state(a);
+    const visible = state(b);
+    const active = state(d);
+    c.setEditorInputBlocked(true);
+    scope.acquire("a.png", () => undefined);
+    await Bun.sleep(0);
+    expect(pool.remainingLiveBytes()).toBe(0);
+    expect(state(a)).toBe(old);
+    expect(old.facet(language)).not.toBeNull();
+    c.setEditorInputBlocked(false);
+    expect(state(a).facet(language)).toBeNull();
+    expect(state(a).doc).toBe(old.doc);
+    expect(state(a).selection).toBe(old.selection);
+    expect(c.getEditor(a)!.revision).toBe(1);
+    expect(state(b)).toBe(visible);
+    expect(state(d)).toBe(active);
+    view.release();
+    expect(state(b).facet(language)).toBeNull();
+    c.activateTab(a);
+    expect(state(d).facet(language)).toBeNull();
+    expect(c.runHistory("undo")).toBe(true);
+    expect(state(a).field(rawText)).toBe(body);
+  } finally {
+    scope.dispose();
+    c.dispose();
   }
 });
 

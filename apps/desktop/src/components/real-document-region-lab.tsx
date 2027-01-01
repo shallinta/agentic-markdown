@@ -85,6 +85,7 @@ function RealDocumentRegionViews() {
   });
   const [controller] = useState(() => createDocumentController(createNativeDocumentTransport(), discardGuard.ask,
     undefined, undefined, { activeDocumentInputOnly: true,
+      imageBudgetLab: parserReuse ? sharedImageBudget : undefined,
       parserRetentionLabBytes: parserReuse ? MARKDOWN_DERIVED_TOTAL_BUDGET : 0 }));
   const [folders] = useState(() => createFolderWorkspace((request) => {
     if (!electrobun.rpc) return Promise.reject(new Error("RPC unavailable"));

@@ -48,6 +48,18 @@ export function createEditingImagePool(
   const reservations = new Map<string, number>();
   let reserved = 0;
   const used = () => retained + presentation + reserved;
+  // Reservations hold admission capacity, not live image data. Every fresh
+  // result is admitted with its first display. More displays can arrive later.
+  const growthListeners = new Set<() => void>();
+  let growthQueued = false;
+  function notifyGrowth() {
+    if (growthQueued || !growthListeners.size) return;
+    growthQueued = true;
+    queueMicrotask(() => {
+      growthQueued = false;
+      for (const listener of growthListeners) listener();
+    });
+  }
   function takeReservation(key: string) {
     const bytes = reservations.get(key);
     if (!bytes) return 0;
@@ -89,6 +101,7 @@ export function createEditingImagePool(
       if (used() + bytes <= MAX_IMAGE_CACHE_BYTES) {
         lease.bytes = bytes;
         presentation += bytes;
+        notifyGrowth();
         publish(lease, { status: "ready", result: entry.result });
       } else {
         displayBlocked.add(entry);
@@ -322,7 +335,13 @@ export function createEditingImagePool(
     dispose() {
       if (disposed) return;
       disposed = true;
+      growthListeners.clear();
       invalidate();
+    },
+    remainingLiveBytes: () => MAX_IMAGE_CACHE_BYTES - retained - presentation,
+    onGrowth: (listener: () => void) => {
+      if (!disposed) growthListeners.add(listener);
+      return () => growthListeners.delete(listener);
     },
     cancelReservation,
     hasReservation: (key: string) => reservations.has(key),

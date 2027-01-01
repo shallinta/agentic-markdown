@@ -8,6 +8,7 @@ import type { EditorState } from "@codemirror/state";
 import { needsBackgroundParsing } from "./background-parsing";
 import { editorFaultSession } from "./editor-fault";
 import { isSafeSource } from "./editor-mode-state";
+import { headingStructureState } from "./heading-structure";
 import { measureMarkdownTrees } from "./markdown-tree-inventory";
 
 // Controller experiment only. Limit synchronous accounting to short, complete
@@ -33,7 +34,18 @@ function cost(state: EditorState) {
   return sample.accountedBytes + sample.indexBytesByRole.background;
 }
 
-/** At transitions only. Never rebuild a paused editor to fill spare capacity. */
+// Compare identities only. A completed index can arrive after the tree, even
+// when there is no further input or change of tab.
+export function parserCostChanged(before: EditorState, after: EditorState) {
+  return (
+    before.doc !== after.doc ||
+    syntaxTree(before) !== syntaxTree(after) ||
+    before.field(headingStructureState, false) !==
+      after.field(headingStructureState, false)
+  );
+}
+
+/** Return whether a background parser was retained. Never rebuild to fill spare capacity. */
 export function trimLabParsers(
   editors: ReadonlyMap<string, { state: EditorState }>,
   recent: readonly string[],
@@ -47,13 +59,16 @@ export function trimLabParsers(
     if (protectedView(id, state)) remaining -= cost(state);
     else if (state.facet(language)) candidates.add(id);
   }
+  let retained = false;
   for (const id of recent) {
     if (!candidates.has(id) || remaining <= 0) continue;
     const bytes = cost(editors.get(id)!.state);
     if (bytes <= remaining) {
       remaining -= bytes;
       candidates.delete(id);
+      retained = true;
     }
   }
   for (const id of candidates) pause(id);
+  return retained;
 }

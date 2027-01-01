@@ -19,6 +19,7 @@ import {
 import { summarizeImages } from "./image-summary";
 import { MARKDOWN_DERIVED_TOTAL_BUDGET as limit } from "./markdown-cache-cost";
 import { measureMarkdownTrees } from "./markdown-tree-inventory";
+import { parserCostChanged } from "./parser-retention-lab";
 import { createRawEditorState, rawText } from "./raw-buffer";
 
 const body = "# 标题\n\n中文 **粗体**\n\n# 末尾\n\n结束";
@@ -156,6 +157,107 @@ test("three round trips reuse all six trees and indexes only in the isolated con
     } finally {
       c.dispose();
     }
+  }
+});
+
+test("delayed index trims only the over-budget background parse without another switch", async () => {
+  const s = createRawEditorState(body);
+  const exact = cost(s) + cost(s.update({ effects: index(s) }).state);
+  for (const budget of [exact, exact - 1]) {
+    const { a, b, c, state } = setup(budget);
+    try {
+      await c.select();
+      await c.select();
+      const old = state(a);
+      const active = state(b);
+      const indexed = active.update({ effects: index(active) });
+      expect(parserCostChanged(active, indexed.state)).toBe(true);
+      expect(c.updateEditor(b, indexed)).toBe(true);
+      expect(state(a)).toBe(old);
+      expect(cost(state(a)) + cost(state(b))).toBe(exact);
+      const selected = state(b).update({ selection: { anchor: 1 } });
+      expect(parserCostChanged(indexed.state, selected.state)).toBe(false);
+      expect(c.updateEditor(b, selected)).toBe(true);
+      await Bun.sleep(300);
+      expect(state(b)).toBe(selected.state);
+      expect(!!state(a).facet(language)).toBe(budget === exact);
+      expect(state(a).doc).toBe(old.doc);
+      expect(c.getEditor(a)!.revision).toBe(0);
+    } finally {
+      c.dispose();
+    }
+  }
+});
+
+test("delayed trimming waits through suspended trash protection and preserves its receipt", async () => {
+  const { a, b, c, state } = setup(cost(createRawEditorState(body)) * 2);
+  try {
+    await c.select();
+    await c.select();
+    c.updateEditor(b, state(b).update({ effects: index(state(b)) }));
+    const old = state(a);
+    const token = (await c.beginTrashProtection())!;
+    expect(token).toBeTruthy();
+    c.suspendTrashProtection(token);
+    await Bun.sleep(300);
+    expect(state(a)).toBe(old);
+    const visible = c.registerVisibleImageView(b)!;
+    expect(state(a)).toBe(old);
+    visible.release();
+    expect(state(a)).toBe(old);
+    expect(c.resumeTrashProtection(token)).toBe(true);
+    c.releaseTrashProtection(token);
+    await Bun.sleep(300);
+    expect(state(a).facet(language)).toBeNull();
+    expect(state(b).field(headingStructureState)).not.toBeNull();
+  } finally {
+    c.dispose();
+  }
+});
+
+test("idle trim uses current visible owners and leaves undo intact after a burst", async () => {
+  const { a, b, d, c, state } = setup(cost(createRawEditorState(body)) * 3);
+  try {
+    await c.select();
+    await c.select();
+    const visible = c.registerVisibleImageView(b)!;
+    await c.select();
+    const old = state(a);
+    const protectedTree = syntaxTree(state(b));
+    for (let i = 0; i < 3; i++) {
+      const edit = state(d).update({
+        changes: { from: state(d).doc.length, insert: "\n\n# 标题" },
+        userEvent: "input.type",
+      });
+      expect(c.updateEditor(d, edit)).toBe(true);
+      expect(state(a)).toBe(old);
+    }
+    await Bun.sleep(300);
+    expect(state(a).facet(language)).toBeNull();
+    expect(syntaxTree(state(b))).toBe(protectedTree);
+    expect(c.getEditor(d)!.revision).toBe(3);
+    expect(c.runHistory("undo")).toBe(true);
+    expect(state(d).field(rawText)).toBe(body);
+    visible.release();
+  } finally {
+    c.dispose();
+  }
+});
+
+test("a switch takes over a pending check and protects the new active parser", async () => {
+  const { a, b, c, state } = setup(cost(createRawEditorState(body)) * 2);
+  try {
+    await c.select();
+    await c.select();
+    c.updateEditor(b, state(b).update({ effects: index(state(b)) }));
+    const tree = syntaxTree(state(a));
+    c.activateTab(a);
+    expect(state(b).facet(language)).toBeNull();
+    await Bun.sleep(300);
+    expect(syntaxTree(state(a))).toBe(tree);
+    expect(state(b).facet(language)).toBeNull();
+  } finally {
+    c.dispose();
   }
 });
 

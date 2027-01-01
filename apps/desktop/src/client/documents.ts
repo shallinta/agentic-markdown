@@ -59,7 +59,7 @@ import {
 import type { HeadingAction } from "./heading-folding";
 import { MARKDOWN_DERIVED_TOTAL_BUDGET } from "./markdown-cache-cost";
 import { measureMarkdownTrees } from "./markdown-tree-inventory";
-import { trimLabParsers } from "./parser-retention-lab";
+import { parserCostChanged, trimLabParsers } from "./parser-retention-lab";
 import { createRawEditorState, editorOffset, rawText, sourceSearchPresentation } from "./raw-buffer";
 import { incrementalSave } from "./save-channel";
 import { createSearchStore } from "./source-search-store";
@@ -956,8 +956,31 @@ export function createDocumentController(
   const listeners = new Set<() => void>();
   const recentTabListeners = new Set<() => void>();
   let recentTabIds: string[] = [];
+  let hasRetainedParser = false;
+  let trimPending = false;
+  let trimTimer: ReturnType<typeof setTimeout> | undefined;
+  function cancelParserTrim() {
+    clearTimeout(trimTimer);
+    trimTimer = undefined;
+    trimPending = false;
+  }
+  function canTrimParsers() {
+    return !metadataDisposed && !state.busy && !state.frozen && !trashGate && !editorInputBlocked;
+  }
+  function scheduleParserTrim() {
+    clearTimeout(trimTimer);
+    trimPending = true;
+    trimTimer = setTimeout(trimRetainedParsers, 200);
+  }
   function trimRetainedParsers() {
-    trimLabParsers(
+    cancelParserTrim();
+    // Even a synchronous trim from view registration could invalidate an
+    // exact-state receipt. Resume after the protected operation publishes.
+    if (!canTrimParsers()) {
+      trimPending = !metadataDisposed;
+      return;
+    }
+    hasRetainedParser = trimLabParsers(
       editors, recentTabIds,
       (id, editor) => state.snapshot?.documentId === id || hasVisibleView(id, editor),
       labBytes, id => setViewResources(id, "pause")
@@ -1033,6 +1056,8 @@ export function createDocumentController(
     syncRecentTabOrder(previousTabs, previousId);
     if (retainInLab && (previousId !== nextId || previousTabs !== next.tabs))
       trimRetainedParsers();
+    else if (trimPending && trimTimer === undefined && canTrimParsers())
+      scheduleParserTrim();
     if (previousTabs !== next.tabs) prunePinnedTabs(next.tabs);
     notifyClose?.();
     if (previousTabs !== next.tabs && state.tabs === next.tabs) observation.sync(next.tabs);
@@ -2034,8 +2059,8 @@ export function createDocumentController(
       for (const id of contentSearchTargets.keys()) if (!editors.has(id)) contentSearchTargets.delete(id);
       prunePinnedTabs(state.tabs);
       syncRecentTabOrder(previous.tabs, previous.snapshot?.documentId);
-      if (retainInLab) trimRetainedParsers();
       if (trashGate?.token === prepared.trashToken) trashGate = null;
+      if (retainInLab) trimRetainedParsers();
     },
     canBeginFolderRemoval: () => !metadataDisposed && !removal && !state.folderRemovalPending && !state.busy && !state.frozen && canLeaveEditor(),
     beginFolderRemoval: async () => {
@@ -2805,6 +2830,7 @@ export function createDocumentController(
         revealPending = null;
       }
       metadataDisposed = true;
+      cancelParserTrim();
       viewportResets.clear();
       viewportCaptures.clear();
     scrollCaptures.clear();
@@ -3064,6 +3090,8 @@ export function createDocumentController(
         state: transaction.state,
         revision: editor.revision + (rawChanged ? 1 : 0),
       });
+      if (hasRetainedParser && !metadataDisposed && parserCostChanged(editor.state, transaction.state))
+        scheduleParserTrim();
       if (dispatchAttempt?.documentId === documentId && dispatchAttempt.transaction === transaction)
         dispatchAttempt.applied = true;
       if (!isSafeSource(editor.state) && isSafeSource(transaction.state))

@@ -108,7 +108,7 @@ export function createSharedEditingImageBudget(
         });
       },
       expire,
-      acquire(reference: string, notify: () => void) {
+      acquire(this: void, reference: string, notify: () => void) {
         if (closed || invalidating) return null;
         const generation = keys;
         const path = localImageReference(reference);
@@ -165,7 +165,7 @@ export function createSharedEditingImageBudget(
         return lease;
       },
       invalidate,
-      dispose() {
+      dispose(this: void) {
         if (closed) return;
         closed = true;
         invalidate();
@@ -174,6 +174,12 @@ export function createSharedEditingImageBudget(
   }
   return {
     attach,
+    // A tab leaving the only visible editor never needs a typing reservation.
+    // Keep the transport slot in the workspace, but drop all per-view demand.
+    attachMain(handle: string, read: ImageTransport) {
+      const { acquire, invalidate, dispose } = attach(handle, read);
+      return { acquire, invalidate, dispose, diagnostics: pool.diagnostics };
+    },
     remainingLiveBytes: pool.remainingLiveBytes,
     onGrowth: pool.onGrowth,
     reservedBytes: pool.reservedBytes,

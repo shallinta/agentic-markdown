@@ -103,6 +103,7 @@ export function MemoryEditor({
   autoFocusOnMount = true,
   preserveViewportOnSync = false,
   sharedImageBudget,
+  mainImageBudget,
   mainImageSample,
   parserReuse,
   switchTiming,
@@ -119,6 +120,7 @@ export function MemoryEditor({
   autoFocusOnMount?: boolean;
   preserveViewportOnSync?: boolean;
   sharedImageBudget?: ReturnType<typeof createSharedEditingImageBudget>;
+  mainImageBudget?: ReturnType<typeof createSharedEditingImageBudget>;
   mainImageSample?: MainImageSample;
   parserReuse?: ParserReuseSample;
   switchTiming?: TabSwitchTiming;
@@ -374,11 +376,12 @@ export function MemoryEditor({
       ) return;
       return view.plugin(editingImagePlugin)?.imageDiagnostics();
     });
+    const stopImageGrowth = imageSample?.notifyGrowth && mainImageBudget?.onGrowth(imageSample.notifyGrowth);
     const removeImages = registerEditingImages(
       view,
       {
         sharedBudget: sharedImageBudget,
-        imageGrowth: imageSample?.notifyGrowth,
+        mainBudget: mainImageBudget,
         current: () => {
           const snapshot = controller.getSnapshot(),
             current = controller.getEditor(documentId);
@@ -958,6 +961,7 @@ export function MemoryEditor({
       releaseQuickFocus();
       removeEmojiCompletion();
       removeCallout();
+      stopImageGrowth?.();
       imageSample?.release();
       removeImages();
       toast.dismiss(imageToast);
@@ -1007,7 +1011,7 @@ export function MemoryEditor({
     };
     // A new view only on document switch; transactions preserve its DOM/IME.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [controller, documentId, mountAttempt, checkpointOnScroll, sharedImageBudget, mainImageSample, parserReuse, switchTiming]);
+  }, [controller, documentId, mountAttempt, checkpointOnScroll, sharedImageBudget, mainImageBudget, mainImageSample, parserReuse, switchTiming]);
   useLayoutEffect(() => {
     const view = viewRef.current;
     if (!view) return;

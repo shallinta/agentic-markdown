@@ -10,6 +10,7 @@ import { createEditingImagePool } from "./editing-image-pool";
 import {
   editingImageField,
   editingImagesEffect,
+  type EditingImageItem,
   currentImageCandidates,
   iterateImageCandidates,
   EditingImages,
@@ -20,6 +21,7 @@ import {
 import { summarizeImages } from "./image-summary";
 import type { ImageSummaryWorker } from "./image-summary-owner";
 import { createRawEditorState, rawText } from "./raw-buffer";
+import { createSharedEditingImageBudget } from "./shared-editing-image-budget";
 
 test("renewal and the image worker agree on escapes, entities and URL decoding", () => {
   for (const url of [
@@ -113,13 +115,16 @@ test("direct StateField supplies multiline inline replacement, selection reveals
   pool.dispose();
 });
 
-test("actual presentation class yields between dispatch batches (no DOM/layout claim)", async () => {
+function presentationFixture() {
   let state = createRawEditorState(
       "before\n\n" + "![a](a.png)\n\n".repeat(200)
     ),
     effects = 0;
-  const identity = {},
-    raw = state.field(rawText);
+  const raw = state.field(rawText);
+  const source = { identity: {}, assetEpoch: "1" };
+  let busy = false;
+  const mainBudget = createSharedEditingImageBudget();
+  let reads = 0;
   let first: () => void = () => undefined;
   const firstDispatch = new Promise<void>((resolve) => {
     first = resolve;
@@ -163,39 +168,108 @@ test("actual presentation class yields between dispatch batches (no DOM/layout c
   const remove = registerEditingImages(
     view,
     {
-      current: () => ({
-        documentId: "d",
-        revision: 1,
-        doc: state.doc,
-        rawText: raw,
-        identity,
-        handle: "00000000-0000-0000-0000-000000000000",
-        assetEpoch: "1",
-      }),
-      transport: () => Promise.resolve(null),
+      current: () =>
+        busy
+          ? null
+          : {
+              documentId: "d",
+              revision: 1,
+              doc: state.doc,
+              rawText: raw,
+              ...source,
+              handle: "00000000-0000-0000-0000-000000000000",
+            },
+      mainBudget,
+      transport: () => {
+        reads++;
+        return Promise.resolve(null);
+      },
       failed: () => undefined,
     },
     () => () => undefined
   );
   const presentation = new EditingImages(view);
+  return {
+    view,
+    source,
+    setBusy: (value: boolean) => {
+      busy = value;
+    },
+    mainBudget,
+    firstDispatch,
+    reads: () => reads,
+    dispose: () => {
+      remove();
+      presentation.destroy();
+      setImageSummaryWorkerFactory(undefined);
+    },
+  };
+}
+
+test("actual presentation class yields between dispatch batches (no DOM/layout claim)", async () => {
+  const { view, firstDispatch, dispose } = presentationFixture();
+  const size = () => view.state.field(editingImageField).base.size;
   try {
     await firstDispatch;
-    const batch = state.field(editingImageField).base.size;
+    const batch = size();
     expect(batch).toBeGreaterThan(0);
     expect(batch).toBeLessThan(200);
     for (let i = 0; i < 20; i++) await Promise.resolve();
-    expect(state.field(editingImageField).base.size).toBe(batch);
-    for (
-      let i = 0;
-      i < 100 && state.field(editingImageField).base.size < 200;
-      i++
-    )
+    expect(size()).toBe(batch);
+    for (let i = 0; i < 100 && size() < 200; i++)
       await new Promise((resolve) => setTimeout(resolve, 5));
-    expect(state.field(editingImageField).base.size).toBe(200);
+    expect(size()).toBe(200);
   } finally {
-    remove();
-    presentation.destroy();
-    setImageSummaryWorkerFactory(undefined);
+    dispose();
+  }
+});
+
+test("queued main images recheck asset, session and transient busy state before reading", async () => {
+  const { view, source, setBusy, mainBudget, firstDispatch, reads, dispose } =
+    presentationFixture();
+  function item() {
+    const first = view.state.field(editingImageField).base.iter();
+    if (!first.value) throw Error("Expected an image decoration");
+    return (first.value.spec as { widget: { item: EditingImageItem } }).widget
+      .item;
+  }
+  try {
+    await firstDispatch;
+    for (const change of [{ assetEpoch: "2" }, { identity: {} }, null]) {
+      let finish: () => void = () => undefined;
+      const old = mainBudget.attachMain(
+        "departed",
+        () =>
+          new Promise((resolve) => {
+            finish = () => resolve(null);
+          })
+      );
+      old.acquire("a.png", () => undefined);
+      old.dispose();
+      const before = item();
+      const prior = reads();
+      const queued = before.pool.acquire("a.png", () => undefined)!;
+      expect(queued.getSnapshot().status).toBe("loading");
+      if (change) Object.assign(source, change);
+      else setBusy(true);
+      finish();
+      for (let i = 0; i < 10; i++) await Promise.resolve();
+      expect(reads()).toBe(prior);
+      expect(queued.getSnapshot().status).toBe("failed");
+      setBusy(false);
+      for (let i = 0; i < 200 && item().pool === before.pool; i++)
+        await Bun.sleep(5);
+      expect(item().valid()).toBe(true);
+      expect(item().pool).not.toBe(before.pool);
+      expect(queued.getSnapshot().status).toBe("released");
+      const restored = item().pool.acquire("a.png", () => undefined)!;
+      expect(reads()).toBe(prior + 1);
+      await Bun.sleep(0);
+      restored.release();
+    }
+  } finally {
+    dispose();
+    expect(mainBudget.diagnostics().routes).toBe(0);
   }
 });
 

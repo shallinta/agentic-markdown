@@ -37,6 +37,7 @@ import type { RasterPasteSource } from "@/client/raster-paste-intent";
 import { captureRasterWorkspaceAuthority, createRasterPasteTransport } from "@/client/raster-paste-workspace";
 import { rawText } from "@/client/raw-buffer";
 import { routeRecentTabKey } from "@/client/recent-tab-shortcut";
+import { createSharedEditingImageBudget } from "@/client/shared-editing-image-budget";
 import { routeSourceModeShortcut } from "@/client/source-mode-shortcut";
 import { createTrashDocument, type TrashChoice, type TrashDialog } from "@/client/trash-document";
 import { createFolderWorkspace } from "@/client/workspace";
@@ -94,6 +95,7 @@ export function useDocumentWorkspace(beforeDiscard?: () => Promise<void>) {
       electrobun.rpc?.removeMessageListener("recentFilesFailed", report);
     };
   }, []);
+  const [mainImageBudget] = useState(() => createSharedEditingImageBudget());
   const [parserLab] = useState(() => createMainParserLab(
     (globalThis as typeof globalThis & { __AGENTIC_MARKDOWN_MAIN_PARSER_LAB__?: unknown })
       .__AGENTIC_MARKDOWN_MAIN_PARSER_LAB__
@@ -587,6 +589,7 @@ export function useDocumentWorkspace(beforeDiscard?: () => Promise<void>) {
     preparingSession,
     restoringFile,
     restoreStandalone,
+    mainImageBudget,
     parserLab,
     controller,
     folders,
@@ -1318,6 +1321,7 @@ export function DocumentServicePanel({ workspace }: { workspace: Workspace }) {
           </details>
           <div className="relative flex min-h-0 flex-1 flex-col">
             <MemoryEditor
+              mainImageBudget={workspace.mainImageBudget}
               mainImageSample={workspace.parserLab?.images}
               parserReuse={workspace.parserLab?.sample}
               switchTiming={workspace.parserLab?.timing}

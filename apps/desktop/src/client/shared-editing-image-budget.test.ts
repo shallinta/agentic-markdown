@@ -22,6 +22,69 @@ const success = (request: LocalImageRequest, width = 1, height = 1) => ({
 });
 const noop = () => undefined;
 
+test("rapid main tab switches skip disposed demand even when the old read fails", async () => {
+  for (const fail of [false, true]) {
+    const budget = createSharedEditingImageBudget();
+    const requests: string[] = [];
+    let settle: () => void = noop;
+    const first = budget.attachMain("old", (request) => {
+      requests.push(request.handle);
+      return new Promise((resolve, reject) => {
+        settle = () =>
+          fail ? reject(Error("late")) : resolve(success(request, 10));
+      });
+    });
+    const old = first.acquire("same.png", noop)!;
+    first.dispose();
+    for (let i = 1; i <= 8; i++) {
+      const skipped = budget.attachMain(String(i), (request) => {
+        requests.push(request.handle);
+        return Promise.resolve(success(request));
+      });
+      skipped.acquire("same.png", noop);
+      skipped.dispose();
+    }
+    const last = budget.attachMain("new", (request) => {
+      requests.push(request.handle);
+      return Promise.resolve(success(request, 2));
+    });
+    const fresh = last.acquire("same.png", noop)!;
+    const alias = last.acquire("%73ame.png", noop)!;
+    expect(requests).toEqual(["old"]);
+    expect(old.getSnapshot().status).toBe("released");
+    expect(last.diagnostics()).toMatchObject({
+      running: true,
+      entries: 1,
+      retained: 0,
+    });
+    expect(fresh.getSnapshot().status).toBe("loading");
+    settle();
+    await flush();
+    expect(requests).toEqual(["old", "new"]);
+    expect(fresh.getSnapshot()).toMatchObject({
+      status: "ready",
+      result: { width: 2 },
+    });
+    expect(alias.getSnapshot()).toEqual(fresh.getSnapshot());
+    expect(last.diagnostics()).toMatchObject({
+      running: false,
+      retained: 16,
+      presentation: 16,
+    });
+    expect("beginEdit" in last).toBe(false);
+    last.dispose();
+    expect(budget.reservedBytes()).toBe(0);
+    expect(budget.diagnostics()).toEqual({
+      entries: 0,
+      routes: 0,
+      retained: 0,
+      presentation: 0,
+      inflight: 0,
+      running: false,
+    });
+  }
+});
+
 test("growth coalesces displays, reads live costs and honors unsubscribe", async () => {
   const pool = createSharedEditingImageBudget();
   const scope = pool.attach("one", (r) => Promise.resolve(success(r, 4, 2)));

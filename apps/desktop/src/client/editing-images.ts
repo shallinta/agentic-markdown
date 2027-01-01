@@ -17,11 +17,7 @@ import { decodeString } from "micromark-util-decode-string";
 
 import { localImageReference } from "../shared/local-images";
 
-import {
-  createEditingImagePool,
-  type EditingImageLease,
-  type EditingImagePool,
-} from "./editing-image-pool";
+import type { EditingImageLease, EditingImagePool } from "./editing-image-pool";
 import {
   createImageSummaryOwner,
   type ImageSummaryIdentity,
@@ -47,7 +43,7 @@ interface Binding {
     (ImageSummaryIdentity & { handle: string; assetEpoch: string }) | null;
   transport: ImageTransport;
   sharedBudget?: ReturnType<typeof createSharedEditingImageBudget>;
-  imageGrowth?: () => void;
+  mainBudget?: ReturnType<typeof createSharedEditingImageBudget>;
   failed: (retry: () => void) => void;
 }
 const bindings = new WeakMap<EditorView, Binding>();
@@ -434,6 +430,7 @@ export class EditingImages {
   private pool: ViewPool | undefined;
   private poolKey = "";
   private poolHandle = "";
+  private poolIdentity?: object;
   private queryTree: ReturnType<typeof syntaxTree> | undefined;
   private queryRanges = "";
   private candidate = false;
@@ -484,7 +481,12 @@ export class EditingImages {
     if (this.dead) return;
     const binding = bindings.get(this.view),
       source = binding?.current();
-    if (!binding || !source || !workerFactory) {
+    if (
+      !binding ||
+      !source ||
+      !workerFactory ||
+      (!binding.mainBudget && !binding.sharedBudget)
+    ) {
       clearTimeout(this.continueTimer);
       this.continueTimer = undefined;
       this.query = undefined;
@@ -509,8 +511,16 @@ export class EditingImages {
         () => this.observe()
       );
     const key = `${source.handle}:${source.assetEpoch}`;
-    if (key !== this.poolKey || !this.pool) {
-      if (this.pool && this.poolHandle === source.handle)
+    if (
+      key !== this.poolKey ||
+      this.poolIdentity !== source.identity ||
+      !this.pool
+    ) {
+      if (
+        binding.sharedBudget &&
+        this.pool &&
+        this.poolHandle === source.handle
+      )
         this.pool.invalidate();
       else {
         this.pool?.dispose();
@@ -520,14 +530,32 @@ export class EditingImages {
             binding.transport,
             () => this.renewalPaths()
           );
-        } else {
-          const pool = createEditingImagePool(source.handle, binding.transport);
-          if (binding.imageGrowth) pool.onGrowth(binding.imageGrowth);
-          this.pool = pool;
-        }
+        } else if (binding.mainBudget) {
+          const { handle, assetEpoch, identity } = source;
+          this.pool = binding.mainBudget.attachMain(handle, (request) => {
+            // This read may have waited for a previous tab to settle.
+            const current =
+              bindings.get(this.view) === binding && !this.dead
+                ? binding.current()
+                : null;
+            if (
+              current?.handle !== handle ||
+              current.assetEpoch !== assetEpoch ||
+              current.identity !== identity
+            ) {
+              // A transient busy state can clear before the next refresh.
+              // Recreate this scope then, so the rejected lease cannot stick.
+              this.poolIdentity = undefined;
+              this.observe();
+              return Promise.reject(new Error("Image view expired"));
+            }
+            return binding.transport(request);
+          });
+        } else return;
       }
       this.poolKey = key;
       this.poolHandle = source.handle;
+      this.poolIdentity = source.identity;
       this.known.clear();
       this.summary = undefined;
     }

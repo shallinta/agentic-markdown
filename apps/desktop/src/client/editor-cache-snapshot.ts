@@ -17,7 +17,7 @@ export function createMainImageSample(trackGrowth = false) {
       const owner = { read };
       current = owner;
       return {
-        // Each private pool coalesces growth and drops listeners on disposal.
+        // The window pool coalesces growth. Each mount owns its subscription.
         // A delayed notification from a departing view must not end a new hold.
         notifyGrowth: trackGrowth
           ? () => {

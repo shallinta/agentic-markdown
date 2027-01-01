@@ -34,6 +34,12 @@ import {
 } from "./fence-protocol";
 import { fenceSelection } from "./fence-selection";
 import { createFenceWorkerClient } from "./fence-worker-client";
+import {
+  quotedFence,
+  quotedSpans,
+  quotedText,
+  type QuotedFence,
+} from "./quoted-fence";
 
 type VisibleEditor = Pick<EditorView, "state" | "visibleRanges">;
 const containers = new Set([
@@ -50,6 +56,7 @@ interface Body {
   from: number;
   to: number;
   painted?: boolean;
+  quote?: QuotedFence;
 }
 
 function sameBody(a: Body, b: Body) {
@@ -70,6 +77,7 @@ function scanVisible(
   const tree = syntaxTree(state);
   const folds = foldedRanges(state);
   let demand = false;
+  let lastQuote = -1;
   const selection = bodies && fenceSelection(bodies);
   const complete = state
     .field(asyncMarkdownSession, false)
@@ -90,6 +98,12 @@ function scanVisible(
         if (node.name !== "CodeText") return containers.has(node.name);
         const fence = node.node.parent;
         if (fence?.name !== "FencedCode") return;
+        if (fence.from === lastQuote) return;
+        const quoted = fence.parent?.name === "Blockquote";
+        if (quoted && bodies) {
+          lastQuote = fence.from;
+          if (!includeDialects) return;
+        }
         const info = fence.firstChild?.nextSibling;
         if (info?.name !== "CodeInfo") return;
         // Examine the original info token, never a sanitized display label.
@@ -112,6 +126,18 @@ function scanVisible(
           }
         });
         if (hidden) return;
+        if (quoted && selection) {
+          if (!complete && !syntaxTreeAvailable(state, fence.to)) return;
+          const quote = quotedFence(state.doc, fence);
+          if (quote) {
+            demand = true;
+            selection.add(
+              { from: quote.from, to: quote.to, language, quote },
+              quote.units
+            );
+          }
+          return;
+        }
         const close = node.node.nextSibling;
         // With just one empty line, CodeText can include the separator LF.
         if (
@@ -285,8 +311,10 @@ function createFenceSession(
               slot.client?.cancel(true);
               return;
             }
-            const texts = bodies.map(({ from, to }) =>
-              view.state.sliceDoc(from, to)
+            const texts = bodies.map(({ from, to, quote }) =>
+              quote
+                ? quotedText(view.state.doc, quote)
+                : view.state.sliceDoc(from, to)
             );
             function publish(
               result: Measurement | undefined,
@@ -327,7 +355,10 @@ function createFenceSession(
                 const previous = decorations.size;
                 decorations = fenceColors(
                   bodies,
-                  batch.rows,
+                  batch.rows.map((row, i) => {
+                    const quote = bodies[i].quote;
+                    return quote && row ? quotedSpans(quote, row) : row;
+                  }),
                   waiting && previous
                     ? (i) =>
                         bodies[i].painted ||

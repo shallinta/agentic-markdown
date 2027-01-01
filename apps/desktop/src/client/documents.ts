@@ -324,6 +324,9 @@ export function createDocumentController(
   >();
   let editors = new Map<string, { state: EditorState; revision: number }>();
   const visibleImageViews = new Map<string, { incarnation: EditorFaultSession }>();
+  function hasVisibleView(id: string, editor: EditorState) {
+    return visibleImageViews.get(id)?.incarnation === editor.field(editorFaultSession);
+  }
   function setViewResources(id: string, mode: "resume" | "pause" | "detach") {
     const editor = editors.get(id);
     if (!editor) return;
@@ -1007,8 +1010,7 @@ export function createDocumentController(
       for (const id of [previousId, nextId]) {
         const editor = id && editors.get(id);
         if (!id || !editor) continue;
-        const visible = visibleImageViews.get(id);
-        if (visible?.incarnation === editor.state.field(editorFaultSession)) continue;
+        if (hasVisibleView(id, editor.state)) continue;
         setViewResources(id, id === nextId ? "resume" : "pause");
       }
     }
@@ -2986,7 +2988,10 @@ export function createDocumentController(
       publish({ ...state });
     },
     getEditor: (documentId: string) => editors.get(documentId),
-    measureMarkdownTrees: () => measureMarkdownTrees(editors.values()),
+    measureMarkdownTrees: () => measureMarkdownTrees(editors, (id, editor) => {
+      if (state.snapshot?.documentId === id) return "active";
+      return hasVisibleView(id, editor) ? "visible" : "background";
+    }),
     // Only a mounted split view may retain its parser and image widgets across focus changes.
     registerVisibleImageView: (id: string) => {
       const incarnation = editors.get(id)?.state.field(editorFaultSession);

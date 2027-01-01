@@ -21,6 +21,15 @@ export function estimateMarkdownTreeCost(tree: Tree): MarkdownTreeCost {
 export function estimateMarkdownTreesCost(
   trees: Iterable<Tree>
 ): MarkdownTreeCost {
+  return createTreeCounter()(trees);
+}
+
+/** Charge shared allocations only to the first group that needs them. */
+export function estimateMarkdownTreeGroups(groups: readonly Iterable<Tree>[]) {
+  return groups.map(createTreeCounter());
+}
+
+function createTreeCounter() {
   const nodes = new Set<Tree | TreeBuffer>();
   const buffers = new Set<ArrayBufferLike>();
   let bufferBytes = 0,
@@ -43,10 +52,13 @@ export function estimateMarkdownTreesCost(
       for (const child of node.children) visit(child);
     }
   };
-  for (const tree of trees) visit(tree);
-  return {
-    bufferBytes,
-    estimatedObjectBytes,
-    accountedBytes: bufferBytes + estimatedObjectBytes,
+  return (trees: Iterable<Tree>): MarkdownTreeCost => {
+    bufferBytes = estimatedObjectBytes = 0;
+    for (const tree of trees) visit(tree);
+    return {
+      bufferBytes,
+      estimatedObjectBytes,
+      accountedBytes: bufferBytes + estimatedObjectBytes,
+    };
   };
 }

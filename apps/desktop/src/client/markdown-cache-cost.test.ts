@@ -5,6 +5,7 @@ import { NodeType, Tree, TreeBuffer, NodeSet } from "@lezer/common";
 import { BomAwareParser } from "./bom-aware-parser";
 import {
   estimateMarkdownTreeCost,
+  estimateMarkdownTreeGroups,
   estimateMarkdownTreesCost,
   MARKDOWN_ACTIVE_TREE_BUDGET,
 } from "./markdown-cache-cost";
@@ -41,6 +42,14 @@ test("multiple roots share nodes and backing stores but not independent copies",
   expect(cost.bufferBytes).toBe(16);
   expect(cost.estimatedObjectBytes).toBe(2 * 144 + 128 + 3 * 128);
   expect(cost.accountedBytes).toBe(816);
+  expect(estimateMarkdownTreeGroups([[a], [b], [a, shared]])).toEqual([
+    { bufferBytes: 8, estimatedObjectBytes: 528, accountedBytes: 536 },
+    { bufferBytes: 8, estimatedObjectBytes: 272, accountedBytes: 280 },
+    { bufferBytes: 0, estimatedObjectBytes: 0, accountedBytes: 0 },
+  ]);
+  expect(
+    estimateMarkdownTreeGroups([[b], [], [a]]).map((c) => c.accountedBytes)
+  ).toEqual([544, 0, 272]);
   expect(estimateMarkdownTreesCost([shared, b, a])).toEqual(cost);
   expect(estimateMarkdownTreesCost([a, a])).toEqual(
     estimateMarkdownTreeCost(a)

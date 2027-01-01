@@ -15,12 +15,93 @@ import {
   setMarkdownWorkerFactory,
 } from "./async-markdown";
 import { createDocumentController } from "./documents";
+import { createDualActiveEditorLab } from "./dual-readonly-editor-lab";
 import {
   headingStructureSteps,
   headingStructureReady,
 } from "./heading-structure";
 import { estimateMarkdownTreeCost } from "./markdown-cache-cost";
-import { rawText } from "./raw-buffer";
+import { measureMarkdownTrees } from "./markdown-tree-inventory";
+import { createRawEditorState, rawText } from "./raw-buffer";
+
+const zero = {
+  documents: 0,
+  bufferBytes: 0,
+  estimatedObjectBytes: 0,
+  accountedBytes: 0,
+};
+
+test("shared roots go to active then visible regardless of insertion order", () => {
+  const state = createRawEditorState("# 内容");
+  const copy = createRawEditorState("# 内容");
+  const cost = estimateMarkdownTreeCost(syntaxTree(state));
+  expect(cost.accountedBytes).toBeGreaterThan(0);
+  expect(syntaxTree(copy)).not.toBe(syntaxTree(state));
+  const editors = new Map([
+    ["hidden", { state }],
+    ["copy", { state: copy }],
+    ["other", { state }],
+    ["focused", { state }],
+  ]);
+  const sample = () =>
+    measureMarkdownTrees(editors, (id) =>
+      id === "focused" ? "active" : id === "other" ? "visible" : "background"
+    );
+  const one = { documents: 1, ...cost };
+  expect(sample()).toMatchObject({
+    uniqueRoots: 2,
+    accountedBytes: cost.accountedBytes * 2,
+    byRole: {
+      active: one,
+      visible: { ...zero, documents: 1 },
+      background: { ...one, documents: 2 },
+    },
+  });
+  editors.delete("focused");
+  expect(sample().byRole).toEqual({
+    active: zero,
+    visible: one,
+    background: { ...one, documents: 2 },
+  });
+  editors.delete("other");
+  expect(sample().byRole.background.accountedBytes).toBe(
+    cost.accountedBytes * 2
+  );
+});
+
+test("visible registration follows the current mount and active takes precedence when detached", async () => {
+  const {
+    controller: c,
+    documents: [a, b],
+    dispose,
+  } = await createDualActiveEditorLab();
+  try {
+    const roles = () => c.measureMarkdownTrees().byRole;
+    const old = c.registerVisibleImageView(a.documentId)!;
+    const current = c.registerVisibleImageView(a.documentId)!;
+    c.activateTab(b.documentId);
+    old.release();
+    expect(roles().visible.documents).toBe(1);
+    expect(roles().visible.accountedBytes).toBeGreaterThan(0);
+    c.activateTab(a.documentId);
+    const active = roles().active;
+    current.release();
+    expect(roles()).toEqual({
+      active,
+      visible: zero,
+      background: { ...zero, documents: 1 },
+    });
+    c.activateTab(b.documentId);
+    expect(roles().background).toEqual({ ...zero, documents: 1 });
+    const next = c.registerVisibleImageView(a.documentId)!;
+    current.release();
+    expect(roles().visible.documents).toBe(1);
+    next.release();
+    expect(roles().visible).toEqual(zero);
+  } finally {
+    dispose();
+  }
+});
 
 function fixture(body: string, i: number): DocumentSnapshot {
   const text = "# 文档" + i + "\n\n" + body + "\n\n# 尾部\n\n末段\n";
@@ -69,6 +150,7 @@ test("sampling two visible editors counts shared trees once without changing par
     bufferBytes: 0,
     estimatedObjectBytes: 0,
     accountedBytes: 0,
+    byRole: { active: zero, visible: zero, background: zero },
   });
   const releases = new Map<string, () => void>();
   const previous = setMarkdownWorkerFactory(
@@ -130,7 +212,23 @@ test("sampling two visible editors counts shared trees once without changing par
       sessionTrees: 2,
       uniqueRoots: 2,
       accountedBytes: costs[0] + costs[1],
+      byRole: {
+        active: { documents: 1, accountedBytes: costs[1] },
+        visible: { documents: 1, accountedBytes: costs[0] },
+        background: zero,
+      },
     });
+    c.activateTab(a);
+    expect(sample()).toEqual({
+      ...full,
+      byRole: {
+        active: full.byRole.visible,
+        visible: full.byRole.active,
+        background: zero,
+      },
+    });
+    c.activateTab(b);
+    expect(sample()).toEqual(full);
     const original = state(a);
     expect(syntaxTreeAvailable(original)).toBe(false);
     const session = original.field(asyncMarkdownSession);
@@ -148,6 +246,11 @@ test("sampling two visible editors counts shared trees once without changing par
       sessionTrees: 1,
       uniqueRoots: 1,
       accountedBytes: costs[1],
+      byRole: {
+        active: full.byRole.active,
+        visible: zero,
+        background: { ...zero, documents: 1 },
+      },
     });
     const s = state(b);
     expect(

@@ -14,7 +14,43 @@ import {
 import { editingMarkdown } from "./live-formatting";
 import { LONG_LINE_UNITS, longLineProtection } from "./long-line-protection";
 import { createRawEditorState, rawText } from "./raw-buffer";
-import { sourceColorDecorations } from "./source-highlighting";
+import {
+  createSourceHighlightSample,
+  sourceColorDecorations,
+} from "./source-highlighting";
+
+test("source ranges track replacement and teardown without retaining old contributions", () => {
+  const lab = createSourceHighlightSample();
+  const first = lab.mount(3);
+  const next = lab.mount(7);
+  const before = lab.read();
+  first.replace(0);
+  next.replace(4);
+  expect(before).toEqual({ active: 2, created: 2, destroyed: 0, ranges: 10 });
+  expect(lab.read()).toEqual({
+    active: 2,
+    created: 2,
+    destroyed: 0,
+    ranges: 4,
+  });
+  first.replace(2);
+  first.release();
+  first.release();
+  first.replace(99);
+  expect(lab.read()).toEqual({
+    active: 1,
+    created: 2,
+    destroyed: 1,
+    ranges: 4,
+  });
+  next.release();
+  expect(lab.read()).toEqual({
+    active: 0,
+    created: 2,
+    destroyed: 2,
+    ranges: 0,
+  });
+});
 
 function ranges(decorations: DecorationSet) {
   const found: { from: number; to: number; classes: string }[] = [];

@@ -1036,7 +1036,7 @@ export function DocumentServicePanel({ workspace }: { workspace: Workspace }) {
       {workspace.parserLab && (
         <div className="flex min-w-0 shrink-0 items-center gap-2 text-xs">
           <span>{workspace.parserLab.label}</span>
-          <EditorCacheProbe controller={controller} images={workspace.parserLab.images} parserReuse={workspace.parserLab.sample} switchTiming={workspace.parserLab.timing} parserDecisions={workspace.parserLab.options.parserDecisions} buttonClass={buttonClass} />
+          <EditorCacheProbe controller={controller} images={workspace.parserLab.images} parserReuse={workspace.parserLab.sample} sourceHighlights={workspace.parserLab.options.sourceHighlightLab} switchTiming={workspace.parserLab.timing} parserDecisions={workspace.parserLab.options.parserDecisions} buttonClass={buttonClass} />
         </div>
       )}
       <div>

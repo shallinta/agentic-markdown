@@ -10,6 +10,7 @@ import { editorFaultSession, type EditorFaultSession } from "./editor-fault";
 import { headingStructureState } from "./heading-structure";
 import { MARKDOWN_DERIVED_TOTAL_BUDGET } from "./markdown-cache-cost";
 import { createParserDecisions } from "./parser-retention-lab";
+import { createSourceHighlightSample } from "./source-highlighting";
 import { createTabSwitchTiming } from "./tab-switch-timing";
 
 export function createMainParserLab(
@@ -25,6 +26,7 @@ export function createMainParserLab(
     return undefined;
   const retain = mode !== "baseline";
   const images = createMainImageSample(retain, readInflight);
+  const highlights = createSourceHighlightSample();
   return {
     label: {
       baseline: "切走暂停",
@@ -36,6 +38,7 @@ export function createMainParserLab(
     images,
     timing: createTabSwitchTiming(),
     options: {
+      sourceHighlightLab: highlights,
       imageBudgetLab: retain ? images : undefined,
       parserGraceLab:
         mode === "grace-multi" ? ("multi" as const) : mode === "grace",

@@ -59,7 +59,9 @@ import { headingStructureSteps } from "./heading-structure";
 import { summarizeImages } from "./image-summary";
 import { attachMainTabActivationCheckpoint } from "./main-tab-activation-checkpoint";
 import { createMainTabRecovery } from "./main-tab-recovery";
+import { createMainParserLab } from "./parser-reuse-sample";
 import { rawText } from "./raw-buffer";
+import { sourceHighlightLab } from "./source-highlighting";
 import { createFolderWorkspace } from "./workspace";
 
 test("Emoji completion uses actual controller dirty/history and refuses stale readonly apply", async () => {
@@ -274,6 +276,41 @@ function setup(confirmDiscard?: (message: string) => Promise<boolean>, observeDo
     controller: createDocumentController(transport, confirmDiscard),
   };
 }
+
+test("source highlight counters belong to one lab across open, reload and recovery", async () => {
+  const { transport, controller, value } = setup();
+  const id = value.documentId;
+  await controller.select();
+  controller.toggleSourceMode();
+  expect(controller.getEditor(id)!.state.facet(sourceHighlightLab)).toEqual([]);
+  controller.dispose();
+  const previous = createMainParserLab("baseline")!.options.sourceHighlightLab;
+  for (const recover of [false, true]) {
+    const { options } = createMainParserLab("grace")!;
+    const c = createDocumentController(transport, undefined, undefined, undefined, options);
+    try {
+      if (recover) {
+        expect(await c.adoptRecoveredPrimaryTab(
+          { ...value, explicitStandalone: false }, "source", false, () => true
+        )).toBe(true);
+      } else {
+        await c.select();
+        c.toggleSourceMode();
+      }
+      const before = c.getEditor(id)!.state;
+      expect(before.facet(sourceHighlightLab)[0]).toBe(options.sourceHighlightLab);
+      expect(options.sourceHighlightLab).not.toBe(previous);
+      await c.reload();
+      const after = c.getEditor(id)!.state;
+      expect(after).not.toBe(before);
+      expect(after.facet(sourceHighlightLab)[0]).toBe(options.sourceHighlightLab);
+      // Editor state alone never creates highlight decorations.
+      expect(options.sourceHighlightLab.read().created).toBe(0);
+    } finally {
+      c.dispose();
+    }
+  }
+});
 
 function recoveryFixture(
   status: WorkspaceRoot["status"] = "complete",

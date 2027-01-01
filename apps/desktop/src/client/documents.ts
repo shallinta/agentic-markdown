@@ -63,6 +63,7 @@ import { hasPublishedParse, parserCostChanged, trimLabParsers, type ParserDecisi
 import { createRawEditorState, editorOffset, rawText, sourceSearchPresentation } from "./raw-buffer";
 import { incrementalSave } from "./save-channel";
 import type { createSharedEditingImageBudget } from "./shared-editing-image-budget";
+import { sourceHighlightLab, type SourceHighlightSample } from "./source-highlighting";
 import { createSearchStore } from "./source-search-store";
 
 export interface DocumentTransport {
@@ -258,12 +259,16 @@ export function createDocumentController(
   options: {
     activeDocumentInputOnly?: boolean;
     parserRetentionLabBytes?: number;
+    sourceHighlightLab?: SourceHighlightSample;
     imageBudgetLab?: Pick<ReturnType<typeof createSharedEditingImageBudget>, "remainingLiveBytes" | "onGrowth">;
     parserDecisions?: ParserDecisions;
     parserGraceLab?: boolean | "multi";
   } = {}
 ) {
   const activeDocumentInputOnly = options.activeDocumentInputOnly === true;
+  const highlightProbe = options.sourceHighlightLab
+    ? sourceHighlightLab.of(options.sourceHighlightLab)
+    : [];
   const labBytes = options.parserRetentionLabBytes ?? 0;
   // Retention is opt-in. A single view can keep the ordinary controller's
   // background write contract without registering any visible split views.
@@ -1153,7 +1158,7 @@ export function createDocumentController(
   const pristinePrimaryTabRecovery = () => generation === recoveryGeneration && !state.busy && emptyForRecovery();
 
   function prepareRecoveredEditor(snapshot: DocumentSnapshot, mode: RecoveredPrimaryTab["mode"], parserPaused = false) {
-    const initial = createRawEditorState(snapshot.text, [], false, { parserPaused });
+    const initial = createRawEditorState(snapshot.text, highlightProbe, false, { parserPaused });
     return initial.update({ effects: mode === "source"
       ? switchEditorMode("source", sourceWrapping)
       : sourceWrappingEffect(initial, sourceWrapping) }).state;
@@ -1367,7 +1372,7 @@ export function createDocumentController(
         const stateStart = onTiming ? performance.now() : 0;
         const nextEditor = recovery?.editor ?? createRawEditorState(
           active.text,
-          [],
+          highlightProbe,
           !!previousFault?.fault
         );
         if (previousFault?.fault)

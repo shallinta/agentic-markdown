@@ -3,11 +3,13 @@ import { useState } from "react";
 import { sampleEditorCaches } from "@/client/editor-cache-snapshot";
 import type { ParserDecisions } from "@/client/parser-retention-lab";
 import type { ParserReuseSample } from "@/client/parser-reuse-sample";
+import type { SourceHighlightSample } from "@/client/source-highlighting";
 import type { TabSwitchTiming } from "@/client/tab-switch-timing";
 
 type Sample = ReturnType<typeof sampleEditorCaches> & {
   decisions?: string[];
   reuse?: ReturnType<ParserReuseSample["read"]>;
+  highlights?: ReturnType<SourceHighlightSample["read"]>;
   timing?: ReturnType<TabSwitchTiming["read"]>;
 };
 
@@ -16,6 +18,7 @@ export function EditorCacheProbe({
   controller,
   images,
   parserReuse,
+  sourceHighlights,
   switchTiming,
   parserDecisions,
   buttonClass,
@@ -23,6 +26,7 @@ export function EditorCacheProbe({
   controller: Parameters<typeof sampleEditorCaches>[0];
   images?: Parameters<typeof sampleEditorCaches>[1];
   parserReuse?: ParserReuseSample;
+  sourceHighlights?: SourceHighlightSample;
   switchTiming?: TabSwitchTiming;
   parserDecisions?: ParserDecisions;
   buttonClass: string;
@@ -38,6 +42,7 @@ export function EditorCacheProbe({
           setSample({
             ...sampleEditorCaches(controller, images),
             reuse: parserReuse?.read(),
+            highlights: sourceHighlights?.read(),
             timing: switchTiming?.read(),
             decisions: parserDecisions?.read(),
           })
@@ -57,6 +62,8 @@ export function EditorCacheProbe({
         {sample &&
           images &&
           ` · 图片保留 ${sample.retainedImageBytes} · 图片展示 ${sample.presentationBytes} · 另计预留 ${sample.reservedImageBytes} · 在途上限 ${sample.inflightLimitBytes}`}
+        {sample?.highlights &&
+          ` · 源码高亮 实例 ${sample.highlights.active} · 区间 ${sample.highlights.ranges} · 累计创建/销毁 ${sample.highlights.created}/${sample.highlights.destroyed}`}
         {sample?.timing &&
           ` · 切换毫秒（激活/挂载/帧一/帧二） 完成 ${sample.timing.completed} · 中断 ${sample.timing.interrupted} · 最近 ${sample.timing.recent.map((row) => row.map((ms) => ms.toFixed(1)).join("/")).join(" ")}`}
         {sample?.decisions &&

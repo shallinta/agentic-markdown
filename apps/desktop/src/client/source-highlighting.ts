@@ -1,5 +1,5 @@
 import { syntaxTree, type HighlightStyle } from "@codemirror/language";
-import { RangeSetBuilder, type EditorState } from "@codemirror/state";
+import { Facet, RangeSetBuilder, type EditorState } from "@codemirror/state";
 import {
   Decoration,
   EditorView,
@@ -7,7 +7,7 @@ import {
   type DecorationSet,
   type ViewUpdate,
 } from "@codemirror/view";
-import type { Tree } from "@lezer/common";
+import { Tree } from "@lezer/common";
 import { highlightTree, type Highlighter } from "@lezer/highlight";
 
 import {
@@ -15,6 +15,38 @@ import {
   unprotectedParts,
   type TextSpan,
 } from "./long-line-protection";
+
+// Per workspace, never retain plugin objects or decorations in editor state.
+export function createSourceHighlightSample() {
+  let created = 0;
+  let destroyed = 0;
+  let ranges = 0;
+  return {
+    read: () => ({ created, destroyed, active: created - destroyed, ranges }),
+    mount(size: number) {
+      created++;
+      ranges += size;
+      let live = true;
+      return {
+        replace(next: number) {
+          if (!live) return;
+          ranges += next - size;
+          size = next;
+        },
+        release() {
+          if (!live) return;
+          live = false;
+          destroyed++;
+          ranges -= size;
+        },
+      };
+    },
+  };
+}
+export type SourceHighlightSample = ReturnType<
+  typeof createSourceHighlightSample
+>;
+export const sourceHighlightLab = Facet.define<SourceHighlightSample>();
 
 /** Clip before tree traversal, not after constructing marks for protected text. */
 export function sourceColorDecorations(
@@ -55,6 +87,7 @@ export function protectedSourceHighlighting(style: HighlightStyle) {
     class {
       decorations: DecorationSet;
       private tree: Tree;
+      private readonly sample?: ReturnType<SourceHighlightSample["mount"]>;
       constructor(view: EditorView) {
         this.tree = syntaxTree(view.state);
         this.decorations = sourceColorDecorations(
@@ -63,6 +96,8 @@ export function protectedSourceHighlighting(style: HighlightStyle) {
           view.visibleRanges,
           style
         );
+        const lab = view.state.facet(sourceHighlightLab)[0];
+        this.sample = lab?.mount(this.decorations.size);
       }
       update(update: ViewUpdate) {
         const tree = syntaxTree(update.state);
@@ -82,7 +117,13 @@ export function protectedSourceHighlighting(style: HighlightStyle) {
             update.view.visibleRanges,
             style
           );
+          this.sample?.replace(this.decorations.size);
         }
+      }
+      destroy() {
+        this.sample?.release();
+        this.decorations = Decoration.none;
+        this.tree = Tree.empty;
       }
     },
     { decorations: (value) => value.decorations }

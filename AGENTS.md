@@ -1,5 +1,9 @@
 # AGENTS.md
 
+## F-039au alpha.423 源码高亮的持有与释放（2027-01-01）
+
+实窗已验两篇源码切换、重读、草稿撤销和关闭。高亮插件创建与销毁各 5 次，末篇关闭后着色区间归零。下一片 F-024a 核对围栏语言模块的打包和按需加载边界。见 [F-039au 迭代](docs/iterations/F-039au-source-highlight-lifetime.md)。
+
 ## F-039at alpha.422 主窗在途图片计量（2027-01-01）
 
 实窗已验双模式图片计量和关闭末篇。未结算期由四组受控延迟测试验证。下一片 F-039au 核对多文档代码高亮资源的归属和释放。见 [F-039at 迭代](docs/iterations/F-039at-main-image-inflight.md)。

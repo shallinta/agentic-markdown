@@ -6,6 +6,7 @@ import { ReadingCode } from "./reading-code";
 
 const fold = {
   id: 3,
+  lines: 3,
   controller: {
     registerCodeButton: () => () => undefined,
     registerCodeBody: () => () => undefined,
@@ -28,10 +29,11 @@ test("the independent reader fold control keeps the audited child order and exac
 
 test("the line summary handles empty, mixed, and trailing line breaks and leaves ordinary blocks unchanged", () => {
   const text = "one\r\ntwo\rthree\n";
-  const html = renderToStaticMarkup(<ReadingCode value={text} fold={fold} />);
+  const html = renderToStaticMarkup(<ReadingCode value={text} fold={{ ...fold, lines: 4 }} />);
   expect(html).toContain("代码 · 4 行");
   expect(html).toContain(`<code>${text}</code>`);
-  expect(renderToStaticMarkup(<ReadingCode value="" fold={fold} />)).toContain("代码 · 0 行");
+  for (const lines of [0, 1])
+    expect(renderToStaticMarkup(<ReadingCode value="" fold={{ ...fold, lines }} />)).toContain(`代码 · ${lines} 行`);
   expect(renderToStaticMarkup(<ReadingCode value="one" language="js" />)).toBe(
     '<div class="reading-code"><span class="reading-code-language">js</span>' +
       '<button type="button" class="reading-code-copy" aria-label="复制代码正文" disabled="">复制</button>' +

@@ -8,18 +8,6 @@ import {
 import { retainReadingCode } from "../client/reading-code-ownership";
 import type { ReadingHeadingFolds } from "../client/reading-heading-folds";
 
-function codeLines(value: string) {
-  if (!value.length) return 0;
-  let lines = 1;
-  for (let index = 0; index < value.length; index++) {
-    if (value[index] === "\r") {
-      lines++;
-      if (value[index + 1] === "\n") index++;
-    } else if (value[index] === "\n") lines++;
-  }
-  return lines;
-}
-
 export function ReadingCode({
   value,
   language,
@@ -31,6 +19,7 @@ export function ReadingCode({
   current?: () => boolean;
   fold?: {
     id: number;
+    lines: number;
     controller: Pick<ReadingHeadingFolds, "registerCodeButton" | "registerCodeBody" | "toggleCode">;
   };
 }) {
@@ -38,7 +27,7 @@ export function ReadingCode({
   const [status, setStatus] = useState<CodeCopyStatus>("idle");
   const foldId = fold?.id;
   const foldController = fold?.controller;
-  const lines = useMemo(() => foldId === undefined ? 0 : codeLines(value), [foldId, value]);
+  const lines = fold?.lines ?? 0;
   const registerFoldButton = useCallback((element: HTMLButtonElement | null) => {
     if (element && foldId !== undefined) return foldController?.registerCodeButton(foldId, element, lines);
   }, [foldController, foldId, lines]);

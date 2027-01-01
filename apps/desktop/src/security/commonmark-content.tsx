@@ -5,6 +5,7 @@ import type { parseCanonicalMarkdown } from "../client/canonical-parser";
 import type { LocalImages } from "../client/local-images";
 import type { ReaderImageReceiver } from "../client/reader-image-receiver";
 import { isOwnedReadingCode } from "../client/reading-code-ownership";
+import { readingFenceLines } from "../client/reading-fence-lines";
 import { isOwnedReadingFoldBlock, isOwnedReadingFoldButton, isOwnedReadingCodeFoldButton, isOwnedReadingCodeFoldBody, type ReadingHeadingFolds } from "../client/reading-heading-folds";
 import { isReadingFence, readingHeadingSections, type ReadingHeadingProjection, type ReadingRootBlock } from "../client/reading-heading-structure";
 import type { ReadingSearchRegistry } from "../client/reading-search-registry";
@@ -331,20 +332,24 @@ export function commonmarkContent(
             {raw(node)}
           </code>
         );
-      case "code":
+      case "code": {
+        const fold = folds && depth === 0 && foldableCodes?.has(key)
+          ? { id: key, controller: folds, lines: readingFenceLines(node, source) }
+          : undefined;
         // Entry charges the wrapper; reserve its five fixed generated elements.
-        if (work + 5 + (folds && depth === 0 && foldableCodes?.has(Number(key)) ? 1 : 0) > 100000 || depth + 2 > 128)
+        work += fold ? 6 : 5;
+        if (work > 100000 || depth + 2 > 128)
           throw Error("Presentation budget");
-        work += 5 + (folds && depth === 0 && foldableCodes?.has(Number(key)) ? 1 : 0);
         return (
           <ReadingCode
             key={key}
             value={node.value}
             language={node.lang}
             current={codeCurrent}
-            fold={folds && depth === 0 && foldableCodes?.has(Number(key)) ? { id: Number(key), controller: folds } : undefined}
+            fold={fold}
           />
         );
+      }
       default:
         return (
           <code

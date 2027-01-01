@@ -12,7 +12,11 @@ import {
   headingStructureReady,
   headingStructureSteps,
 } from "./heading-structure";
-import { createParserReuseSample } from "./parser-reuse-sample";
+import { MARKDOWN_DERIVED_TOTAL_BUDGET } from "./markdown-cache-cost";
+import {
+  createMainParserLab,
+  createParserReuseSample,
+} from "./parser-reuse-sample";
 import { createRawEditorState } from "./raw-buffer";
 
 const text = "# 标题\n\n正文";
@@ -24,6 +28,23 @@ function indexed() {
   return state.update({ effects: headingStructureReady.of(step.value) }).state;
 }
 const empty = { trees: 0, treeHits: 0, indexes: 0, indexHits: 0 };
+
+test("only explicit ordinary window experiments create counters and retain never changes input rules", () => {
+  for (const value of [undefined, null, true, 1, "1", "retain ", "off", {}])
+    expect(createMainParserLab(value)).toBeUndefined();
+  const baseline = createMainParserLab("baseline")!;
+  const retained = createMainParserLab("retain")!;
+  expect(baseline.options).toEqual({ parserRetentionLabBytes: 0 });
+  expect(retained.options).toEqual({
+    parserRetentionLabBytes: MARKDOWN_DERIVED_TOTAL_BUDGET,
+  });
+  const state = indexed();
+  retained.sample.mount(state)(state);
+  retained.sample.mount(state);
+  expect(retained.sample.read().treeHits).toBe(1);
+  expect(baseline.sample.read()).toEqual(empty);
+  expect(createMainParserLab("retain")!.sample.read()).toEqual(empty);
+});
 
 test("a fault between views invalidates the incoming parse", () => {
   const probe = createParserReuseSample();

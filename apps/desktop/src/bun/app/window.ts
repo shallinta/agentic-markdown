@@ -68,6 +68,14 @@ export async function createMainWindow({
     process.env.AGENTIC_MARKDOWN_PERF_LAB === "1"
       ? `;globalThis.__AGENTIC_MARKDOWN_PERF_LAB__ = { enabled: true, autorun: ${process.env.AGENTIC_MARKDOWN_PERF_AUTO === "1"}, editorProbe: ${process.env.AGENTIC_MARKDOWN_PERF_EDITOR === "1"}, denseProbe: ${process.env.AGENTIC_MARKDOWN_PERF_DENSE === "1"}, responsiveProbe: ${process.env.AGENTIC_MARKDOWN_PERF_RESPONSIVE === "1"}, parserWorkProbe: ${process.env.AGENTIC_MARKDOWN_PERF_PARSER_WORK === "1"}, openDocumentProbe: ${process.env.AGENTIC_MARKDOWN_PERF_OPEN === "1"}, canonicalProbe: ${process.env.AGENTIC_MARKDOWN_CANONICAL_LAB === "1"}, securityProbe: ${process.env.AGENTIC_MARKDOWN_SECURITY_LAB === "1"}, layoutProbe: ${process.env.AGENTIC_MARKDOWN_LAYOUT_LAB === "1"} };`
       : "";
+  // The performance lab replaces the main page and changes worker setup.
+  // Compare ordinary windows with all their usual workers instead.
+  const parserMode = process.env.AGENTIC_MARKDOWN_MAIN_PARSER_LAB;
+  const parserPreload =
+    !labPreload && url === PACKAGED_VIEW_URL &&
+    (parserMode === "baseline" || parserMode === "retain")
+      ? `;globalThis.__AGENTIC_MARKDOWN_MAIN_PARSER_LAB__ = "${parserMode}";`
+      : "";
   const windowState = await loadWindowState();
   const savedFrame = getWindowFrame(windowState) ?? DEFAULT_WINDOW_FRAME;
   const savedZoom = getWindowZoom(windowState) ?? 1;
@@ -79,6 +87,7 @@ export async function createMainWindow({
     preload:
       SHELL_PRELOAD +
       labPreload +
+      parserPreload +
       (url === PACKAGED_VIEW_URL && process.env.AGENTIC_MARKDOWN_PERF_LAB === "1" &&
         process.env.AGENTIC_MARKDOWN_REGION_DOCUMENT_LAB === "1"
         ? ";globalThis.__AGENTIC_MARKDOWN_REGION_DOCUMENT_LAB__ = true;"

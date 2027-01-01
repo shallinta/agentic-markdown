@@ -85,6 +85,8 @@ test("one snapshot counts live displays, not reserved or in-flight capacity", as
     };
     const before = c.getSnapshot();
     expect(sample()).toEqual(full);
+    // A parser-only sample cannot report the split lab's image pool as its own.
+    expect(sampleEditorCaches(c)).toEqual(base);
     expect(sample()).toEqual(full);
     expect(reads).toBe(2);
     expect(c.getSnapshot()).toBe(before);
@@ -137,6 +139,7 @@ test("background-only tree cost excludes shared roots and late replies stay unch
   };
   const sample = () => sampleEditorCaches(controller, images);
   const initial = sample();
+  expect(sampleEditorCaches(controller)).toEqual(initial);
   expect(initial.backgroundTreeBytes).toBeGreaterThan(0);
   expect(initial.backgroundOnlyBytes).toBe(initial.backgroundTreeBytes);
   expect(initial.visibleTreeBytes).toBeGreaterThan(0);

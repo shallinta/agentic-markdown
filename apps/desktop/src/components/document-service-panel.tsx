@@ -31,6 +31,7 @@ import {
 import { longLineProtection } from "@/client/long-line-protection";
 import { attachMainTabActivationCheckpoint } from "@/client/main-tab-activation-checkpoint";
 import { createMainTabRecovery } from "@/client/main-tab-recovery";
+import { createMainParserLab } from "@/client/parser-reuse-sample";
 import { createQuickOpen } from "@/client/quick-open";
 import type { RasterPasteSource } from "@/client/raster-paste-intent";
 import { captureRasterWorkspaceAuthority, createRasterPasteTransport } from "@/client/raster-paste-workspace";
@@ -58,6 +59,7 @@ import type { WorkspaceRevealTarget } from "@/shared/workspace";
 import { ContentSearchPanel } from "./content-search-panel";
 import { CreateMarkdownDialog } from "./create-markdown-dialog";
 import { DocumentDiscardDialog } from "./document-discard-dialog";
+import { EditorCacheProbe } from "./editor-cache-probe";
 import { FocusTraceLab } from "./focus-trace-lab";
 import { MemoryEditor } from "./memory-editor";
 import { canClearPendingWorkspaceRoots, PendingWorkspaceRoots } from "./pending-workspace-roots";
@@ -92,9 +94,13 @@ export function useDocumentWorkspace(beforeDiscard?: () => Promise<void>) {
       electrobun.rpc?.removeMessageListener("recentFilesFailed", report);
     };
   }, []);
+  const [parserLab] = useState(() => createMainParserLab(
+    (globalThis as typeof globalThis & { __AGENTIC_MARKDOWN_MAIN_PARSER_LAB__?: unknown })
+      .__AGENTIC_MARKDOWN_MAIN_PARSER_LAB__
+  ));
   const [controller] = useState(() => {
     const transport = createNativeDocumentTransport();
-    return createDocumentController(transport, discardGuard.ask);
+    return createDocumentController(transport, discardGuard.ask, undefined, undefined, parserLab?.options);
   });
   const [folders] = useState(() =>
     createFolderWorkspace((request) => {
@@ -581,6 +587,7 @@ export function useDocumentWorkspace(beforeDiscard?: () => Promise<void>) {
     preparingSession,
     restoringFile,
     restoreStandalone,
+    parserLab,
     controller,
     folders,
     folderState,
@@ -1018,6 +1025,12 @@ export function DocumentServicePanel({ workspace }: { workspace: Workspace }) {
       aria-label="文档工作区"
     >
       <DocumentTabStrip state={state} controller={controller} />
+      {workspace.parserLab && (
+        <div className="flex min-w-0 shrink-0 items-center gap-2 text-xs">
+          <span>{workspace.parserLab.options.parserRetentionLabBytes ? "保留解析" : "切走暂停"}</span>
+          <EditorCacheProbe controller={controller} parserReuse={workspace.parserLab.sample} buttonClass={buttonClass} />
+        </div>
+      )}
       <div>
         <h1 className="text-xl font-semibold">
           {snapshot?.fileName ??
@@ -1301,6 +1314,7 @@ export function DocumentServicePanel({ workspace }: { workspace: Workspace }) {
           </details>
           <div className="relative flex min-h-0 flex-1 flex-col">
             <MemoryEditor
+              parserReuse={workspace.parserLab?.sample}
               readLocalImage={readLocalImage}
               publishRaster={workspace.publishRaster}
               authorizeRaster={workspace.authorizeRaster}

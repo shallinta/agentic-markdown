@@ -15,7 +15,7 @@ export function EditorCacheProbe({
   buttonClass,
 }: {
   controller: Parameters<typeof sampleEditorCaches>[0];
-  images: Parameters<typeof sampleEditorCaches>[1];
+  images?: Parameters<typeof sampleEditorCaches>[1];
   parserReuse?: ParserReuseSample;
   buttonClass: string;
 }) {
@@ -42,8 +42,11 @@ export function EditorCacheProbe({
         {sample?.reuse &&
           `重挂累计 树复用 ${sample.reuse.treeHits}/${sample.reuse.trees} · 索引复用 ${sample.reuse.indexHits}/${sample.reuse.indexes} · `}
         {sample
-          ? `上次估算（字节） 合计 ${sample.accountedBytes} · 需保留 ${sample.protectedBytes} · 后台独占 ${sample.backgroundOnlyBytes} · 活动及可见树 ${sample.visibleTreeBytes} · 活动及可见索引 ${sample.visibleIndexBytes} · 后台树 ${sample.backgroundTreeBytes} · 后台索引 ${sample.backgroundIndexBytes} · 图片保留 ${sample.retainedImageBytes} · 图片展示 ${sample.presentationBytes} · 另计预留 ${sample.reservedImageBytes} · 在途上限 ${sample.inflightLimitBytes}`
+          ? `${images ? "上次估算" : "仅解析"}（字节） 合计 ${sample.accountedBytes} · 需保留 ${sample.protectedBytes} · 后台独占 ${sample.backgroundOnlyBytes} · 活动及可见树 ${sample.visibleTreeBytes} · 活动及可见索引 ${sample.visibleIndexBytes} · 后台树 ${sample.backgroundTreeBytes} · 后台索引 ${sample.backgroundIndexBytes}`
           : "尚未采样"}
+        {sample &&
+          images &&
+          ` · 图片保留 ${sample.retainedImageBytes} · 图片展示 ${sample.presentationBytes} · 另计预留 ${sample.reservedImageBytes} · 在途上限 ${sample.inflightLimitBytes}`}
       </output>
     </div>
   );

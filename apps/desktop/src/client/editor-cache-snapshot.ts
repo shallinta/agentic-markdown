@@ -1,19 +1,23 @@
 import type { measureMarkdownTrees } from "./markdown-tree-inventory";
 import type { createSharedEditingImageBudget } from "./shared-editing-image-budget";
 
-/** One explicit sample of the controller and the single pool shared by its views. */
+/** The ordinary window samples parsing alone. Only split views share an image pool. */
 export function sampleEditorCaches(
   controller: {
     measureMarkdownTrees(): ReturnType<typeof measureMarkdownTrees>;
   },
-  images: Pick<
+  images?: Pick<
     ReturnType<typeof createSharedEditingImageBudget>,
     "diagnostics" | "reservedBytes"
   >
 ) {
   const trees = controller.measureMarkdownTrees();
-  const { retained, presentation, inflight } = images.diagnostics();
-  const reserved = images.reservedBytes();
+  const {
+    retained = 0,
+    presentation = 0,
+    inflight = 0,
+  } = images?.diagnostics() ?? {};
+  const reserved = images?.reservedBytes() ?? 0;
   // A live image result and its displays are demand-owned. An editing
   // reservation holds capacity only. In-flight transport has a separate bound.
   const visibleTreeBytes =

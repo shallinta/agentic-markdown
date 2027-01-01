@@ -7,6 +7,18 @@ import type { EditorState } from "@codemirror/state";
 
 import { editorFaultSession, type EditorFaultSession } from "./editor-fault";
 import { headingStructureState } from "./heading-structure";
+import { MARKDOWN_DERIVED_TOTAL_BUDGET } from "./markdown-cache-cost";
+
+export function createMainParserLab(mode: unknown) {
+  if (mode !== "baseline" && mode !== "retain") return undefined;
+  return {
+    sample: createParserReuseSample(),
+    options: {
+      parserRetentionLabBytes:
+        mode === "retain" ? MARKDOWN_DERIVED_TOTAL_BUDGET : 0,
+    },
+  };
+}
 
 function completeTree(state: EditorState) {
   const tree = syntaxTree(state);

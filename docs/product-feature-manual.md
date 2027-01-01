@@ -8,6 +8,10 @@
 
 实验台可检查当前文档数需要的最低高度。测试恰好容纳时显示占位实测，测试少 1 px 时提示空间不足，原布局保持。见[F-034d 迭代](iterations/F-034d-secondary-pane-minimum-height.md)。
 
+## 不同文档分别使用脚本和 JSON（F-024ab）
+
+[F-024ab](iterations/F-024ab-fence-window-limit.md)（alpha.452，已代验）。在分栏实验中关闭最后一篇含脚本的文档后，其他文档的 JSON 仍保持高亮。「采样缓存」可分别查看两类线程计数。共享总量限制仅在测试脚本中对照，未改变应用行为。
+
 ## 多篇文档的混合代码高亮实验（F-024aa）
 
 [F-024aa](iterations/F-024aa-fence-module-costs.md)（alpha.452，已代验）。分栏实验中，三篇文档可以同时显示 JavaScript 和 JSON 高亮。把一篇压到只剩标题再展开，高亮会自动恢复。关闭一篇，其他文档保持原有颜色。普通窗口和阅读窗口沿用原有行为。

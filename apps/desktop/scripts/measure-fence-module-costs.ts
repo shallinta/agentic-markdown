@@ -8,6 +8,7 @@ import {
   FENCE_LIMIT,
   readFenceSpans,
   type FenceModule,
+  type FenceRequest,
 } from "../src/client/fence-protocol";
 import { encodeFenceSpans } from "../src/client/fence-spans";
 import type { FenceWorker } from "../src/client/fence-worker-client";
@@ -59,8 +60,21 @@ interface Pending {
 
 // Capture genuine messages at the client boundary. "In flight" ends at
 // delivery or cancellation, not at the end of parsing in the worker.
-function observe() {
+function observe(limit = Infinity) {
   const current = new Map<FenceModule, Pending>();
+  // Experimental transport gate only. The client has already armed its
+  // timeout, so this cannot be used as the application's waiting queue.
+  const blocked = new Map<FenceModule, { units: number; send(): void }>();
+  function pump() {
+    let used = 0;
+    for (const job of current.values()) used += job.units;
+    for (const [id, job] of blocked) {
+      if (used + job.units > limit) continue;
+      blocked.delete(id);
+      job.send();
+      used += job.units;
+    }
+  }
   const closing: Promise<void>[] = [];
   const stats = {
     sent: 0,
@@ -95,44 +109,47 @@ function observe() {
         );
       })
     );
+    function send(request: FenceRequest, units: number) {
+      assert.ok(!current.has(id));
+      const deliver = bridge.onmessage!;
+      const reply: Pending["reply"] = new Promise((resolve, reject) => {
+        worker.onerror = worker.onmessageerror = () =>
+          reject(new Error("Worker error"));
+        worker.onmessage = (event) => {
+          const result = readFenceSpans(event.data, request.id, request.texts);
+          if (!result || result.result.failures)
+            return reject(new Error("Invalid reply"));
+          const bytes = result.rows.reduce(
+            (n, row) => n + (row?.byteLength ?? 0),
+            0
+          );
+          resolve({ bytes, deliver: () => deliver(event) });
+        };
+      });
+      current.set(id, { units, reply });
+      stats.sent++;
+      stats.peakRequests = Math.max(stats.peakRequests, current.size);
+      const pendingUnits = [...current.values()].reduce(
+        (n, p) => n + p.units,
+        0
+      );
+      stats.peakUnits = Math.max(stats.peakUnits, pendingUnits);
+      worker.postMessage(request);
+    }
     const bridge: FenceWorker = {
       onmessage: null,
       onerror: null,
       onmessageerror: null,
       postMessage(request) {
-        assert.ok(!current.has(id));
-        const deliver = bridge.onmessage!;
+        assert.ok(!current.has(id) && !blocked.has(id));
         const units = request.texts.join("").length;
-        const reply: Pending["reply"] = new Promise((resolve, reject) => {
-          worker.onerror = worker.onmessageerror = () =>
-            reject(new Error("Worker error"));
-          worker.onmessage = (event) => {
-            const result = readFenceSpans(
-              event.data,
-              request.id,
-              request.texts
-            );
-            if (!result || result.result.failures)
-              return reject(new Error("Invalid reply"));
-            const bytes = result.rows.reduce(
-              (n, row) => n + (row?.byteLength ?? 0),
-              0
-            );
-            resolve({ bytes, deliver: () => deliver(event) });
-          };
-        });
-        current.set(id, { units, reply });
-        stats.sent++;
-        stats.peakRequests = Math.max(stats.peakRequests, current.size);
-        const pendingUnits = [...current.values()].reduce(
-          (n, p) => n + p.units,
-          0
-        );
-        stats.peakUnits = Math.max(stats.peakUnits, pendingUnits);
-        worker.postMessage(request);
+        blocked.set(id, { units, send: () => send(request, units) });
+        pump();
       },
       terminate() {
         if (current.delete(id)) stats.cancelled++;
+        blocked.delete(id);
+        pump();
         stats.terminated++;
         worker.terminate();
       },
@@ -154,10 +171,11 @@ function observe() {
     assert.equal(current.get(id), job);
     current.delete(id);
     stats.delivered++;
+    pump();
     reply.deliver();
     await sample();
   }
-  return { open, current, stats, sample, release, closing };
+  return { open, current, blocked, stats, sample, release, closing };
 }
 
 type Scenario =
@@ -171,8 +189,17 @@ type Scenario =
   | "partial"
   | "split";
 
-async function run(scenario: Scenario) {
-  const { open, current, stats, sample, release, closing } = observe();
+interface Comparison {
+  shared: boolean;
+  active: number;
+  cancel?: number;
+  activeFirst?: boolean;
+}
+
+async function run(scenario: Scenario, compare?: Comparison) {
+  const { open, current, blocked, stats, sample, release, closing } = observe(
+    compare?.shared ? total : Infinity
+  );
   const create = createFenceModules((id) => Promise.resolve(() => open(id)), {
     waitingPerModule: 1,
   });
@@ -181,14 +208,22 @@ async function run(scenario: Scenario) {
   const completed = new Set<number>();
   const cancelled = new Set<number>();
   const received = views.map(() => new Set<FenceModule>());
+  let round = 0;
+  const first = [0, 0, 0];
+  const last = [0, 0, 0];
   function close(i: number) {
     cancelled.add(i);
     views[i].deactivate();
     views[i].cancel();
   }
   try {
-    if (scenario === "focus") views[2].activate();
-    views.forEach((view, i) => {
+    if (compare) views[compare.active].activate();
+    else if (scenario === "focus") views[2].activate();
+    // A cold batch can request the active view first, before either
+    // module has occupied the window budget. Never preempt running work.
+    const submission = compare?.activeFirst ? [1, 0, 2] : [0, 1, 2];
+    for (const i of submission) {
+      const view = views[i];
       const { texts, languages, expected } = input(i, scenario);
       view.run(
         texts,
@@ -208,23 +243,32 @@ async function run(scenario: Scenario) {
             }
           }
           assert.equal(received[i].size, before + 1);
-          if (!waiting.size) completed.add(i);
+          first[i] ||= round;
+          if (!waiting.size) {
+            last[i] = round;
+            completed.add(i);
+          }
         },
         { document: view, positions: texts.map((_, j) => j * (single + 16)) }
       );
-    });
+    }
     await Promise.resolve();
     await sample();
-    assert.equal(current.size, 2);
+    const limited = compare?.shared === true && scenario === "separate";
+    const preferThird = scenario === "focus" || compare?.active === 2;
+    assert.equal(current.size, limited ? 1 : 2);
+    assert.equal(blocked.size, limited ? 1 : 0);
+    if (limited) assert.ok(blocked.has(compare?.activeFirst ? "json" : js));
     if (scenario === "separate") {
       assert.ok(views.every((view) => !view.hasDeferred()));
     } else {
-      assert.ok(views[scenario === "focus" ? 1 : 2].hasDeferred());
+      assert.ok(views[preferThird ? 1 : 2].hasDeferred());
     }
 
     // Keep A's JSON outstanding while B starts its script. Cancellation
     // can now hit two distinct owners, even with one request per module.
-    if (["partial", "split", "skew"].includes(scenario)) await release(js);
+    if (!compare && ["partial", "split", "skew"].includes(scenario))
+      await release(js);
     const victims: Partial<Record<Scenario, number>> = {
       running: 0,
       queued: 1,
@@ -232,7 +276,8 @@ async function run(scenario: Scenario) {
       partial: 0,
       split: 1,
     };
-    const victim = victims[scenario];
+    const victim = compare?.cancel ?? victims[scenario];
+    const unsent = limited && victim === 1;
     if (victim !== undefined) {
       const previous = [...current.values()];
       close(victim);
@@ -240,32 +285,41 @@ async function run(scenario: Scenario) {
       const late = previous.filter(
         (job) => ![...current.values()].includes(job)
       );
-      assert.equal(
-        late.length,
-        scenario === "running"
-          ? 2
-          : scenario === "partial" || scenario === "split"
-            ? 1
-            : 0
-      );
+      if (compare) {
+        assert.equal(late.length, unsent ? 0 : 1);
+        assert.ok(current.has(victim === 0 ? js : "json"));
+      } else {
+        assert.equal(
+          late.length,
+          scenario === "running"
+            ? 2
+            : Number(["partial", "split"].includes(scenario))
+        );
+      }
       const before = stats.sent;
       for (const job of late) (await job.reply).deliver();
       assert.equal(stats.sent, before);
     }
     while (current.size) {
-      for (const id of grammars) if (current.has(id)) await release(id);
+      round++;
+      const start = new Map(current);
+      for (const id of grammars) {
+        if (current.has(id) && (!compare || current.get(id) === start.get(id)))
+          await release(id);
+      }
     }
-    const order = scenario === "focus" ? [0, 2, 1] : [0, 1, 2];
+    assert.equal(blocked.size, 0);
+    const order = preferThird ? [0, 2, 1] : [0, 1, 2];
     const remaining = order.filter((i) => i !== victim);
     assert.deepEqual(completed, new Set(remaining));
     assert.deepEqual(
       published.json,
-      scenario === "separate" ? [0, 2] : remaining
+      scenario === "separate" ? remaining.filter((i) => i !== 1) : remaining
     );
     assert.deepEqual(
       published.javascript,
       scenario === "separate"
-        ? [1, 2]
+        ? remaining.filter((i) => i !== 0)
         : scenario === "partial"
           ? order
           : remaining
@@ -276,15 +330,26 @@ async function run(scenario: Scenario) {
       published.javascript.length + published.json.length
     );
     assert.equal(stats.peakRequests, 2);
-    assert.equal(
-      stats.peakUnits,
-      scenario === "separate"
-        ? 2 * total
-        : scenario === "skew"
-          ? 2 * (total - 1)
-          : total
-    );
-    assert.equal(stats.created, 2 + stats.cancelled);
+    let peak: number = total;
+    if (!compare?.shared) {
+      if (scenario === "separate") peak = 2 * total;
+      if (scenario === "skew")
+        peak = total - 1 + (preferThird ? single : total - 1);
+    }
+    assert.equal(stats.peakUnits, peak);
+    assert.equal(stats.created, 2 + stats.cancelled + Number(unsent));
+    if (compare) {
+      if (scenario === "separate" && victim === undefined) {
+        const expected = compare.activeFirst ? [2, 1, 3] : [1, 2, 3];
+        assert.deepEqual(last, limited ? expected : [1, 1, 2]);
+      } else if (victim !== undefined) {
+        assert.equal(last[compare.active], 1);
+        assert.equal(first[2], limited ? 2 : 1);
+        assert.equal(last[2], 2);
+      } else {
+        assert.deepEqual(last, preferThird ? [1, 3, 2] : [1, 2, 3]);
+      }
+    }
   } finally {
     views.forEach((_, i) => {
       if (!cancelled.has(i)) close(i);
@@ -294,7 +359,12 @@ async function run(scenario: Scenario) {
   assert.equal(stats.created, stats.terminated);
   assert.equal(stats.created, stats.closed);
   console.info(
-    JSON.stringify({ scenario, ...stats, completed: completed.size })
+    JSON.stringify({
+      scenario,
+      ...stats,
+      completed: completed.size,
+      ...(compare && { ...compare, first, last, round }),
+    })
   );
 }
 
@@ -303,18 +373,30 @@ const guard = setTimeout(() => {
   process.exit(1);
 }, 30000);
 try {
-  for (const scenario of [
-    "balanced",
-    "skew",
-    "separate",
-    "focus",
-    "running",
-    "queued",
-    "deferred",
-    "partial",
-    "split",
-  ] as const)
-    await run(scenario);
+  if (process.argv.includes("--compare-window")) {
+    for (const shared of [false, true]) {
+      await run("balanced", { shared, active: 2 });
+      await run("skew", { shared, active: 1 });
+      await run("skew", { shared, active: 2 });
+      await run("separate", { shared, active: 1 });
+      await run("separate", { shared, active: 1, activeFirst: true });
+      await run("separate", { shared, active: 1, cancel: 0 });
+      await run("separate", { shared, active: 0, cancel: 1 });
+    }
+  } else {
+    for (const scenario of [
+      "balanced",
+      "skew",
+      "separate",
+      "focus",
+      "running",
+      "queued",
+      "deferred",
+      "partial",
+      "split",
+    ] as const)
+      await run(scenario);
+  }
 } finally {
   clearTimeout(guard);
 }

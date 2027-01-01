@@ -47,6 +47,7 @@ export function createRegionFenceSample(
   defer?: Parameters<typeof createEditingFenceHighlighting>[1]
 ) {
   const totals = { javascript: counters(), json: counters() };
+  let sentUnits = 0;
   const observe: FenceWorkerLoader = async (id) => {
     const factory = await load(id);
     const counts = totals[id];
@@ -75,6 +76,7 @@ export function createRegionFenceSample(
         postMessage(request) {
           worker.postMessage(request);
           counts.sent++;
+          for (const text of request.texts) sentUnits += text.length;
         },
         terminate() {
           worker.terminate();
@@ -100,7 +102,21 @@ export function createRegionFenceSample(
   return {
     extension,
     repaint(root: HTMLElement) {
-      return repaintThree(visible(root), () => totals.javascript.sent);
+      const probes = visible(root);
+      const before = sentUnits;
+      const js = totals.javascript.sent;
+      const result = repaintThree(
+        probes,
+        () => totals.javascript.sent + totals.json.sent
+      );
+      if (!result) return;
+      const scripts = totals.javascript.sent - js;
+      return {
+        ...result,
+        scripts,
+        json: result.sent - scripts,
+        units: sentUnits - before,
+      };
     },
     marks(root: HTMLElement) {
       return visible(root).map((probe) => probe.marks());

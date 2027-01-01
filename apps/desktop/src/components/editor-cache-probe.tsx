@@ -63,8 +63,8 @@ export function EditorCacheProbe({
             setSample(undefined);
             setReceipt(
               result
-                ? `上次触发时发送 ${result.sent} · 延后序号 ${result.deferred.join("/") || "无"} · 区间 ${result.marks.join("/")}`
-                : "请先显示三篇各有一处已着色 JS 代码的文档，结束输入后再试"
+                ? `上次触发时发送 ${result.sent}（脚本 ${result.scripts}，JSON ${result.json}，共 ${result.units} 码元） · 未入队序号 ${result.deferred.join("/") || "无"} · 区间 ${result.marks.join("/")}`
+                : "请先显示三篇文档，等每篇的高亮任务完成后再试。每篇限一至两块同种代码（JS 或 JSON），只计入本次高亮范围。"
             );
           }}
         >

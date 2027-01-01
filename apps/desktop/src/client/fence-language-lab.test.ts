@@ -605,22 +605,86 @@ test("region probe rejects a view lost during an earlier repaint without revivin
   }
 });
 
-test("region probe refuses mixed grammars and is absent from direct clients", async () => {
+test("region probe admits exactly the window allowance and resumes both scripts on overflow", async () => {
+  for (const extra of [0, 1]) {
+    const queue = controlled();
+    const replies: (() => void)[] = [];
+    const sent: string[][] = [];
+    const sample = createRegionFenceSample(
+      workerLoader(replies, sent),
+      queue.defer
+    );
+    const [plugin] = sample.extension;
+    const first = '"甲📄"';
+    const second = "22".padEnd(2048 - first.length + extra);
+    const texts = [
+      `~~~json\n${first}\n~~~\n\n~~~json\n${second}\n~~~`,
+      fence("33".padEnd(2048)),
+      fence("44".padEnd(2048)),
+    ];
+    const views = texts.map((text, i) => ({
+      ...editor(text),
+      inView: true,
+      hasFocus: i === 0,
+      update: () => undefined,
+    }));
+    const items = views.map((view) => mount({ plugin }, view));
+    const probes = items.map((item) => item.plugin.probe!);
+    for (const task of queue.tasks.splice(0)) {
+      task();
+      await Promise.resolve();
+      await Promise.resolve();
+      replies.shift()!();
+    }
+    for (let round = 0; round < 2; round++) {
+      const start = sent.length;
+      const receipt = repaintThree(probes, () => sent.length);
+      expect(receipt).toEqual({
+        sent: extra ? 1 : 2,
+        deferred: extra ? [3] : [],
+        marks: [0, 0, 0],
+      });
+      expect(sent.slice(start).flat().join("").length).toBe(
+        extra ? 2049 : 4096
+      );
+      for (let i = 0; i < 3; i++) {
+        replies.shift()!();
+        await Promise.resolve();
+      }
+      expect(sent.slice(start)).toEqual(sent.slice(0, 3));
+      expect(probes.map((probe) => probe.marks())).toEqual([2, 1, 1]);
+      expect(replies).toHaveLength(0);
+    }
+    for (const item of items) item.destroy();
+    expect(sample.read().json).toEqual({ created: 1, terminated: 1, sent: 3 });
+    expect(sample.read().javascript).toEqual({
+      created: 1,
+      terminated: 1,
+      sent: 6,
+    });
+  }
+});
+
+test("region probe refuses mixed grammars, unpainted blocks and a third block, and is absent from direct clients", async () => {
   const queue = controlled();
   const replies: (() => void)[] = [];
   const load = workerLoader(replies);
   const sample = createRegionFenceSample(load, queue.defer);
   const [plugin] = sample.extension;
-  const items = ["~~~json\n1\n~~~", fence("2") + "\n\n" + fence("3")].map(
-    (text) => {
-      const view = { ...editor(text), inView: true, update: () => undefined };
-      return mount({ plugin }, view);
-    }
-  );
-  for (const task of queue.tasks.splice(0)) task();
-  await Promise.resolve();
-  await Promise.resolve();
-  for (const reply of replies) reply();
+  const items = [
+    "~~~json\n1\n~~~\n\n" + fence("2"),
+    fence("2") + "\n\n" + fence(" "),
+    ["1", "2", "3"].map(fence).join("\n\n"),
+  ].map((text) => {
+    const view = { ...editor(text), inView: true, update: () => undefined };
+    return mount({ plugin }, view);
+  });
+  for (const task of queue.tasks.splice(0)) {
+    task();
+    await Promise.resolve();
+    await Promise.resolve();
+    while (replies.length) replies.shift()!();
+  }
   for (const item of items) {
     expect(item.plugin.decorations.size).toBeGreaterThan(0);
     expect(item.plugin.probe?.ready()).toBe(false);

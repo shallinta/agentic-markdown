@@ -440,23 +440,36 @@ function createFenceSession(
       if (modules?.shared && view.hasFocus) modules.activate();
       request(view);
       let destroyed = false;
-      function currentScript() {
+      function currentSample() {
         if (
           destroyed ||
           !view.inView ||
           view.compositionStarted ||
           cancel ||
-          requested?.length !== 1 ||
-          requested[0].language !== "javascript"
+          !requested?.length ||
+          requested.length > 2
         )
           return false;
+        const batch = requested;
+        const language = batch[0].language;
+        if (language !== "javascript" && language !== "json") return false;
         const visible: Body[] = [];
         scanVisible(view, visible, true);
-        return visible.length === 1 && sameBody(visible[0], requested[0]);
+        return (
+          visible.length === batch.length &&
+          visible.every(
+            (body, i) => body.language === language && sameBody(body, batch[i])
+          )
+        );
       }
       function ready() {
         return (
-          currentScript() && !!requested?.[0].painted && decorations.size > 0
+          currentSample() &&
+          !!requested?.every((body) => {
+            if (!body.painted) return false;
+            const mark = decorations.iter(body.from);
+            return !!mark.value && mark.from >= body.from && mark.to <= body.to;
+          })
         );
       }
       return {
@@ -472,7 +485,7 @@ function createFenceSession(
                 request(view, false, true);
                 if (destroyed || generation !== turn) return;
                 view.update([]);
-                return () => generation === turn && currentScript();
+                return () => generation === turn && currentSample();
               },
               deferred: () => modules.hasDeferred(),
               marks: () => decorations.size,

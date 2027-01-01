@@ -1,16 +1,26 @@
 import { expect, test } from "bun:test";
 
 import { undoDepth } from "@codemirror/commands";
-import { language, syntaxTree, foldedRanges } from "@codemirror/language";
+import {
+  ensureSyntaxTree,
+  language,
+  syntaxTree,
+  foldedRanges,
+} from "@codemirror/language";
 import type { EditorState } from "@codemirror/state";
 
 import { analyzeTextFidelity } from "../shared/text-fidelity";
 
-import { asyncMarkdownSession } from "./async-markdown";
+import {
+  asyncMarkdownSession,
+  setMarkdownWorkerFactory,
+  type MarkdownWorker,
+} from "./async-markdown";
 import { createDocumentController } from "./documents";
 import { createEditingImagePool } from "./editing-image-pool";
 import { editingImageField, editingImagesEffect } from "./editing-images";
 import { editorFaultSession, reportEditorFault } from "./editor-fault";
+import { prepareEditorViewState } from "./editor-view-sync";
 import { headingToggleTransaction } from "./heading-folding";
 import {
   headingStructureState,
@@ -20,6 +30,7 @@ import {
 import { summarizeImages } from "./image-summary";
 import { MARKDOWN_DERIVED_TOTAL_BUDGET as limit } from "./markdown-cache-cost";
 import { measureMarkdownTrees } from "./markdown-tree-inventory";
+import type { MarkdownParseResponse } from "./markdown-tree-wire";
 import { parserCostChanged, trimLabParsers } from "./parser-retention-lab";
 import { createRawEditorState, rawText } from "./raw-buffer";
 
@@ -410,9 +421,194 @@ test("visible registration protects over-budget views and stale release cannot e
   }
 });
 
+test("single-view retention keeps ordinary write ownership across tab changes", async () => {
+  for (const [bytes, guard] of [
+    [undefined, false],
+    [limit, false],
+    [limit, true],
+  ] as const) {
+    const { a, b, c, state } = setup(bytes, body, guard);
+    try {
+      await c.select();
+      const first = prepareEditorViewState(c, a)!;
+      const ready = index(first);
+      const oldEdit = first.update({ changes: { from: 0, insert: "旧" } });
+      const oldIndex = first.update({ effects: ready });
+      await c.select();
+      const second = prepareEditorViewState(c, b)!;
+      expect(c.updateEditor(a, oldEdit)).toBe(false);
+      expect(c.updateEditor(a, oldIndex)).toBe(false);
+      expect(c.updateEditor(b, oldIndex)).toBe(false);
+      if (!guard) expect(c.registerVisibleImageView(a)).toBeUndefined();
+      const inactive = state(a);
+      expect(inactive).not.toBe(first);
+      expect(syntaxTree(inactive) === syntaxTree(first)).toBe(!!bytes);
+      // Simulate a deferred index delivered against the current state. Identical
+      // file contents alone must not authorize an index from the other tab.
+      const foreign = inactive.update({ effects: index(second) });
+      expect(c.updateEditor(a, foreign)).toBe(true);
+      expect(state(a).field(headingStructureState)).toBeNull();
+      expect(c.updateEditor(a, state(a).update({ effects: ready }))).toBe(true);
+      expect(state(a).field(headingStructureState)).toBe(
+        bytes ? ready.value : null
+      );
+      const before = state(a);
+      c.activateTab(a);
+      const mounted = prepareEditorViewState(c, a)!;
+      expect(syntaxTree(mounted) === syntaxTree(first)).toBe(!!bytes);
+      expect(mounted.field(headingStructureState)).toBe(
+        bytes ? ready.value : null
+      );
+      expect(
+        c.updateEditor(a, before.update({ selection: { anchor: 2 } }))
+      ).toBe(false);
+      c.activateTab(b);
+      const active = state(b);
+      const draft = state(a).update({
+        changes: { from: 0, insert: "草稿" },
+        userEvent: "input.type",
+      });
+      expect(c.updateEditor(a, draft)).toBe(!guard);
+      expect(c.getEditor(a)!.revision).toBe(guard ? 0 : 1);
+      expect(c.isDirty(a)).toBe(!guard);
+      expect(state(a).field(rawText)).toBe(guard ? body : "草稿" + body);
+      if (!guard) {
+        expect(c.updateEditor(a, state(a).update({ effects: ready }))).toBe(
+          true
+        );
+        expect(state(a).field(headingStructureState)).toBeNull();
+      }
+      expect(c.getSnapshot().snapshot?.documentId).toBe(b);
+      expect(state(b)).toBe(active);
+      expect(c.getEditor(b)!.revision).toBe(0);
+      c.activateTab(a);
+      expect(c.runHistory("undo")).toBe(!guard);
+      expect(state(a).field(rawText)).toBe(body);
+      expect(c.isDirty(a)).toBe(false);
+      await c.reload();
+      expect(state(a).field(editorFaultSession)).not.toBe(
+        first.field(editorFaultSession)
+      );
+      expect(c.updateEditor(a, oldIndex)).toBe(false);
+      expect(c.updateEditor(a, state(a).update({ effects: ready }))).toBe(true);
+      expect(state(a).field(headingStructureState)).toBeNull();
+    } finally {
+      c.dispose();
+    }
+  }
+});
+
+test("single-view idle trim releases a grown background draft without changing the active editor", async () => {
+  const { a, b, c, state } = setup(limit, body, false);
+  try {
+    await c.select();
+    await c.select();
+    const active = state(b);
+    expect(state(a).facet(language)).not.toBeNull();
+    const draft = state(a).update({
+      changes: { from: 0, insert: "段落\n\n".repeat(4200) },
+      userEvent: "input.type",
+    });
+    expect(c.updateEditor(a, draft)).toBe(true);
+    await Bun.sleep(300);
+    expect(state(a).facet(language)).toBeNull();
+    expect(state(a).doc).toBe(draft.state.doc);
+    expect(c.getEditor(a)!.revision).toBe(1);
+    expect(state(b)).toBe(active);
+    c.activateTab(a);
+    expect(c.runHistory("undo")).toBe(true);
+    expect(state(a).field(rawText)).toBe(body);
+  } finally {
+    c.dispose();
+  }
+});
+
+test("a delayed worker reply cannot replace a new parse after a single-view round trip", async () => {
+  // Run the actual worker, but hold the delivery callback across view teardown.
+  const deliveries: Promise<() => void>[] = [];
+  const workers = new Set<Worker>();
+  const previous = setMarkdownWorkerFactory(() => {
+    const worker = new Worker(
+      new URL("./markdown-parser.worker.ts", import.meta.url).href
+    );
+    workers.add(worker);
+    const bridge: MarkdownWorker = {
+      onmessage: null,
+      onerror: null,
+      onmessageerror: null,
+      terminate: () => {
+        workers.delete(worker);
+        worker.terminate();
+      },
+      postMessage(request) {
+        const deliver = bridge.onmessage!;
+        deliveries.push(
+          new Promise((resolve, reject) => {
+            worker.onmessage = (event: MessageEvent<MarkdownParseResponse>) =>
+              resolve(() => deliver(event));
+            worker.onerror = reject;
+            worker.postMessage(request);
+          })
+        );
+      },
+    };
+    return bridge;
+  });
+  const { a, b, c, state } = setup(limit, body, false);
+  try {
+    await c.select();
+    const start = state(a);
+    const session = start.field(asyncMarkdownSession);
+    session.mountView(start);
+    await c.select();
+    session.destroy();
+    expect(state(a).field(asyncMarkdownSession)).toBe(session);
+    c.activateTab(a);
+    session.mountView(state(a));
+    const change = state(a).update({
+      changes: { from: state(a).doc.length, insert: "\n" + "x".repeat(12000) },
+    });
+    expect(c.updateEditor(a, change)).toBe(true);
+    session.acceptViewChange(state(a));
+    await Promise.resolve();
+    const late = await deliveries[0];
+    c.activateTab(b);
+    session.destroy();
+    expect(workers.size).toBe(0);
+    expect(state(a).facet(language)).toBeNull();
+    const other = state(b);
+    late();
+    expect(state(b)).toBe(other);
+    expect(session.retainedTree).toBeUndefined();
+    c.activateTab(a);
+    const current = state(a).field(asyncMarkdownSession);
+    expect(current).not.toBe(session);
+    current.mountView(state(a));
+    await Promise.resolve();
+    const reply = await deliveries[1];
+    late();
+    expect(session.snapshot().completed).toBe(0);
+    expect(current.retainedTree).toBeUndefined();
+    reply();
+    expect(current.snapshot().completed).toBe(1);
+    expect(current.retainedTree).toBeDefined();
+    expect(ensureSyntaxTree(state(a), state(a).doc.length, 1000)).toBe(
+      current.retainedTree!
+    );
+    expect(state(a).field(editorFaultSession).fault).toBeNull();
+    expect(c.getEditor(a)!.revision).toBe(1);
+    expect(c.getEditor(b)!.revision).toBe(0);
+  } finally {
+    setMarkdownWorkerFactory(previous);
+    c.getEditor(a)?.state.field(asyncMarkdownSession, false)?.destroy();
+    for (const worker of workers) worker.terminate();
+    c.dispose();
+  }
+});
+
 test("non-lab, invalid budgets, long lines and larger documents retain no background parser", async () => {
   for (const [budget, text, guard] of [
-    [limit, body, false],
+    [undefined, body, false],
     [0, body, true],
     [limit + 1, body, true],
     [NaN, body, true],

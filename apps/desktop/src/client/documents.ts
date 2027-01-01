@@ -258,7 +258,9 @@ export function createDocumentController(
 ) {
   const activeDocumentInputOnly = options.activeDocumentInputOnly === true;
   const labBytes = options.parserRetentionLabBytes ?? 0;
-  const retainInLab = activeDocumentInputOnly && Number.isSafeInteger(labBytes) &&
+  // Retention is opt-in. A single view can keep the ordinary controller's
+  // background write contract without registering any visible split views.
+  const retainInLab = Number.isSafeInteger(labBytes) &&
     labBytes > 0 && labBytes <= MARKDOWN_DERIVED_TOTAL_BUDGET;
   let state: DocumentViewState = {
     entries: [],

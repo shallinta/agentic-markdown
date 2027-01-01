@@ -3,6 +3,7 @@ import { afterEach, expect, spyOn, test } from "bun:test";
 import { undo, redo } from "@codemirror/commands";
 import {
   ensureSyntaxTree,
+  ParseContext,
   syntaxTree,
   syntaxTreeAvailable,
 } from "@codemirror/language";
@@ -112,6 +113,117 @@ test("grammar mismatch in reply or nested wire faults before accepting an old nu
   }
 });
 const dense = "**bold** [link](x) &amp; ".repeat(9000);
+
+test("remount before a view update leaves only the live parser waiting for its worker", async () => {
+  const workers: ControlledWorker[] = [];
+  setMarkdownWorkerFactory(() => {
+    const worker = new ControlledWorker();
+    workers.push(worker);
+    return worker;
+  });
+  const skip = spyOn(ParseContext, "getSkippingParser");
+  try {
+    const text = "# Title\n\n" + "a".repeat(12000);
+    let state = createRawEditorState(text);
+    const session = state.field(asyncMarkdownSession);
+    try {
+      for (let i = 0; i < 3; i++) {
+        session.mount(state);
+        if (i === 1) {
+          // Prepare a replacement state without delivering a view update.
+          state = state.update({ changes: { from: 1, insert: "#" } }).state;
+        }
+        session.destroy();
+      }
+      expect(skip.mock.calls.length).toBeGreaterThanOrEqual(2);
+      expect(skip.mock.calls.every(([until]) => !until)).toBe(true);
+      expect(workers.every((worker) => worker.terminated)).toBe(true);
+      session.mount(state);
+      ensureSyntaxTree(state, state.doc.length, 100);
+      expect(syntaxTreeAvailable(state)).toBe(false);
+      const wait = skip.mock.calls[skip.mock.calls.length - 1]?.[0];
+      expect(wait).toBeDefined();
+      expect(workers).toHaveLength(4);
+      workers[3].complete();
+      await wait;
+      expect(
+        ensureSyntaxTree(state, state.doc.length, 100)?.topNode.firstChild?.name
+      ).toBe("ATXHeading2");
+      expect(state.field(rawText)).toBe("#" + text);
+      expect(state.field(editorFaultSession).fault).toBeNull();
+      expect(session.snapshot()).toMatchObject({ started: 4, completed: 1 });
+    } finally {
+      session.destroy();
+    }
+  } finally {
+    skip.mockRestore();
+  }
+});
+
+for (const replacement of ["short", "X".repeat(12000)]) {
+  test(`replacing a pending document (${replacement.length} units) wakes only a retained view`, async () => {
+    setMarkdownWorkerFactory(() => new ControlledWorker());
+    for (const remount of [true, false]) {
+      const state = createRawEditorState("a".repeat(12000));
+      const session = state.field(asyncMarkdownSession);
+      try {
+        session.mount(state);
+        const previous = session.request(state.doc);
+        let woke = false;
+        void previous.promise.then(() => {
+          woke = true;
+        });
+        const next = state.update({
+          changes: { from: 0, to: state.doc.length, insert: replacement },
+        }).state;
+        if (remount) {
+          session.destroy();
+          session.mount(next);
+        }
+        await Promise.resolve();
+        await Promise.resolve();
+        expect(woke).toBe(!remount);
+        expect(next.field(rawText)).toBe(replacement);
+      } finally {
+        session.destroy();
+      }
+    }
+  });
+}
+
+test("a queued edit subscribes to its own completion while the previous parse is running", async () => {
+  const worker = new ControlledWorker();
+  setMarkdownWorkerFactory(() => worker);
+  let state = createRawEditorState("# Title\n\n" + "a".repeat(12000));
+  const session = state.field(asyncMarkdownSession);
+  const skip = spyOn(ParseContext, "getSkippingParser");
+  try {
+    session.mount(state);
+    state = state.update({ changes: { from: 0, to: 1, insert: "X" } }).state;
+    ensureSyntaxTree(state, state.doc.length, 100);
+    const wait = skip.mock.calls[skip.mock.calls.length - 1]?.[0];
+    expect(wait).toBeDefined();
+    let ready = false;
+    const wake = wait!.then(() => {
+      ready = true;
+    });
+    expect(worker.requests).toHaveLength(1);
+    worker.complete();
+    await Promise.resolve();
+    expect(ready).toBe(false);
+    expect(worker.requests).toHaveLength(2);
+    worker.complete();
+    await wake;
+    expect(ready).toBe(true);
+    expect(
+      ensureSyntaxTree(state, state.doc.length, 100)?.topNode.firstChild?.name
+    ).toBe("Paragraph");
+    expect(session.snapshot().staleDiscarded).toBe(1);
+  } finally {
+    session.destroy();
+    skip.mockRestore();
+  }
+});
 
 for (const [route, body] of [
   [

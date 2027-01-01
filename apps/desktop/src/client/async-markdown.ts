@@ -70,6 +70,7 @@ export class MarkdownParseSession {
   readonly policy = workPolicy;
   private worker?: MarkdownWorker;
   private active = false;
+  private viewGeneration = 0;
   private serial = 0;
   private latest?: Request;
   private running?: Request;
@@ -93,7 +94,8 @@ export class MarkdownParseSession {
   constructor(private readonly fault: EditorFaultSession) {}
   request(doc: Text): Request {
     if (this.latest?.doc === doc) return this.latest;
-    this.latest?.resolve();
+    const wakePrevious = this.latest?.resolve;
+    const generation = this.viewGeneration;
     let resolve = () => {
       /* Assigned by the synchronous Promise executor below. */
     };
@@ -126,7 +128,13 @@ export class MarkdownParseSession {
       }, 32);
     }
     // Avoid flattening/posting the document inside synchronous state.update.
-    queueMicrotask(() => this.pump());
+    queueMicrotask(() => {
+      // A state replacement can destroy the old view in this same turn.
+      // Resolving its wait would let its scheduler request stale text.
+      if (generation !== this.viewGeneration) return;
+      wakePrevious?.();
+      this.pump();
+    });
     return this.latest;
   }
   mount(state: EditorState) {
@@ -155,6 +163,17 @@ export class MarkdownParseSession {
   activate() {
     this.active = true;
     this.pump();
+  }
+  parseRequest(doc: Text) {
+    // CM carries unconsumed placeholder waits across states. Never attach
+    // one while preparing a new document: it may outlive the view that
+    // starts the job. Mount and doc changes schedule a parse on their own.
+    const subscribe = this.active && this.latest?.doc === doc;
+    const request = this.request(doc);
+    return {
+      tree: request.tree,
+      until: subscribe ? request.promise : undefined,
+    };
   }
   snapshot() {
     const cost = this.latest?.cost;
@@ -198,18 +217,25 @@ export class MarkdownParseSession {
   }
   /** A short document keeps its live View but no longer owns background work. */
   cancelPending() {
-    const active = this.active;
-    const latest = this.latest;
-    const running = this.running;
-    this.destroy();
-    this.active = active;
+    const wakeLatest = this.latest?.resolve;
+    const wakeRunning = this.running?.resolve;
+    this.clearWork();
     // The language still exists. Release its old readiness wait without
     // publishing an obsolete tree; the next parse uses the short-text path.
-    latest?.resolve();
-    running?.resolve();
+    if (!wakeLatest && !wakeRunning) return;
+    const generation = this.viewGeneration;
+    queueMicrotask(() => {
+      if (generation !== this.viewGeneration) return;
+      wakeLatest?.();
+      wakeRunning?.();
+    });
   }
   destroy() {
     this.active = false;
+    this.viewGeneration++;
+    this.clearWork();
+  }
+  private clearWork() {
     // Do not wake CM's retired parse scheduler after its language field was removed.
     this.latest = this.running = undefined;
     if (this.quietTimer) clearTimeout(this.quietTimer);
@@ -339,14 +365,13 @@ export class AsyncLongLineParser extends Parser {
     const session = state?.field(asyncMarkdownSession, false);
     if (!state || !session?.factory || !needsBackgroundParsing(state))
       return this.synchronous.startParse(input, fragments, ranges);
-    const request = session.request(state.doc);
-    if (!request.tree)
-      return ParseContext.getSkippingParser(request.promise).startParse(
+    const { tree, until } = session.parseRequest(state.doc);
+    if (!tree)
+      return ParseContext.getSkippingParser(until).startParse(
         input,
         fragments,
         ranges
       );
-    const tree = request.tree;
     let stopped: number | null = null;
     return {
       advance: () => tree,

@@ -31,11 +31,15 @@ import type {
 } from "./image-summary-types";
 import { imagePlaceholder, type ImageTransport } from "./local-images";
 import { longLineProtection } from "./long-line-protection";
+import type { createSharedEditingImageBudget } from "./shared-editing-image-budget";
+
+type ViewPool = Pick<EditingImagePool, "acquire" | "invalidate" | "dispose">;
 
 interface Binding {
   current: () =>
     (ImageSummaryIdentity & { handle: string; assetEpoch: string }) | null;
   transport: ImageTransport;
+  sharedBudget?: ReturnType<typeof createSharedEditingImageBudget>;
   failed: (retry: () => void) => void;
 }
 const bindings = new WeakMap<EditorView, Binding>();
@@ -72,7 +76,7 @@ export function registerEditingImages(
 export interface EditingImageItem {
   semantic: ImageSemantic;
   source: ImageSource;
-  pool: EditingImagePool;
+  pool: ViewPool;
   valid: () => boolean;
   width?: number;
   height?: number;
@@ -385,7 +389,7 @@ export function currentImageCandidates(
 
 export class EditingImages {
   private owner: ReturnType<typeof createImageSummaryOwner> | undefined;
-  private pool: EditingImagePool | undefined;
+  private pool: ViewPool | undefined;
   private poolKey = "";
   private poolHandle = "";
   private queryTree: ReturnType<typeof syntaxTree> | undefined;
@@ -452,7 +456,9 @@ export class EditingImages {
         this.pool.invalidate();
       else {
         this.pool?.dispose();
-        this.pool = createEditingImagePool(source.handle, binding.transport);
+        this.pool = binding.sharedBudget
+          ? binding.sharedBudget.attach(source.handle, binding.transport)
+          : createEditingImagePool(source.handle, binding.transport);
       }
       this.poolKey = key;
       this.poolHandle = source.handle;

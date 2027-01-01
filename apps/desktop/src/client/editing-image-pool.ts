@@ -153,10 +153,14 @@ export function createEditingImagePool(
         for (const lease of entry.leases) publish(lease, { status: "failed" });
         return;
       }
-      const cost = value.data.length * 2 + value.width * value.height * 4;
-      if (retained + presentation + cost > MAX_IMAGE_CACHE_BYTES) {
+      const pixels = value.width * value.height * 4;
+      const cost = value.data.length * 2 + pixels;
+      // Never retain an image that cannot display even its first occurrence.
+      // Otherwise two invisible cached results can permanently block each other.
+      const admission = cost + pixels;
+      if (retained + presentation + admission > MAX_IMAGE_CACHE_BYTES) {
         entry.status = "budget";
-        budgetBlocked.set(entry, { cost, release });
+        budgetBlocked.set(entry, { cost: admission, release });
         for (const lease of entry.leases) publish(lease, { status: "budget" });
         return;
       }

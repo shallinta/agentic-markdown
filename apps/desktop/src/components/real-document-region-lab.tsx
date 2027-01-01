@@ -6,6 +6,7 @@ import { isExternalTextTarget } from "@/client/history-target";
 import { moveRealRegionDocument, prepareMainTransferToSecondary, prepareSecondaryReturn, projectRealRegionDocuments, reorderRealRegionDocuments, routeWorkspaceOpenReceipt, type RealRegionAllocation } from "@/client/real-document-region-lab";
 import { resizeSecondaryPaneDivider } from "@/client/secondary-pane-divider";
 import { SECONDARY_MIN_HEIGHT } from "@/client/secondary-pane-height";
+import { createSharedEditingImageBudget } from "@/client/shared-editing-image-budget";
 import { routeSourceModeShortcut } from "@/client/source-mode-shortcut";
 import { createFolderWorkspace } from "@/client/workspace";
 import { CommandProvider, useCommands, useRegisterCommands } from "@/commands";
@@ -72,6 +73,7 @@ export function RealDocumentRegionLab() {
 }
 
 function RealDocumentRegionViews() {
+  const [sharedImageBudget] = useState(() => createSharedEditingImageBudget());
   const [controller] = useState(() => createDocumentController(createNativeDocumentTransport(), discardGuard.ask,
     undefined, undefined, { activeDocumentInputOnly: true }));
   const [folders] = useState(() => createFolderWorkspace((request) => {
@@ -573,7 +575,7 @@ function RealDocumentRegionViews() {
     <div key={documentId} className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
       <MemoryEditor controller={controller} documentId={documentId}
         frozen={state.frozen || state.busy} passive={activeId !== documentId}
-        readLocalImage={readLocalImage} assetEpoch={folderState.assetEpochs?.[handle]} retainVisibleImages
+        readLocalImage={readLocalImage} assetEpoch={folderState.assetEpochs?.[handle]} sharedImageBudget={sharedImageBudget}
         autoFocusOnMount={false} preserveViewportOnSync />
     </div>
   );

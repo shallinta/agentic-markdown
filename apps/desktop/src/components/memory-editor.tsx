@@ -55,6 +55,7 @@ import {
   type RasterPasteTransport,
 } from "@/client/raster-paste-intent";
 import { editorOffset, rawOffset, rawText } from "@/client/raw-buffer";
+import type { createSharedEditingImageBudget } from "@/client/shared-editing-image-budget";
 import { planSourceIndentation } from "@/client/source-indentation";
 import {
   isOrdinaryIndentation,
@@ -97,7 +98,7 @@ export function MemoryEditor({
   authorizeRaster,
   autoFocusOnMount = true,
   preserveViewportOnSync = false,
-  retainVisibleImages = false,
+  sharedImageBudget,
   passive = false,
   checkpointOnScroll = false,
 }: {
@@ -110,7 +111,7 @@ export function MemoryEditor({
   authorizeRaster?: AuthorizeRasterPaste;
   autoFocusOnMount?: boolean;
   preserveViewportOnSync?: boolean;
-  retainVisibleImages?: boolean;
+  sharedImageBudget?: ReturnType<typeof createSharedEditingImageBudget>;
   passive?: boolean;
   checkpointOnScroll?: boolean;
 }) {
@@ -152,7 +153,7 @@ export function MemoryEditor({
       // Wait for its next state notification; never mount an unaccepted state.
       return controller.subscribe(() => setMountAttempt((value) => value + 1));
     }
-    const registerImages = () => retainVisibleImages ? controller.registerVisibleImageView(documentId) : undefined;
+    const registerImages = () => sharedImageBudget ? controller.registerVisibleImageView(documentId) : undefined;
     let visibleImages = registerImages();
     const initialState = controller.getEditor(documentId)!.state;
     const scrollTo = controller.getScrollSnapshot(documentId);
@@ -353,10 +354,11 @@ export function MemoryEditor({
     const removeImages = registerEditingImages(
       view,
       {
+        sharedBudget: sharedImageBudget,
         current: () => {
           const snapshot = controller.getSnapshot(),
             current = controller.getEditor(documentId);
-          const owner = retainVisibleImages
+          const owner = sharedImageBudget
             ? visibleImages?.snapshot(view.state)
             : currentView() ? snapshot.snapshot : null;
           if (
@@ -385,7 +387,7 @@ export function MemoryEditor({
           };
         },
         transport: (request) => {
-          if (retainVisibleImages && visibleImages?.snapshot(view.state)?.handle !== request.handle)
+          if (sharedImageBudget && visibleImages?.snapshot(view.state)?.handle !== request.handle)
             return Promise.reject(new Error("Image view expired"));
           return imageInputs.current.readLocalImage!(request);
         },
@@ -976,7 +978,7 @@ export function MemoryEditor({
     };
     // A new view only on document switch; transactions preserve its DOM/IME.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [controller, documentId, mountAttempt, checkpointOnScroll, retainVisibleImages]);
+  }, [controller, documentId, mountAttempt, checkpointOnScroll, sharedImageBudget]);
   useLayoutEffect(() => {
     const view = viewRef.current;
     if (!view) return;

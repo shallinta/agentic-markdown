@@ -1,5 +1,9 @@
 # 迁出能力承接登记
 
+## F-039h 实验窗口共用图片预算（2027-01-01）
+
+主副区实测释放后补位，已修复多图互占。OBL-024 继续跟踪三篇同时打开时的收缩释放、统一配额和回收。见 [F-039h 迭代](iterations/F-039h-shared-view-image-budget.md)。
+
 ## F-039g 可见文档的本地图片归属（2027-01-01）
 
 隔离主副区实测不同目录的同名图片随文档显示，普通窗口重读及切换回归通过。OBL-024 仍需验证跨视图总量及释放后补位。见 [F-039g 迭代](iterations/F-039g-visible-image-ownership.md)。
@@ -1061,7 +1065,7 @@ OBL-065 的当前编辑/源码/安全源码保存链路已有 [F-013b 受托窗�
 | OBL-021 | F-005 / Q-22 | F-019 | 解析派生缓存分类配额、总上限、淘汰及观测 | 待承接 | — | — |
 | OBL-022 | F-005 / Q-22 | F-024 | 重模块/渲染缓存分类配额、总上限、淘汰及观测 | 待承接 | — | — |
 | OBL-023 | F-005 / Q-22 | F-025 | 扫描派生缓存分类配额、总上限、淘汰及观测 | 实现中 | [F-025a](./iterations/F-025a-safe-folder-workspace.md) | 2026-10-04 alpha.73 非离线本片受托 Agent 代验通过，非用户亲验；完整义务仍实现中；本片局部承接，完整责任及后续消费者开放，F-025a-offline-final留最终人工，不断网。 |
-| OBL-024 | F-005 / Q-22 | F-039 | 多文档可重建缓存统一配额/总上限/LRU观测；文本、撤销、模式、锚点和 revision 永不驱逐 | 实现中 | [F-039c](./iterations/F-039c-inactive-cache-inventory.md)、[F-039d](./iterations/F-039d-editing-image-pool.md)、[F-039e](./iterations/F-039e-shared-image-budget.md)、[F-039f](./iterations/F-039f-image-budget-retry.md)、[F-039g](./iterations/F-039g-visible-image-ownership.md) | 2027-01-01 已验后台字段、图片计量、共享池补位实验和编辑池重试，隔离主副区图片归属已代验，完整配额及淘汰仍开放 |
+| OBL-024 | F-005 / Q-22 | F-039 | 多文档可重建缓存统一配额/总上限/LRU观测；文本、撤销、模式、锚点和 revision 永不驱逐 | 实现中 | [F-039c](./iterations/F-039c-inactive-cache-inventory.md)、[F-039d](./iterations/F-039d-editing-image-pool.md)、[F-039e](./iterations/F-039e-shared-image-budget.md)、[F-039f](./iterations/F-039f-image-budget-retry.md)、[F-039g](./iterations/F-039g-visible-image-ownership.md)、[F-039h](./iterations/F-039h-shared-view-image-budget.md) | 2027-01-01 已验后台字段、图片计量、共享池补位实验和编辑池重试，隔离主副区图片归属及共享补位已代验，完整配额及淘汰仍开放 |
 | OBL-025 | F-005 / Q-22 | F-063 | 文件名查询缓存纳入分类配额与总上限；无缓存时记录不适用理由 | 实现中 | [F-063a](./iterations/F-063a-quick-open.md) | 无跨查询缓存；查询暂存与probe响应纳联合模型并有定向释放回归，非实测堆峰值。alpha183有限实测经独立最终复核与主线有限批准通过，极端实际大树与后续消费者保持开放。 |
 | OBL-026 | F-005 / Q-22 | F-064 | 搜索/索引可重建缓存分类配额、总上限、淘汰及观测 | 待承接 | — | — |
 | OBL-027 | F-007 / U-01 | F-012 | 编辑模式基础装饰外观接入，切换 token 不触发重解析；F-012c 覆盖标题、粗体、斜体和行内代码及标题缩进修复；未来扩展外观由未关闭 OBL-068（F-012 主承接、F-042 协作）继承验证，不以本片关闭替代 | 已验收 | [F-012c](./iterations/F-012c-basic-live-formatting.md) | 2026-09-26 用户确认 alpha.19 标题修复验收通过，连同 alpha.18 基础验收关闭本片范围；见迭代第 5 节末尾。其余延期及父功能未完成状态不变。 |

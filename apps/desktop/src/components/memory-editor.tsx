@@ -14,9 +14,11 @@ import { CALLOUT_SUMMARY_CONFIG } from "@/client/callout-summary-protocol";
 import { registerPairingView } from "@/client/contextual-pairing";
 import { recoveredViewportEditorOffset, type createDocumentController } from "@/client/documents";
 import {
+  editingImagePlugin,
   registerEditingImages,
   observeEditingImages,
 } from "@/client/editing-images";
+import type { MainImageSample } from "@/client/editor-cache-snapshot";
 import {
   editorFaultSession,
   type EditorFaultSession,
@@ -101,6 +103,7 @@ export function MemoryEditor({
   autoFocusOnMount = true,
   preserveViewportOnSync = false,
   sharedImageBudget,
+  mainImageSample,
   parserReuse,
   switchTiming,
   passive = false,
@@ -116,6 +119,7 @@ export function MemoryEditor({
   autoFocusOnMount?: boolean;
   preserveViewportOnSync?: boolean;
   sharedImageBudget?: ReturnType<typeof createSharedEditingImageBudget>;
+  mainImageSample?: MainImageSample;
   parserReuse?: ParserReuseSample;
   switchTiming?: TabSwitchTiming;
   passive?: boolean;
@@ -406,6 +410,18 @@ export function MemoryEditor({
       },
       controller.subscribe
     );
+    // A reload can replace the plugin without remounting MemoryEditor.
+    const stopImageSample = mainImageSample?.mount(() => {
+      if (
+        !currentView() ||
+        controller.getEditor(documentId)?.state !== view.state ||
+        view.state.field(editorFaultSession) !== registeredSession ||
+        registeredSession.fault ||
+        controller.getMode(documentId) !== "editing" ||
+        controller.isSafeSource(documentId)
+      ) return;
+      return view.plugin(editingImagePlugin)?.imageDiagnostics();
+    });
     const removeCallout = registerCalloutView(
       view,
       () => {
@@ -941,6 +957,7 @@ export function MemoryEditor({
       releaseQuickFocus();
       removeEmojiCompletion();
       removeCallout();
+      stopImageSample?.();
       removeImages();
       toast.dismiss(imageToast);
       toast.dismiss(calloutToast);
@@ -989,7 +1006,7 @@ export function MemoryEditor({
     };
     // A new view only on document switch; transactions preserve its DOM/IME.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [controller, documentId, mountAttempt, checkpointOnScroll, sharedImageBudget, parserReuse, switchTiming]);
+  }, [controller, documentId, mountAttempt, checkpointOnScroll, sharedImageBudget, mainImageSample, parserReuse, switchTiming]);
   useLayoutEffect(() => {
     const view = viewRef.current;
     if (!view) return;

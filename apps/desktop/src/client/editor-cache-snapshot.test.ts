@@ -6,7 +6,11 @@ import {
 } from "../shared/local-images";
 
 import { createDualActiveEditorLab } from "./dual-readonly-editor-lab";
-import { sampleEditorCaches } from "./editor-cache-snapshot";
+import { createEditingImagePool } from "./editing-image-pool";
+import {
+  createMainImageSample,
+  sampleEditorCaches,
+} from "./editor-cache-snapshot";
 import {
   headingStructureReady,
   headingStructureSteps,
@@ -40,6 +44,70 @@ const empty = {
   inflightLimitBytes: 0,
 };
 const inflightLimitBytes = Math.ceil(MAX_IMAGE_BYTES / 3) * 4 * 2;
+
+const noTrees = {
+  measureMarkdownTrees: () => measureMarkdownTrees(new Map(), () => "active"),
+};
+
+test("main view registration is lazy and cleanup belongs to one mount", () => {
+  const images = createMainImageSample();
+  let reads = 0;
+  const read = () => ({ retained: ++reads, presentation: 0, inflight: 0 });
+  const first = images.mount(read);
+  const second = images.mount(read);
+  first();
+  expect(reads).toBe(0);
+  expect(sampleEditorCaches(noTrees, images).accountedBytes).toBe(1);
+  const last = images.mount(noop);
+  expect(sampleEditorCaches(noTrees, images)).toEqual(empty);
+  last();
+  expect(sampleEditorCaches(noTrees, images)).toEqual(empty);
+  second();
+  expect(reads).toBe(1);
+});
+
+test("main sample follows pool replacement and ignores late images", async () => {
+  const images = createMainImageSample();
+  const sample = () => sampleEditorCaches(noTrees, images);
+  let finish: () => void = noop;
+  const old = createEditingImagePool(
+    "old",
+    (request) =>
+      new Promise((resolve) => {
+        finish = () => resolve(success(request));
+      })
+  );
+  const next = createEditingImagePool("next", (request) =>
+    Promise.resolve(success(request))
+  );
+  let current = old;
+  const unmount = images.mount(() => current.diagnostics());
+  try {
+    old.acquire("a.png", noop);
+    expect(sample()).toEqual({ ...empty, inflightLimitBytes });
+    current = next;
+    expect(sample()).toEqual(empty);
+    finish();
+    await Bun.sleep(0);
+    expect(old.diagnostics().retained).toBe(32);
+    expect(sample()).toEqual(empty);
+    next.acquire("b.png", noop);
+    next.acquire("%62.png", noop);
+    await Bun.sleep(0);
+    expect(sample()).toEqual({
+      ...empty,
+      retainedImageBytes: 32,
+      presentationBytes: 48,
+      protectedBytes: 80,
+      accountedBytes: 80,
+    });
+    unmount();
+    expect(sample()).toEqual(empty);
+  } finally {
+    old.dispose();
+    next.dispose();
+  }
+});
 
 test("one snapshot counts live displays, not reserved or in-flight capacity", async () => {
   const {

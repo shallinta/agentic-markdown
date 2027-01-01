@@ -34,6 +34,8 @@ test("only explicit ordinary window experiments create counters and retain never
     expect(createMainParserLab(value)).toBeUndefined();
   const baseline = createMainParserLab("baseline")!;
   const retained = createMainParserLab("retain")!;
+  expect(baseline.images).not.toBe(retained.images);
+  expect(createMainParserLab("grace")!.images.diagnostics()).toBeUndefined();
   expect(baseline.options.parserRetentionLabBytes).toBe(0);
   expect(baseline.options.parserDecisions).toBeUndefined();
   expect(retained.options.parserRetentionLabBytes).toBe(

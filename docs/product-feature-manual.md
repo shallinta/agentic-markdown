@@ -56,6 +56,8 @@
 
 [图片与解析共用预算](iterations/F-039al-shared-image-parser-budget.md)（alpha.417，仅分栏实验）。设置 `AGENTIC_MARKDOWN_PERF_LAB=1`、`AGENTIC_MARKDOWN_REGION_DOCUMENT_LAB=1` 和 `AGENTIC_MARKDOWN_PERF_PARSER_WORK=1`。点击「采样缓存」可比较大图进入视口前后的「后台独占」。空间不足时，后台标签的语法树和索引可以释放，正文、草稿与撤销记录保留。两篇都可见时优先保留，合计估算允许超过 24 MiB。读数不代表实际内存用量。普通窗口未启用此策略。
 
+[普通窗口图片计量](iterations/F-039am-main-image-accounting.md)（F-039am，alpha.418，仅主窗解析实验，已代验）。将 `AGENTIC_MARKDOWN_MAIN_PARSER_LAB` 设为 `baseline`、`retain` 或 `grace`，查看本地图片后点「采样缓存」。合计包括解析、图片保留和图片展示的估算值，在途上限单列，普通窗口没有分栏编辑预留。读数停留在上次采样，切换标签或模式后需再点一次。计量只覆盖当前编辑视图的图片池，不能据此判断系统是否已回收内存。
+
 [多标签回归](iterations/F-039s-multitab-tree-budget.md)（alpha.400）。实测打开五篇文档后，切回首篇可以撤销临时编辑。正常退出并重启，重新授权原目录后，五篇已保存文档按原顺序恢复，仍选中退出前的标签。此轮未更改缓存策略。
 
 [分栏与后台文档计量](iterations/F-039r-tree-ownership-by-visibility.md)（alpha.400）。内部诊断能区分活动文档、其余可见文档和后台文档占用的语法树，用户无需设置。普通窗口切换标签、分栏实验窗口来回移动文档后，都能保留草稿和撤销历史。本轮未启用新的缓存淘汰策略。

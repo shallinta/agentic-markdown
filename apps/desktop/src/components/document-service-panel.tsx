@@ -1032,7 +1032,7 @@ export function DocumentServicePanel({ workspace }: { workspace: Workspace }) {
       {workspace.parserLab && (
         <div className="flex min-w-0 shrink-0 items-center gap-2 text-xs">
           <span>{workspace.parserLab.label}</span>
-          <EditorCacheProbe controller={controller} parserReuse={workspace.parserLab.sample} switchTiming={workspace.parserLab.timing} parserDecisions={workspace.parserLab.options.parserDecisions} buttonClass={buttonClass} />
+          <EditorCacheProbe controller={controller} images={workspace.parserLab.images} parserReuse={workspace.parserLab.sample} switchTiming={workspace.parserLab.timing} parserDecisions={workspace.parserLab.options.parserDecisions} buttonClass={buttonClass} />
         </div>
       )}
       <div>
@@ -1318,6 +1318,7 @@ export function DocumentServicePanel({ workspace }: { workspace: Workspace }) {
           </details>
           <div className="relative flex min-h-0 flex-1 flex-col">
             <MemoryEditor
+              mainImageSample={workspace.parserLab?.images}
               parserReuse={workspace.parserLab?.sample}
               switchTiming={workspace.parserLab?.timing}
               readLocalImage={readLocalImage}

@@ -1,15 +1,35 @@
+import type { EditingImagePool } from "./editing-image-pool";
 import type { measureMarkdownTrees } from "./markdown-tree-inventory";
-import type { createSharedEditingImageBudget } from "./shared-editing-image-budget";
 
-/** The ordinary window samples parsing alone. Only split views share an image pool. */
+type ImageCosts = Pick<
+  ReturnType<EditingImagePool["diagnostics"]>,
+  "retained" | "presentation" | "inflight"
+>;
+
+// One main view at a time. Never fall back to an earlier view after unmount.
+export function createMainImageSample() {
+  let current: { read(): ImageCosts | undefined } | undefined;
+  return {
+    mount(read: () => ImageCosts | undefined) {
+      const owner = { read };
+      current = owner;
+      return () => {
+        if (current === owner) current = undefined;
+      };
+    },
+    diagnostics: () => current?.read(),
+  };
+}
+export type MainImageSample = ReturnType<typeof createMainImageSample>;
+
 export function sampleEditorCaches(
   controller: {
     measureMarkdownTrees(): ReturnType<typeof measureMarkdownTrees>;
   },
-  images?: Pick<
-    ReturnType<typeof createSharedEditingImageBudget>,
-    "diagnostics" | "reservedBytes"
-  >
+  images?: {
+    diagnostics(): ImageCosts | undefined;
+    reservedBytes?(): number;
+  }
 ) {
   const trees = controller.measureMarkdownTrees();
   const {
@@ -17,7 +37,7 @@ export function sampleEditorCaches(
     presentation = 0,
     inflight = 0,
   } = images?.diagnostics() ?? {};
-  const reserved = images?.reservedBytes() ?? 0;
+  const reserved = images?.reservedBytes?.() ?? 0;
   // A live image result and its displays are demand-owned. An editing
   // reservation holds capacity only. In-flight transport has a separate bound.
   const visibleTreeBytes =

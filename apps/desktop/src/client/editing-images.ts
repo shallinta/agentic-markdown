@@ -37,6 +37,7 @@ import { longLineProtection } from "./long-line-protection";
 import type { createSharedEditingImageBudget } from "./shared-editing-image-budget";
 
 type ViewPool = Pick<EditingImagePool, "acquire" | "invalidate" | "dispose"> & {
+  diagnostics?: EditingImagePool["diagnostics"];
   beginEdit?: () => void;
   expire?: () => void;
 };
@@ -453,6 +454,9 @@ export class EditingImages {
       this.known.clear();
     }
     this.observe();
+  }
+  imageDiagnostics() {
+    if (!this.dead) return this.pool?.diagnostics?.();
   }
   observe() {
     if (this.dead || this.queued) return;

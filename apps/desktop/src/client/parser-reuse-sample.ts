@@ -5,6 +5,7 @@ import {
 } from "@codemirror/language";
 import type { EditorState } from "@codemirror/state";
 
+import { createMainImageSample } from "./editor-cache-snapshot";
 import { editorFaultSession, type EditorFaultSession } from "./editor-fault";
 import { headingStructureState } from "./heading-structure";
 import { MARKDOWN_DERIVED_TOTAL_BUDGET } from "./markdown-cache-cost";
@@ -18,6 +19,7 @@ export function createMainParserLab(mode: unknown) {
   return {
     label: mode === "grace" ? "有限暂留" : retain ? "保留解析" : "切走暂停",
     sample: createParserReuseSample(),
+    images: createMainImageSample(),
     timing: createTabSwitchTiming(),
     options: {
       parserGraceLab: mode === "grace",

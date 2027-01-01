@@ -5,7 +5,7 @@ export interface MappedFence {
   to: number;
   units: number;
   // Pairs of source offsets relative to from. Exclude prefixes and LF.
-  lines: Uint16Array;
+  lines: Uint16Array | Uint32Array;
 }
 
 export function mappedText(doc: Text, body: MappedFence) {
@@ -35,5 +35,9 @@ export function mappedSpans({ lines }: MappedFence, row: Uint16Array) {
     }
     at = end + 1;
   }
-  return Uint16Array.from(fields);
+  // Only local source positions can exceed 16 bits. The worker still
+  // operates on the compact, decoded code and uses its original format.
+  return lines instanceof Uint32Array
+    ? Uint32Array.from(fields)
+    : Uint16Array.from(fields);
 }

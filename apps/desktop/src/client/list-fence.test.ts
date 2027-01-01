@@ -5,6 +5,7 @@ import type { SyntaxNode } from "@lezer/common";
 import { parser } from "@lezer/javascript";
 
 import { parseReadingMarkdown } from "./canonical-parser";
+import { fenceColors } from "./fence-colors";
 import { encodeFenceSpans } from "./fence-spans";
 import { listFence } from "./list-fence";
 import { mappedSpans, mappedText } from "./mapped-fence";
@@ -113,6 +114,68 @@ test("later fences use the item marker width without trimming the code's own ind
   }
 });
 
+test("list padding matches canonical code on marker lines and after descriptions", () => {
+  for (const marker of ["-", "10)", "123456789."]) {
+    for (let left = 0; left <= 3; left++) {
+      for (let gap = 1; gap <= 4; gap++) {
+        const prefix = " ".repeat(left) + marker + " ".repeat(gap);
+        const pad = " ".repeat(prefix.length);
+        for (const intro of ["", "说明\n\n" + pad]) {
+          const source = [
+            prefix + intro + "~~~js",
+            pad + "/* 茶🙂",
+            "",
+            pad + "  x */",
+            pad + "42",
+            pad + "~~~",
+          ].join("\n");
+          const { text } = project(source)!;
+          const list = parseReadingMarkdown(source).children[0];
+          const parts = list.type === "list" && list.children[0].children;
+          const code = parts && parts[parts.length - 1];
+          expect(code && code.type === "code" && code.value).toBe(text);
+          expect(text).toBe("/* 茶🙂\n\n  x */\n42");
+        }
+      }
+    }
+  }
+});
+
+test("wide source offsets survive both mapping and painting without widening worker offsets", () => {
+  const prefix = "   123456789.    ";
+  const pad = " ".repeat(prefix.length);
+  for (const [count, trim, end] of [
+    [3640, 4, 65535],
+    [3640, 3, 65536],
+    [4094, 0, 73711],
+  ]) {
+    const source =
+      prefix +
+      "~~~js\n" +
+      (pad + "\n").repeat(count).slice(trim) +
+      pad +
+      "42\n" +
+      pad +
+      "~~~";
+    const { body, text } = project(source)!;
+    expect(text).toBe("\n".repeat(count) + "42");
+    expect(body.to - body.from).toBe(end);
+    const wire = encodeFenceSpans([text], parser)[0]!;
+    expect(wire).toBeInstanceOf(Uint16Array);
+    const row = mappedSpans(body, wire);
+    const size = end > 65535 ? 4 : 2;
+    expect(body.lines.BYTES_PER_ELEMENT).toBe(size);
+    expect(row.BYTES_PER_ELEMENT).toBe(size);
+    const marks = fenceColors([body], [row]);
+    expect(marks.size).toBe(1);
+    const token = marks.iter();
+    expect(token.from).toBe(source.indexOf("42"));
+    expect(token.to).toBe(body.from + end);
+    if (count === 4094)
+      expect(project(source.replace("42", "420"))).toBeUndefined();
+  }
+});
+
 test("skip incomplete, nested, misaligned and ambiguous list prefixes", () => {
   for (const source of [
     "- ~~~js\n  x",
@@ -120,11 +183,13 @@ test("skip incomplete, nested, misaligned and ambiguous list prefixes", () => {
     "- ~~~js\n  x\n   ~~~",
     "- ~~~js\n x\n  ~~~",
     "- ~~~js\n\tx\n  ~~~",
-    "-  ~~~js\n   x\n   ~~~",
+    "-  ~~~js\n   x\n    ~~~",
     "- first\n\n    ~~~js\n    x\n    ~~~",
-    "-  first\n\n   ~~~js\n   x\n   ~~~",
+    "-  first\n\n    ~~~js\n    x\n    ~~~",
     "- first\n\n\t~~~js\n\tx\n\t~~~",
-    " - first\n\n   ~~~js\n   x\n   ~~~",
+    " - first\n\n    ~~~js\n    x\n    ~~~",
+    "-\tfirst\n\n    ~~~js\n    x\n    ~~~",
+    "-     first\n\n  ~~~js\n  x\n  ~~~",
     "- first\n  - next\n    ~~~js\n    x\n    ~~~",
     "- first\n\n~~~js\nx\n~~~",
     "- - ~~~js\n    x\n    ~~~",

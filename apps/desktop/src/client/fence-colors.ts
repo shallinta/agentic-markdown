@@ -2,7 +2,7 @@ import { RangeSetBuilder } from "@codemirror/state";
 import { Decoration, EditorView, type DecorationSet } from "@codemirror/view";
 
 import { fenceTokens } from "./fence-presentation";
-import { FENCE_STYLES, type FenceRows } from "./fence-protocol";
+import { FENCE_STYLES } from "./fence-protocol";
 
 export { boundedFenceRows } from "./fence-presentation";
 
@@ -20,7 +20,7 @@ function tokenMark(id: number) {
 /** Ordered, validated rows use the same LF coordinates as the editor. */
 export function fenceColors(
   bodies: readonly { from: number; to: number }[],
-  rows: FenceRows,
+  rows: readonly (Uint16Array | Uint32Array | null)[],
   retain?: (index: number) => DecorationSet | undefined
 ) {
   const builder = new RangeSetBuilder<Decoration>();

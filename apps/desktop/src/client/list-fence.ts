@@ -4,8 +4,7 @@ import type { SyntaxNode } from "@lezer/common";
 import { FENCE_LIMIT } from "./fence-protocol";
 import type { MappedFence } from "./mapped-fence";
 
-// Restrict the opener to a direct top-level item and one separating space.
-// This gives us a known continuation width without expanding tabs.
+// Only direct top-level items with an unambiguous space-only prefix.
 export function listFence(
   doc: Text,
   fence: SyntaxNode
@@ -22,18 +21,21 @@ export function listFence(
   // A paragraph or another fence can precede this one. Read only the
   // owning item's marker, even when the item starts outside the viewport.
   const mark = item.firstChild;
-  if (mark?.name !== "ListMark") return;
+  if (mark?.name !== "ListMark" || mark.to - mark.from > 10) return;
+  const first = doc.lineAt(mark.from);
+  if (mark.from - first.from > 3) return;
+  // At most four separator spaces. Check the next character too so a
+  // fifth space, tab or empty marker line cannot supply a false width.
+  const prefix = /^ {0,3}(?:[-*+]|[0-9]{1,9}[.)]) {1,4}(?=[^ \t\r\n])/.exec(
+    doc.sliceString(first.from, Math.min(first.to, mark.to + 5))
+  );
+  if (!prefix) return;
   const open = doc.lineAt(fence.from);
-  const width = mark.to - mark.from + 1;
+  const width = prefix[0].length;
   const close = fence.lastChild;
   if (
-    width > 11 ||
     fence.from - open.from !== width ||
-    doc.lineAt(mark.from).from !== mark.from ||
-    !/^(?:[-*+]|[0-9]{1,9}[.)]) [^ \t\r\n]$/.test(
-      doc.sliceString(mark.from, mark.to + 2)
-    ) ||
-    (mark.from !== open.from &&
+    (first.from !== open.from &&
       doc.sliceString(open.from, fence.from) !== " ".repeat(width)) ||
     close?.name !== "CodeMark" ||
     close.from <= open.to
@@ -42,10 +44,10 @@ export function listFence(
   const end = doc.lineAt(close.from);
   const from = open.to + 1;
   const to = end.from - 1;
-  // At 4096 units and 11 columns the largest relative offset is 49163.
+  // At most one prefix per LF plus the first line's prefix.
   if (
     to <= from ||
-    to - from > Math.min(0xffff, (width + 1) * FENCE_LIMIT.single + width) ||
+    to - from > (width + 1) * FENCE_LIMIT.single + width ||
     close.from - end.from !== width ||
     doc.sliceString(end.from, close.from) !== " ".repeat(width)
   )
@@ -87,5 +89,11 @@ export function listFence(
     cursor.from !== close.from
   )
     return;
-  return { from, to, units, lines: Uint16Array.from(lines) };
+  return {
+    from,
+    to,
+    units,
+    lines:
+      to - from > 0xffff ? Uint32Array.from(lines) : Uint16Array.from(lines),
+  };
 }

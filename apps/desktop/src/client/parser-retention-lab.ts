@@ -21,19 +21,31 @@ import { measureMarkdownTrees } from "./markdown-tree-inventory";
 const labUnits = 16 * 1024;
 type Estimates = WeakMap<Tree | HeadingStructure, number>;
 
-function cost(state: EditorState, estimates?: Estimates) {
+function cost(state: EditorState, estimates?: Estimates, stats?: CostStats) {
   const tree = syntaxTree(state);
+  if (stats) {
+    stats.checked++;
+    stats.treeUnits += tree.length;
+    stats.docUnits += state.doc.length;
+  }
   if (
     !state.facet(language) ||
     state.doc.length > labUnits ||
     needsBackgroundParsing(state) ||
     isSafeSource(state) ||
-    state.field(editorFaultSession).fault ||
+    state.field(editorFaultSession).fault
+  ) {
+    if (stats) stats.excluded++;
+    return Infinity;
+  }
+  if (
     !tree.type.isTop ||
     tree.length !== state.doc.length ||
     !syntaxTreeAvailable(state, state.doc.length)
-  )
+  ) {
+    if (stats) stats.incomplete++;
     return Infinity;
+  }
   // An immutable index identifies its tree too. With no index, cache only
   // the bare tree. A separate worker root can change without a transaction:
   // bypass the memo entirely until this editor has just one root again.
@@ -56,6 +68,76 @@ function cost(state: EditorState, estimates?: Estimates) {
   return bytes;
 }
 
+function costStats() {
+  return {
+    checked: 0,
+    treeUnits: 0,
+    docUnits: 0,
+    incomplete: 0,
+    excluded: 0,
+    bytes: 0,
+  };
+}
+type CostStats = ReturnType<typeof costStats>;
+export type TrimTrigger = "active" | "tabs" | "idle" | "other";
+
+interface Decision {
+  trigger: TrimTrigger;
+  pinned: CostStats;
+  background: CostStats;
+  total: number;
+  kept: number;
+  overBudget: number;
+}
+
+function describe(s: CostStats) {
+  if (!s.checked) return "未核算";
+  const status =
+    s.incomplete || s.excluded
+      ? `未就绪${s.incomplete} 排除${s.excluded}`
+      : `${s.bytes}B`;
+  return `${s.treeUnits}/${s.docUnits} ${status}`;
+}
+
+function formatDecision({
+  trigger,
+  pinned,
+  background,
+  total,
+  kept,
+  overBudget,
+}: Decision) {
+  const label = {
+    active: "激活",
+    tabs: "标签变化",
+    idle: "延后",
+    other: "其他",
+  }[trigger];
+  return `${label} 保护 ${describe(pinned)} 后台核算 ${background.checked}/${total} ${describe(background)} 超额${overBudget} 保留${kept}`;
+}
+
+// Store scalar data only. The ordinary experiment has one protected editor.
+// Counts distinguish a skipped candidate from a measured zero-byte one.
+export function createParserDecisions() {
+  const recent: Decision[] = [];
+  return {
+    read: () => recent.map(formatDecision),
+    begin(trigger: TrimTrigger) {
+      const pinned = costStats();
+      const background = costStats();
+      return {
+        pinned,
+        background,
+        record(total: number, kept: number, overBudget: number) {
+          recent.push({ trigger, pinned, background, total, kept, overBudget });
+          if (recent.length > 12) recent.shift();
+        },
+      };
+    },
+  };
+}
+export type ParserDecisions = ReturnType<typeof createParserDecisions>;
+
 // Compare identities only. A completed index can arrive after the tree, even
 // when there is no further input or change of tab.
 export function parserCostChanged(before: EditorState, after: EditorState) {
@@ -74,24 +156,32 @@ export function trimLabParsers(
   protectedView: (id: string, state: EditorState) => boolean,
   budget: number,
   pause: (id: string) => void,
-  estimates?: Estimates
+  estimates?: Estimates,
+  trace?: ReturnType<ParserDecisions["begin"]>
 ) {
   const candidates = new Set<string>();
   let remaining = budget;
   for (const [id, { state }] of editors) {
-    if (protectedView(id, state)) remaining -= cost(state, estimates);
-    else if (state.facet(language)) candidates.add(id);
+    if (protectedView(id, state)) {
+      const bytes = cost(state, estimates, trace?.pinned);
+      if (trace) trace.pinned.bytes += bytes;
+      remaining -= bytes;
+    } else if (state.facet(language)) candidates.add(id);
   }
+  const total = candidates.size;
+  let overBudget = 0;
   let retained = false;
   for (const id of recent) {
     if (!candidates.has(id) || remaining <= 0) continue;
-    const bytes = cost(editors.get(id)!.state, estimates);
+    const bytes = cost(editors.get(id)!.state, estimates, trace?.background);
+    if (trace) trace.background.bytes += bytes;
     if (bytes <= remaining) {
       remaining -= bytes;
       candidates.delete(id);
       retained = true;
-    }
+    } else if (trace && Number.isFinite(bytes)) overBudget++;
   }
   for (const id of candidates) pause(id);
+  trace?.record(total, total - candidates.size, overBudget);
   return retained;
 }

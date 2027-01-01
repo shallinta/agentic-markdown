@@ -59,7 +59,7 @@ import {
 import type { HeadingAction } from "./heading-folding";
 import { MARKDOWN_DERIVED_TOTAL_BUDGET } from "./markdown-cache-cost";
 import { measureMarkdownTrees } from "./markdown-tree-inventory";
-import { parserCostChanged, trimLabParsers } from "./parser-retention-lab";
+import { parserCostChanged, trimLabParsers, type ParserDecisions, type TrimTrigger } from "./parser-retention-lab";
 import { createRawEditorState, editorOffset, rawText, sourceSearchPresentation } from "./raw-buffer";
 import { incrementalSave } from "./save-channel";
 import { createSearchStore } from "./source-search-store";
@@ -254,7 +254,7 @@ export function createDocumentController(
     Promise.resolve(false),
   capabilityTimeoutMs = 5000,
   onTiming?: (phase: "stateCreateMs", ms: number) => void,
-  options: { activeDocumentInputOnly?: boolean; parserRetentionLabBytes?: number } = {}
+  options: { activeDocumentInputOnly?: boolean; parserRetentionLabBytes?: number; parserDecisions?: ParserDecisions } = {}
 ) {
   const activeDocumentInputOnly = options.activeDocumentInputOnly === true;
   const labBytes = options.parserRetentionLabBytes ?? 0;
@@ -973,9 +973,9 @@ export function createDocumentController(
   function scheduleParserTrim() {
     clearTimeout(trimTimer);
     trimPending = true;
-    trimTimer = setTimeout(trimRetainedParsers, 200);
+    trimTimer = setTimeout(() => trimRetainedParsers("idle"), 200);
   }
-  function trimRetainedParsers() {
+  function trimRetainedParsers(trigger: TrimTrigger = "other") {
     cancelParserTrim();
     // Even a synchronous trim from view registration could invalidate an
     // exact-state receipt. Resume after the protected operation publishes.
@@ -986,7 +986,8 @@ export function createDocumentController(
     hasRetainedParser = trimLabParsers(
       editors, recentTabIds,
       (id, editor) => state.snapshot?.documentId === id || hasVisibleView(id, editor),
-      labBytes, id => setViewResources(id, "pause"), parserEstimates
+      labBytes, id => setViewResources(id, "pause"), parserEstimates,
+      options.parserDecisions?.begin(trigger)
     );
   }
   let recentTabSwitch: { order: readonly string[]; index: number; generation: number } | undefined;
@@ -1058,7 +1059,7 @@ export function createDocumentController(
     adopt?.();
     syncRecentTabOrder(previousTabs, previousId);
     if (retainInLab && (previousId !== nextId || previousTabs !== next.tabs))
-      trimRetainedParsers();
+      trimRetainedParsers(previousId !== nextId ? "active" : "tabs");
     else if (trimPending && trimTimer === undefined && canTrimParsers())
       scheduleParserTrim();
     if (previousTabs !== next.tabs) prunePinnedTabs(next.tabs);

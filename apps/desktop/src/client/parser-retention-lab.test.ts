@@ -31,11 +31,20 @@ import { summarizeImages } from "./image-summary";
 import { MARKDOWN_DERIVED_TOTAL_BUDGET as limit } from "./markdown-cache-cost";
 import { measureMarkdownTrees } from "./markdown-tree-inventory";
 import type { MarkdownParseResponse } from "./markdown-tree-wire";
-import { parserCostChanged, trimLabParsers } from "./parser-retention-lab";
+import {
+  createParserDecisions,
+  parserCostChanged,
+  trimLabParsers,
+} from "./parser-retention-lab";
 import { createRawEditorState, rawText } from "./raw-buffer";
 
 const body = "# 标题\n\n中文 **粗体**\n\n# 末尾\n\n结束";
-function setup(bytes?: number, first = body, guard = true) {
+function setup(
+  bytes?: number,
+  first = body,
+  guard = true,
+  parserDecisions?: ReturnType<typeof createParserDecisions>
+) {
   const docs = [first, body, body].map((text, i) => ({
     documentId: crypto.randomUUID(),
     handle: crypto.randomUUID(),
@@ -64,7 +73,11 @@ function setup(bytes?: number, first = body, guard = true) {
     () => Promise.resolve(true),
     undefined,
     undefined,
-    { activeDocumentInputOnly: guard, parserRetentionLabBytes: bytes }
+    {
+      activeDocumentInputOnly: guard,
+      parserRetentionLabBytes: bytes,
+      parserDecisions,
+    }
   );
   const [a, b, d] = docs.map((x) => x.documentId);
   const state = (id: string) => c.getEditor(id)!.state;
@@ -345,6 +358,79 @@ test("a switch takes over a pending check and protects the new active parser", a
     expect(state(b).facet(language)).toBeNull();
   } finally {
     c.dispose();
+  }
+});
+
+test("decision history distinguishes protected partial trees from skipped or excluded candidates", () => {
+  const decisions = createParserDecisions();
+  const partial = createRawEditorState("# title\n\nbody\n\n".repeat(600));
+  const full = createRawEditorState(body);
+  const excluded = createRawEditorState("x".repeat(17000));
+  const tree = syntaxTree(partial);
+  expect(tree.length).toBeLessThan(partial.doc.length);
+  function run(
+    active: EditorState,
+    candidate: EditorState,
+    bytes: number,
+    trace: boolean
+  ) {
+    const paused: string[] = [];
+    const retained = trimLabParsers(
+      new Map([
+        ["protected", { state: active }],
+        ["secret.md", { state: candidate }],
+      ]),
+      ["protected", "secret.md"],
+      (id) => id === "protected",
+      bytes,
+      (id) => paused.push(id),
+      undefined,
+      trace ? decisions.begin("active") : undefined
+    );
+    return { retained, paused };
+  }
+  function check(active: EditorState, candidate: EditorState, bytes = limit) {
+    const result = run(active, candidate, bytes, true);
+    expect(result).toEqual(run(active, candidate, bytes, false));
+    const rows = decisions.read();
+    const row = rows[rows.length - 1];
+    expect(row).not.toContain("secret.md");
+    expect(row).not.toContain("title");
+    return row;
+  }
+  expect(check(partial, full)).toContain(
+    `保护 ${tree.length}/${partial.doc.length} 未就绪1 排除0 后台核算 0/1 未核算`
+  );
+  expect(syntaxTree(partial)).toBe(tree);
+  expect(check(full, partial)).toContain("未就绪1 排除0 超额0 保留0");
+  expect(check(full, excluded)).toContain("未就绪0 排除1 超额0 保留0");
+  expect(check(full, full, cost(full))).toContain("后台核算 0/1 未核算");
+  expect(check(full, full, cost(full) * 2 - 1)).toContain("超额1 保留0");
+  expect(check(full, full, cost(full) * 2)).toContain(
+    `${cost(full)}B 超额0 保留1`
+  );
+});
+
+test("ordinary activation traces are bounded, detached from samples and disabled without retention", async () => {
+  for (const budget of [limit, 0]) {
+    const decisions = createParserDecisions();
+    const { a, b, c } = setup(budget, body, false, decisions);
+    try {
+      await c.select();
+      await c.select();
+      for (let i = 0; i < 15; i++) c.activateTab(i % 2 ? b : a);
+      const rows = decisions.read();
+      expect(rows).toHaveLength(budget ? 12 : 0);
+      for (const row of rows) {
+        expect(row).toStartWith("激活 保护");
+        expect(row).toContain("后台核算 1/1");
+        expect(row).toEndWith("保留1");
+      }
+      rows.length = 0;
+      expect(decisions.read()).toHaveLength(budget ? 12 : 0);
+    } finally {
+      c.dispose();
+    }
   }
 });
 

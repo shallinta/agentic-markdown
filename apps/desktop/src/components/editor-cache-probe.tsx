@@ -1,10 +1,12 @@
 import { useState } from "react";
 
 import { sampleEditorCaches } from "@/client/editor-cache-snapshot";
+import type { ParserDecisions } from "@/client/parser-retention-lab";
 import type { ParserReuseSample } from "@/client/parser-reuse-sample";
 import type { TabSwitchTiming } from "@/client/tab-switch-timing";
 
 type Sample = ReturnType<typeof sampleEditorCaches> & {
+  decisions?: string[];
   reuse?: ReturnType<ParserReuseSample["read"]>;
   timing?: ReturnType<TabSwitchTiming["read"]>;
 };
@@ -15,12 +17,14 @@ export function EditorCacheProbe({
   images,
   parserReuse,
   switchTiming,
+  parserDecisions,
   buttonClass,
 }: {
   controller: Parameters<typeof sampleEditorCaches>[0];
   images?: Parameters<typeof sampleEditorCaches>[1];
   parserReuse?: ParserReuseSample;
   switchTiming?: TabSwitchTiming;
+  parserDecisions?: ParserDecisions;
   buttonClass: string;
 }) {
   const [sample, setSample] = useState<Sample>();
@@ -35,6 +39,7 @@ export function EditorCacheProbe({
             ...sampleEditorCaches(controller, images),
             reuse: parserReuse?.read(),
             timing: switchTiming?.read(),
+            decisions: parserDecisions?.read(),
           })
         }
       >
@@ -54,6 +59,8 @@ export function EditorCacheProbe({
           ` · 图片保留 ${sample.retainedImageBytes} · 图片展示 ${sample.presentationBytes} · 另计预留 ${sample.reservedImageBytes} · 在途上限 ${sample.inflightLimitBytes}`}
         {sample?.timing &&
           ` · 切换毫秒（激活/挂载/帧一/帧二） 完成 ${sample.timing.completed} · 中断 ${sample.timing.interrupted} · 最近 ${sample.timing.recent.map((row) => row.map((ms) => ms.toFixed(1)).join("/")).join(" ")}`}
+        {sample?.decisions &&
+          ` · 最近判断（树长/正文长度） ${sample.decisions.join(" · ") || "暂无"}`}
       </output>
     </div>
   );

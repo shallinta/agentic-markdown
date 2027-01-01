@@ -34,10 +34,12 @@ test("only explicit ordinary window experiments create counters and retain never
     expect(createMainParserLab(value)).toBeUndefined();
   const baseline = createMainParserLab("baseline")!;
   const retained = createMainParserLab("retain")!;
-  expect(baseline.options).toEqual({ parserRetentionLabBytes: 0 });
-  expect(retained.options).toEqual({
-    parserRetentionLabBytes: MARKDOWN_DERIVED_TOTAL_BUDGET,
-  });
+  expect(baseline.options.parserRetentionLabBytes).toBe(0);
+  expect(baseline.options.parserDecisions).toBeUndefined();
+  expect(retained.options.parserRetentionLabBytes).toBe(
+    MARKDOWN_DERIVED_TOTAL_BUDGET
+  );
+  expect(retained.options.parserDecisions?.read()).toEqual([]);
   const state = indexed();
   retained.sample.mount(state)(state);
   retained.sample.mount(state);

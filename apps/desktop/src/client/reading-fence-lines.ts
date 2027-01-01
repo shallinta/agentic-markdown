@@ -35,3 +35,64 @@ export function readingFenceLines(node: Code, source: string): number {
   while (source[cursor] === " " || source[cursor] === "\t") cursor++;
   return cursor === to ? rows - 1 : rows;
 }
+
+/** Top-level fences only. Removing indentation can join unrelated CR and LF
+ * tokens, even at the two breaks trimmed by the Markdown decoder. */
+export function readingFenceValue(node: Code, source: string, lines: number) {
+  const { value, position } = node;
+  const from = position?.start.offset;
+  const to = position?.end.offset;
+  if (lines < 2 || from === undefined || to === undefined) return value;
+  let indent = 0;
+  while (indent < 3 && source[from - indent - 1] === " ") indent++;
+  if (!indent) return value;
+
+  let rows = 1;
+  for (let i = 0; i < value.length; i++) {
+    if (value[i] === "\n" || (value[i] === "\r" && value[i + 1] !== "\n"))
+      rows++;
+  }
+  if (rows === lines) return value;
+
+  const raw = source.slice(from, to);
+  const breaks = /\r\n?|\n/g;
+  const opening = breaks.exec(raw);
+  if (!opening) return value;
+  let decoded = opening[0];
+  let repaired = "";
+  let pendingCR = 0;
+  for (let row = 0; row < lines; row++) {
+    const start = breaks.lastIndex;
+    const match = breaks.exec(raw);
+    const last = row === lines - 1;
+    if (!match && !last) return value;
+    const end = match?.index ?? raw.length;
+    let at = start;
+    while (at < start + indent && raw[at] === " ") at++;
+    // A tab crossing the removed prefix leaves spaces up to column four.
+    const tab = at < start + indent && raw[at] === "\t";
+    const payload =
+      (tab ? " ".repeat(4 - indent) : "") +
+      raw.slice(tab ? at + 1 : at, end).replace(/\0/g, "\uFFFD");
+    const eol = match?.[0] ?? "";
+    decoded += payload + eol;
+    // Only separate collisions inside the body. Preserve genuine CRLF
+    // and every other unambiguous separator for the clipboard.
+    // A collision consumes the whole run: changing only its last CR
+    // to LF would just move the collision one row earlier.
+    if (pendingCR && (payload || last || eol !== "\r")) {
+      const collision = !last && !payload && eol === "\n";
+      repaired += (collision ? "\n" : "\r").repeat(pendingCR);
+      pendingCR = 0;
+    }
+    repaired += payload;
+    if (!last) {
+      if (eol === "\r") pendingCR++;
+      else repaired += eol;
+    }
+  }
+  // Require exact agreement with the decoder, including outer trimming.
+  return decoded.replace(/^(\r?\n|\r)|(\r?\n|\r)$/g, "") === value
+    ? repaired
+    : value;
+}

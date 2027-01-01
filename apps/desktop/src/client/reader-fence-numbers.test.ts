@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 
 import { parseReadingMarkdown } from "./canonical-parser";
 import { readerRowStarts, visibleReaderRows } from "./reader-fence-numbers";
-import { readingFenceLines } from "./reading-fence-lines";
+import { readingFenceLines, readingFenceValue } from "./reading-fence-lines";
 
 test("degenerate glyph rectangles never create a full block of labels", () => {
   const value = "x\n".repeat(99999) + "y";
@@ -21,10 +21,9 @@ test("degenerate glyph rectangles never create a full block of labels", () => {
 function layout(source: string) {
   const code = parseReadingMarkdown(source).children[0];
   if (code.type !== "code") throw Error("expected code");
-  return {
-    value: code.value,
-    starts: readerRowStarts(code.value, readingFenceLines(code, source)),
-  };
+  const count = readingFenceLines(code, source);
+  const value = readingFenceValue(code, source, count);
+  return { value, starts: readerRowStarts(value, count) };
 }
 
 test("empty, blank, trailing, unclosed and ambiguous source rows", () => {
@@ -44,8 +43,39 @@ test("empty, blank, trailing, unclosed and ambiguous source rows", () => {
       new Int32Array([0, 1 + eol.length])
     );
   }
-  expect(layout("  ~~~\r  a\r  \n  b\n~~~").starts).toBeUndefined();
+  expect(layout("  ~~~\r  a\r  \n  b\n~~~").starts).toEqual(
+    new Int32Array([0, ~2, 3])
+  );
   expect(readerRowStarts("a\nb", 1)).toBeUndefined();
+});
+
+test("indented blanks keep separate breaks without splitting genuine CRLF", () => {
+  for (const indent of [" ", "  ", "   "]) {
+    for (const opening of ["\n", "\r\n", "\r"]) {
+      for (const closing of ["\n", "\r\n", "\r", ""]) {
+        const source =
+          ["~~~js" + opening, "\n", "\t甲📄\r", "\n", "乙\r\n", "丙\r", closing]
+            .map((line) => (line.startsWith("\t") ? line : indent + line))
+            .join("") + (closing ? "~~~" : "");
+        const expected =
+          "\n" + " ".repeat(4 - indent.length) + "甲📄\n\n乙\r\n丙\r";
+        const { value, starts } = layout(source);
+        expect(value).toBe(expected);
+        expect(starts?.length).toBe(6);
+      }
+    }
+  }
+  expect(layout("  ~~~\r\n  a\r\n  b\r\n~~~").value).toBe("a\r\nb");
+});
+
+test("separating a collision does not merge the preceding bare CR", () => {
+  for (const count of [2, 3, 10000]) {
+    const { value, starts } = layout(
+      " ~~~\n a" + "\r ".repeat(count) + "\n b\n~~~"
+    );
+    expect(value).toBe("a" + "\n".repeat(count + 1) + "b");
+    expect(starts?.length).toBe(count + 2);
+  }
 });
 
 test("wraps are not numbered, viewport clipping uses the first visual row", () => {

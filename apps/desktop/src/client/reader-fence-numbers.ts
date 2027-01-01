@@ -3,7 +3,7 @@ import {
   isOwnedReadingCode,
   originalFenceText,
 } from "./reading-code-ownership";
-import { readingFenceLines } from "./reading-fence-lines";
+import { readingFenceLines, readingFenceValue } from "./reading-fence-lines";
 import {
   isOwnedReadingCodeFoldBody,
   type ReadingHeadingFolds,
@@ -14,8 +14,7 @@ import type { ReadingSearchRegistry } from "./reading-search-registry";
 type Tree = ReturnType<typeof parseReadingMarkdown>;
 
 // Work in UTF-16 offsets in the single existing Text, never Markdown offsets.
-// Indentation stripping can turn two independent line breaks into a CRLF.
-// Don't guess a row in that case.
+// Don't guess a row if the decoded text still disagrees with the source.
 export function readerRowStarts(value: string, count: number) {
   if (!Number.isSafeInteger(count) || count <= 0 || count > value.length + 1)
     return;
@@ -98,7 +97,10 @@ export function bindReaderFenceNumbers(
   host.style.setProperty("--number-width", digits + "ch");
   host.classList.add("reader-numbered");
   host.append(layer);
-  const cache = new WeakMap<HTMLElement, Int32Array | null>();
+  const cache = new WeakMap<
+    HTMLElement,
+    { starts: Int32Array; value: string } | null
+  >();
   const range = doc.createRange();
   let frame = 0,
     disposed = false;
@@ -129,30 +131,27 @@ export function bindReaderFenceNumbers(
       const text = code?.firstChild;
       if (
         code?.localName !== "code" ||
-        (text
-          ? text.nodeType !== 3 ||
-            text.nextSibling ||
-            (text as Text).length !== node.value.length
-          : !!node.value)
+        (text && (text.nodeType !== 3 || text.nextSibling))
       )
         continue;
       const box = pre.getBoundingClientRect();
       if (box.bottom <= 0 || box.top >= bottom) continue;
-      if (
-        !cache.has(pre) &&
-        (text ? (originalFenceText(text as Text) ?? text.nodeValue) : "") ===
-          node.value
-      )
-        cache.set(
-          pre,
-          readerRowStarts(node.value, readingFenceLines(node, source)) ?? null
-        );
-      const starts = cache.get(pre);
-      if (!starts) continue;
+      if (!cache.has(pre)) {
+        const count = readingFenceLines(node, source);
+        const value = readingFenceValue(node, source, count);
+        const actual = text
+          ? (originalFenceText(text as Text) ?? text.nodeValue)
+          : "";
+        if (actual !== value) continue;
+        const starts = readerRowStarts(value, count);
+        cache.set(pre, starts ? { starts, value } : null);
+      }
+      const layout = cache.get(pre);
+      if (layout?.value.length !== (text ? (text as Text).length : 0)) continue;
       const step = parseFloat(win.getComputedStyle(pre).lineHeight);
       const rows = visibleReaderRows(
-        starts,
-        node.value,
+        layout.starts,
+        layout.value,
         box.height,
         step,
         -box.top,

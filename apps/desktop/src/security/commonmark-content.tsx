@@ -5,7 +5,7 @@ import type { parseCanonicalMarkdown } from "../client/canonical-parser";
 import type { LocalImages } from "../client/local-images";
 import type { ReaderImageReceiver } from "../client/reader-image-receiver";
 import { isOwnedReadingCode } from "../client/reading-code-ownership";
-import { readingFenceLines } from "../client/reading-fence-lines";
+import { readingFenceLines, readingFenceValue } from "../client/reading-fence-lines";
 import { isOwnedReadingFoldBlock, isOwnedReadingFoldButton, isOwnedReadingCodeFoldButton, isOwnedReadingCodeFoldBody, type ReadingHeadingFolds } from "../client/reading-heading-folds";
 import { isReadingFence, readingHeadingSections, type ReadingHeadingProjection, type ReadingRootBlock } from "../client/reading-heading-structure";
 import type { ReadingSearchRegistry } from "../client/reading-search-registry";
@@ -343,7 +343,7 @@ export function commonmarkContent(
         return (
           <ReadingCode
             key={key}
-            value={node.value}
+            value={fold ? readingFenceValue(node, source, fold.lines) : node.value}
             language={node.lang}
             current={codeCurrent}
             fold={fold}

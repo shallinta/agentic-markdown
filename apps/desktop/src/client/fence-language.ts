@@ -1,3 +1,5 @@
+import type { FenceLanguage } from "./fence-protocol";
+
 // Shared by both windows, without pulling CodeMirror into the reader.
 export const javascriptFence = {
   name: "JavaScript",
@@ -8,10 +10,13 @@ export const javascriptFence = {
     return () => new LocalWorker();
   },
 };
-const languages = { javascript: javascriptFence };
-type LanguageId = keyof typeof languages;
-const aliases = new Map<string, LanguageId>();
-for (const id of Object.keys(languages) as LanguageId[]) {
+// TypeScript is a dialect of the same lazily loaded grammar.
+const languages = {
+  javascript: javascriptFence,
+  typescript: { name: "TypeScript", alias: ["ts"] },
+};
+const aliases = new Map<string, FenceLanguage>();
+for (const id of Object.keys(languages) as FenceLanguage[]) {
   const entry = languages[id];
   for (const name of [entry.name, ...entry.alias])
     aliases.set(name.toLowerCase(), id);

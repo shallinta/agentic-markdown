@@ -320,12 +320,20 @@ function workerLoader(responses: (() => void)[]) {
         terminate() {
           worker.onmessage = null;
         },
-        postMessage({ id, texts }) {
+        postMessage({ id, texts, languages }) {
           const deliver = worker.onmessage!;
           responses.push(() =>
             deliver(
               new MessageEvent("message", {
-                data: { id, ms: 1, rows: encodeFenceSpans(texts, parser) },
+                data: {
+                  id,
+                  ms: 1,
+                  rows: encodeFenceSpans(texts, (i) =>
+                    languages[i] === "typescript"
+                      ? parser.configure({ dialect: "ts" })
+                      : parser
+                  ),
+                },
               })
             )
           );
@@ -837,4 +845,51 @@ test("parser exception is local, and isolated edits or an unclosed body cannot r
   view.change(editor().state.update({ effects: safeSourceEffects() }).state);
   expect(lab.parsed()).toEqual(none);
   view.destroy();
+});
+
+test("ordinary editor reassigns dialects on same-length label changes without stale colors", async () => {
+  const queue = controlled();
+  const responses: (() => void)[] = [];
+  const [plugin] = createEditingFenceHighlighting(
+    workerLoader(responses),
+    queue.defer
+  );
+  const doc = (labels: string[]) =>
+    labels
+      .map((label) => "~~~" + label + "\ntype Size = number;\n~~~")
+      .join("\n\n");
+  const text = doc(["js", "TS", "tsx", "TypeScript 示例"]);
+  const view = {
+    ...editor(text),
+    update() {
+      return;
+    },
+  };
+  const instance = mount({ plugin }, view);
+  await Promise.resolve();
+  queue.tasks.shift()!();
+  const changed = doc(["ts", "JS", "tsx", "TypeScript 示例"]);
+  instance.change(editor(changed).state);
+  queue.tasks.shift()!();
+  responses.shift()!();
+  expect(instance.plugin.decorations.size).toBe(0);
+  responses.shift()!();
+  const offsets: number[] = [];
+  instance.plugin.decorations.between(
+    0,
+    changed.length,
+    (from, to, decoration) => {
+      if (
+        changed.slice(from, to) === "Size" &&
+        (decoration.spec as { class?: string }).class?.includes("tok-typeName")
+      )
+        offsets.push(from);
+    }
+  );
+  expect(offsets).toEqual([
+    changed.indexOf("Size"),
+    changed.lastIndexOf("Size"),
+  ]);
+  expect(view.state.doc.toString()).toBe(changed);
+  instance.destroy();
 });

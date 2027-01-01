@@ -8,6 +8,10 @@
 
 实验台可检查当前文档数需要的最低高度。测试恰好容纳时显示占位实测，测试少 1 px 时提示空间不足，原布局保持。见[F-034d 迭代](iterations/F-034d-secondary-pane-minimum-height.md)。
 
+## 查看 TypeScript 代码（F-048h）
+
+[F-048h](iterations/F-048h-typescript-fences.md)（alpha.438，已代验）。在顶层短代码块的起始围栏后写 `ts` 或 `typescript`，大小写均可。编辑模式和独立阅读窗会为类型名、关键字和注释着色。同一篇文档可以混用 JavaScript 和 TypeScript。源码模式保留原文，`tsx` 本轮仍按普通代码显示。
+
 ## 在阅读窗查看 JavaScript（F-048g）
 
 [独立阅读窗口](iterations/F-048g-reader-javascript-fences.md)（alpha.436，已代验）。短小的顶层 `js` 和 `javascript` 围栏进入视野后自动着色。切换「纸页」「墨夜」会同步调整代码颜色。查找命中优先显示，点「复制」仍可取得整段代码原文。没有对应语法时按普通代码显示。

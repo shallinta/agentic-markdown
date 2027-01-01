@@ -35,9 +35,11 @@ test("canonical root fences preserve BOM, emoji, line endings and require exact 
       "\uFEFF~~~~  JaVaScRiPt\t说明" + eol + value + eol + "  ~~~~~ ";
     expect(
       readerFenceText(parseReadingMarkdown(source).children[0], source)
-    ).toBe(value);
+    ).toEqual({ value, language: "javascript" });
   }
   for (const source of [
+    "~~~t&#115;\n1\n~~~",
+    "~~~tsx\n1\n~~~",
     "~~~j&#115;\n1\n~~~",
     "~~~javascriptX\n1\n~~~",
     "~~~js\n1",
@@ -53,8 +55,10 @@ test("canonical root fences preserve BOM, emoji, line endings and require exact 
   }
 });
 
-function harness(values: string[], failFirst = false) {
-  const source = values.map(fence).join("\n\n");
+function harness(values: string[], failFirst = false, labels: string[] = []) {
+  const source = values
+    .map((v, i) => fence(v).replace("~~~js", "~~~" + (labels[i] ?? "js")))
+    .join("\n\n");
   const tree = parseReadingMarkdown(source);
   const registry = createReadingSearchRegistry();
   const folds = createReadingHeadingFolds(
@@ -164,13 +168,21 @@ function harness(values: string[], failFirst = false) {
           terminate() {
             terminated++;
           },
-          postMessage({ id, texts }) {
+          postMessage({ id, texts, languages }) {
             requests.push(texts);
             const send = worker.onmessage!;
             pending.push(() =>
               send(
                 new MessageEvent("message", {
-                  data: { id, ms: 1, rows: encodeFenceSpans(texts, parser) },
+                  data: {
+                    id,
+                    ms: 1,
+                    rows: encodeFenceSpans(texts, (i) =>
+                      languages[i] === "typescript"
+                        ? parser.configure({ dialect: "ts" })
+                        : parser
+                    ),
+                  },
                 })
               )
             );
@@ -264,4 +276,28 @@ test("import failure retries on fresh visibility and validates snapshot, owner a
     expect(h.highlights.size).toBe(0);
     h.dispose();
   }
+});
+
+test("reader assigns TypeScript to raw aliases only and keeps dialects through folding", async () => {
+  const t = "type Size = number;";
+  const h = harness([t, t, t, t], false, [
+    "TS 示例",
+    "js",
+    "typescript",
+    "tsx",
+  ]);
+  h.see();
+  await Promise.resolve();
+  h.pending.shift()!();
+  const names = () =>
+    h.highlights.get("agentic-code-name")?.ranges.map((r) => r.value);
+  expect(names()).toEqual(["Size", "number", "Size", "number"]);
+  expect(h.requests[0]).toEqual([t, t, t]);
+  h.samples[0].pre.hidden = true;
+  h.toggle();
+  await Promise.resolve();
+  h.pending.shift()!();
+  expect(names()).toEqual(["Size", "number"]);
+  expect(h.state().loads).toBe(1);
+  h.dispose();
 });

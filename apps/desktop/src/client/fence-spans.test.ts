@@ -20,7 +20,11 @@ test("local offsets and style ids round-trip across the Worker boundary", async 
     const payload = await new Promise<unknown>((resolve, reject) => {
       worker.onerror = reject;
       worker.onmessage = (event) => resolve(event.data);
-      worker.postMessage({ id: 5, texts });
+      worker.postMessage({
+        id: 5,
+        texts,
+        languages: texts.map(() => "javascript"),
+      });
     });
     const checked = readFenceSpans(payload, 5, texts)!;
     expect(checked.result.blocks).toBe(texts.length);
@@ -100,4 +104,44 @@ test("reject a malformed second block without publishing the first", () => {
     ].map((values) => new Uint16Array(values)),
   ])
     expect(read(invalid)).toBeUndefined();
+});
+
+test("worker keeps per-block dialects across identical texts, reordering and reuse", async () => {
+  const worker = new Worker(
+    new URL("./fence-parser.worker.ts", import.meta.url)
+  );
+  const ts = parser.configure({ dialect: "ts" });
+  const text =
+    "/* 中文🙂 */\r\ninterface Box<T> { readonly value: T }\ntype Id = string | number;";
+  const texts = [text, text, text, text];
+  try {
+    for (const id of [1, 2]) {
+      const languages = texts.map((_, i) =>
+        (i + id) % 2 ? "typescript" : "javascript"
+      );
+      const data = await new Promise<unknown>((resolve, reject) => {
+        worker.onerror = reject;
+        worker.onmessage = (e) => resolve(e.data);
+        worker.postMessage({ id, texts, languages });
+      });
+      const rows = readFenceSpans(data, id, texts)!.rows;
+      expect(rows[0]).not.toEqual(rows[1]);
+      for (const [i, row] of rows.entries()) {
+        const expected: number[] = [];
+        const grammar = languages[i] === "typescript" ? ts : parser;
+        highlightTree(
+          grammar.parse(text),
+          classHighlighter,
+          (from, to, style) => {
+            const index = FENCE_STYLES.findIndex((v) => v === style);
+            expect(index).toBeGreaterThanOrEqual(0);
+            expected.push(from, to, index);
+          }
+        );
+        expect(row).toEqual(new Uint16Array(expected));
+      }
+    }
+  } finally {
+    worker.terminate();
+  }
 });

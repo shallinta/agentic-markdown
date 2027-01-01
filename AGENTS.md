@@ -1,5 +1,9 @@
 # AGENTS.md
 
+## F-048h alpha.438 TypeScript 代码高亮（2027-01-01）
+
+普通 WK 已验编辑和阅读窗的 TypeScript 与 JavaScript 混排、源码往返、未知标记回退、墨夜折叠查找及正常退出。下一片 F-048i 核对同一本地语法包的 JSX、TSX 方言，重点验证标签、属性和混排。见 [F-048h 迭代](docs/iterations/F-048h-typescript-fences.md)。
+
 ## F-024j alpha.437 阅读窗高亮依赖（2027-01-01）
 
 阅读窗静态脚本较 alpha.436 减少 27,912 字节。普通 WK 已核对编辑和阅读的颜色、折叠查找与退出。下一片 F-048h 验证复用当前本地语法包高亮 TypeScript，先核对同一批不同语言的解析归属和样式。见 [F-024j 迭代](docs/iterations/F-024j-reader-fence-protocol.md)。

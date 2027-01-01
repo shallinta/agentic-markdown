@@ -1,7 +1,12 @@
 import type { parseReadingMarkdown } from "./canonical-parser";
 import { fenceLanguageId, javascriptFence } from "./fence-language";
 import { boundedFenceRows, fenceTokens } from "./fence-presentation";
-import { FENCE_LIMIT, FENCE_STYLES, type FenceRows } from "./fence-protocol";
+import {
+  FENCE_LIMIT,
+  FENCE_STYLES,
+  type FenceLanguage,
+  type FenceRows,
+} from "./fence-protocol";
 import {
   createFenceWorkerClient,
   type FenceWorker,
@@ -20,6 +25,7 @@ interface Candidate {
   pre: HTMLElement;
   text: Text;
   value: string;
+  language: FenceLanguage;
 }
 
 // Use canonical positions for both delimiters. A decoded language label alone
@@ -32,10 +38,11 @@ export function readerFenceText(
     node?.type !== "code" ||
     !node.position ||
     !node.value.length ||
-    node.value.length > FENCE_LIMIT.single ||
-    fenceLanguageId(node.lang ?? "") !== "javascript"
+    node.value.length > FENCE_LIMIT.single
   )
     return;
+  const language = fenceLanguageId(node.lang ?? "");
+  if (!language) return;
   const { start, end } = node.position;
   const from = start.offset,
     to = end.offset;
@@ -56,14 +63,14 @@ export function readerFenceText(
   );
   if (
     !open ||
-    fenceLanguageId(open[2]) !== "javascript" ||
+    fenceLanguageId(open[2]) !== language ||
     !raw.startsWith(node.value, open[0].length)
   )
     return;
   const close = /^(?:\r\n?|\n) {0,3}(~+|\x60+)[ \t]*$/.exec(
     raw.slice(open[0].length + node.value.length)
   );
-  if (close?.[1].startsWith(open[1])) return node.value;
+  if (close?.[1].startsWith(open[1])) return { value: node.value, language };
 }
 
 const names = FENCE_STYLES.map(
@@ -123,8 +130,8 @@ export function bindReaderFences(
   for (const block of article.children) {
     const entry = registry.get(block as HTMLElement);
     if (entry?.kind !== "block") continue;
-    const value = readerFenceText(tree.children[entry.id], source);
-    if (!value) continue;
+    const body = readerFenceText(tree.children[entry.id], source);
+    if (!body) continue;
     const pre = block.firstElementChild?.querySelector("pre");
     const text = pre?.firstElementChild?.firstChild;
     if (!pre || !isOwnedReadingCodeFoldBody(pre) || text?.nodeType !== 3)
@@ -134,7 +141,7 @@ export function bindReaderFences(
       block: block as HTMLElement,
       pre,
       text: text as Text,
-      value,
+      ...body,
     });
   }
   if (!candidates.size) return;
@@ -205,7 +212,8 @@ export function bindReaderFences(
           } catch {
             clear();
           }
-        }
+        },
+        next.map((item) => item.language)
       );
     } catch {
       // A failed import may finish after its last observer scrolled away.

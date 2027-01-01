@@ -25,6 +25,7 @@ import {
   empty,
   FENCE_LIMIT,
   type FenceRows,
+  type FenceLanguage,
   type Measurement,
 } from "./fence-protocol";
 import { createFenceWorkerClient } from "./fence-worker-client";
@@ -40,11 +41,16 @@ const containers = new Set([
 ]);
 
 interface Body {
+  language: FenceLanguage;
   from: number;
   to: number;
 }
 
-function scanVisible({ state, visibleRanges }: VisibleEditor, bodies?: Body[]) {
+function scanVisible(
+  { state, visibleRanges }: VisibleEditor,
+  bodies?: Body[],
+  includeTypeScript = false
+) {
   if (
     getEditorMode(state) !== "editing" ||
     isSafeSource(state) ||
@@ -81,7 +87,9 @@ function scanVisible({ state, visibleRanges }: VisibleEditor, bodies?: Body[]) {
           info.from,
           Math.min(info.from + FENCE_INFO_PREFIX, info.to)
         );
-        if (fenceLanguageId(prefix) !== "javascript") return;
+        const language = fenceLanguageId(prefix);
+        if (!language || (!includeTypeScript && language === "typescript"))
+          return;
         // CM can include short replacements in visibleRanges. A code or
         // ancestor heading fold hides the whole body, even on a full viewport.
         let hidden = false;
@@ -119,7 +127,7 @@ function scanVisible({ state, visibleRanges }: VisibleEditor, bodies?: Body[]) {
           bodies.some((body) => body.from === node.from)
         )
           return;
-        bodies.push({ from: node.from, to: node.to });
+        bodies.push({ from: node.from, to: node.to, language });
         remaining -= length;
       },
     });
@@ -177,7 +185,7 @@ function createFenceSession(
     // Only acquire a real editor worker for a complete, mappable batch.
     if (observe) return scanVisible(view, keep);
     const bodies = keep ?? [];
-    scanVisible(view, bodies);
+    scanVisible(view, bodies, true);
     return bodies.length > 0;
   }
   const active = new Set<{
@@ -226,7 +234,7 @@ function createFenceSession(
             if (current !== generation || !parser) return;
             cancel = undefined;
             const bodies: Body[] = [];
-            scanVisible(view, bodies);
+            scanVisible(view, bodies, !observe);
             if (!bodies.length) {
               slot.client?.cancel(true);
               return;
@@ -273,7 +281,11 @@ function createFenceSession(
             }
             if (typeof parser === "function") {
               slot.client ??= createFenceWorkerClient(parser);
-              slot.client.run(texts, publish);
+              slot.client.run(
+                texts,
+                publish,
+                bodies.map((body) => body.language)
+              );
             } else publish(measure(texts, parser));
           });
         },

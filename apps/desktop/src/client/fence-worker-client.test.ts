@@ -4,6 +4,7 @@ import {
   type FenceRequest,
   type Measurement,
   validTexts,
+  validFenceLanguages,
 } from "./fence-protocol";
 import {
   createFenceWorkerClient,
@@ -43,12 +44,31 @@ test("only bounded nonempty local text batches are sent", () => {
   ]) {
     client.run(invalid, () => {
       throw new Error("unexpected");
-    });
+    }, ["javascript"]);
     expect(client.read().state).toBe("失败");
   }
   expect(validTexts([null])).toBe(false);
   expect(validTexts(["1".repeat(2048), "2".repeat(2048)])).toBe(true);
   expect(stub.last).toBeUndefined();
+  for (const languages of [
+    null,
+    undefined,
+    [],
+    ["ts"],
+    ["javascript", "typescript"],
+    new Array(1),
+    ["__proto__"],
+  ])
+    expect(validFenceLanguages(languages, 1)).toBe(false);
+  client.run(
+    ["42"],
+    () => {
+      throw new Error("mismatch");
+    },
+    []
+  );
+  expect(stub.last).toBeUndefined();
+  expect(client.read().state).toBe("失败");
 });
 
 test("late messages cannot replace a later job, warm client is released when leaving", () => {
@@ -60,10 +80,10 @@ test("late messages cannot replace a later job, warm client is released when lea
   });
   const rows: Measurement[] = [];
   const accept = (data: Measurement) => rows.push(data);
-  client.run(["42"], accept);
+  client.run(["42"], accept, ["javascript"]);
   const late = workers[0].onmessage!;
   const error = workers[0].onmessageerror!;
-  client.run(["73"], accept);
+  client.run(["73"], accept, ["javascript"]);
   expect(workers[0].stopped).toBe(true);
   late(reply());
   error(reply());
@@ -71,7 +91,7 @@ test("late messages cannot replace a later job, warm client is released when lea
   expect(rows).toEqual([]);
   workers[1].onmessage!(reply({ id: 2 }));
   expect(rows).toEqual([one]);
-  client.run(["42", "abc"], accept);
+  client.run(["42", "abc"], accept, ["typescript", "javascript"]);
   expect(workers.length).toBe(2);
   workers[1].onmessage!(reply({ id: 3, rows: [numberRow, null] }));
   expect(rows[1]).toEqual({ ...one, failures: 1 });
@@ -95,9 +115,13 @@ test("invalid replies, worker errors, startup and send failures fail closed", ()
   ]) {
     const stub = new Stub();
     const client = createFenceWorkerClient(() => stub);
-    client.run(["42"], () => {
-      throw new Error("unexpected");
-    });
+    client.run(
+      ["42"],
+      () => {
+        throw new Error("unexpected");
+      },
+      ["javascript"]
+    );
     stub.onmessage!(reply(patch));
     expect(client.read().state).toBe("失败");
     expect(stub.stopped).toBe(true);
@@ -111,7 +135,7 @@ test("invalid replies, worker errors, startup and send failures fail closed", ()
     const client = createFenceWorkerClient(
       stage === "start" ? fail : () => stub
     );
-    client.run(["42"], fail);
+    client.run(["42"], fail, ["javascript"]);
     if (stage === "error") stub.onerror!({} as ErrorEvent);
     if (stage === "message") stub.onmessageerror!(reply());
     expect(client.read().state).toBe("失败");
@@ -123,14 +147,14 @@ test("timeout stops a stuck worker and the next request can retry", async () => 
   let stub = new Stub();
   const client = createFenceWorkerClient(() => stub, 5);
   let count = 0;
-  client.run(["42"], () => count++);
+  client.run(["42"], () => count++, ["javascript"]);
   const late = stub.onmessage!;
   await Bun.sleep(25);
   expect(stub.stopped).toBe(true);
   late(reply());
   expect(count).toBe(0);
   stub = new Stub();
-  client.run(["42"], () => count++);
+  client.run(["42"], () => count++, ["javascript"]);
   stub.onmessage!(reply({ id: 2 }));
   expect(count).toBe(1);
   client.cancel(true);

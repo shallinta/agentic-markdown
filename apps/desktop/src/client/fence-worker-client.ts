@@ -1,6 +1,8 @@
 import {
   readFenceSpans,
   validTexts,
+  validFenceLanguages,
+  type FenceLanguage,
   type FenceRows,
   type FenceRequest,
   type Measurement,
@@ -43,10 +45,11 @@ export function createFenceWorkerClient(
     read: () => ({ state, ms, live: !!worker }),
     run(
       texts: string[],
-      publish: (result: Measurement, rows: FenceRows) => void
+      publish: (result: Measurement, rows: FenceRows) => void,
+      languages: FenceLanguage[]
     ) {
       cancel();
-      if (!validTexts(texts)) {
+      if (!validTexts(texts) || !validFenceLanguages(languages, texts.length)) {
         state = "失败";
         return;
       }
@@ -74,7 +77,11 @@ export function createFenceWorkerClient(
           publish(checked.result, checked.rows);
         };
         timer = setTimeout(fail, timeout);
-        source.postMessage({ id, texts: submitted });
+        source.postMessage({
+          id,
+          texts: submitted,
+          languages: languages.slice(),
+        });
       } catch {
         fail();
       }

@@ -1,5 +1,9 @@
 # 迁出能力承接登记
 
+## F-048h TypeScript 代码高亮（2027-01-01）
+
+[F-048h](iterations/F-048h-typescript-fences.md)（alpha.438，已代验）复用现有语法包，每个 Worker 按需创建 TypeScript 解析器。OBL-014、OBL-022 保持实现中，多模块调度与缓存配额仍待承接。
+
 ## F-024j 阅读窗高亮依赖（2027-01-01）
 
 [F-024j](iterations/F-024j-reader-fence-protocol.md)（alpha.437，已代验）核对阅读入口静态依赖与按需加载边界。未改变任务调度或缓存策略，OBL-014、OBL-022 保持实现中，仍需多模块调度、配额及回收验证。

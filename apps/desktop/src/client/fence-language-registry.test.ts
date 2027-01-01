@@ -16,7 +16,14 @@ test("only exact raw alias tokens select a built-in language, with bounded looka
     "JS " + "x".repeat(100_000),
   ])
     expect(fenceLanguageId(info)).toBe("javascript");
+  for (const info of ["Ts", "TYPESCRIPT", "ts 标题", "TypeScript\t中文"])
+    expect(fenceLanguageId(info)).toBe("typescript");
   for (const info of [
+    "tsx",
+    "typescriptX",
+    "ts/path",
+    "t&#115;",
+    "ts\u00a0title",
     "",
     " js",
     "js\u00a0title",
@@ -40,8 +47,11 @@ test("direct registry loads the real grammar lazily and keeps separate window co
   const one = createFenceLanguageRegistry("direct", (id) => ready.push(id));
   const two = createFenceLanguageRegistry("direct", (id) => ready.push(id));
   expect(one.engine("javascript")).toBeUndefined();
-  const first = one.acquire(fenceLanguageId("JS")!);
-  const second = one.acquire(fenceLanguageId("JavaScript title")!);
+  const id = fenceLanguageId("JS");
+  const alternate = fenceLanguageId("JavaScript title");
+  if (id !== "javascript" || alternate !== id) throw new Error("unknown alias");
+  const first = one.acquire(id);
+  const second = one.acquire(alternate);
   expect(first).toBe(second);
   expect(one.read("javascript")).toEqual({
     loads: 1,

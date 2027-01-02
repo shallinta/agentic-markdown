@@ -18,6 +18,8 @@ import {
 import {
   checkedIndentedFence,
   nestedReadingFence,
+  readingListPrefix,
+  rootListPrefix,
   type ReadingListPrefix,
 } from "./reading-fence-lines";
 import {
@@ -30,7 +32,7 @@ type Tree = ReturnType<typeof parseReadingMarkdown>;
 interface Candidate {
   id: number;
   from: number;
-  quote?: { node: object; depth: number };
+  nested?: { node: object; ancestors: readonly string[] };
   block: HTMLElement;
   pre: HTMLElement;
   text: Text;
@@ -144,15 +146,15 @@ export function bindReaderFences(
   const Mark = win.Highlight;
   const candidates = new Map<Element, Candidate>();
   const visible = new Set<Candidate>();
-  const valid = ({ id, block, pre, text, value, quote }: Candidate) => {
+  const valid = ({ id, block, pre, text, value, nested }: Candidate) => {
     const owner = pre.parentElement,
       code = pre.firstElementChild;
     const entry = registry.get(block);
     let parent = owner?.parentElement;
-    if (quote) {
-      if (nestedReadingBody(quote.node) !== pre) return false;
-      for (let level = 0; level < quote.depth; level++) {
-        if (parent?.localName !== "blockquote" || parent.hidden) return false;
+    if (nested) {
+      if (nestedReadingBody(nested.node) !== pre) return false;
+      for (const name of nested.ancestors) {
+        if (parent?.localName !== name || parent.hidden) return false;
         parent = parent.parentElement;
       }
     } else if (!isOwnedReadingCodeFoldBody(pre)) return false;
@@ -175,28 +177,50 @@ export function bindReaderFences(
     node: Tree["children"][number],
     block: HTMLElement,
     id: number,
-    depth: number
+    container: number | ReadingListPrefix,
+    ancestors: readonly string[]
   ) {
-    if (node?.type === "blockquote" && depth < maxPrefix) {
-      for (const child of node.children) collect(child, block, id, depth + 1);
+    // Follow only the container chains checked by the renderer. Keep the
+    // expected DOM path from the code wrapper out to its registered block.
+    if (node?.type === "blockquote") {
+      if (typeof container !== "number" || container >= maxPrefix) return;
+      const path = ["blockquote", ...ancestors];
+      for (const child of node.children)
+        collect(child, block, id, container + 1, path);
+      return;
+    }
+    if (node?.type === "list") {
+      if (typeof container === "number" && container !== 0) return;
+      const parent = typeof container === "number" ? rootListPrefix : container;
+      const path = ["li", node.ordered ? "ol" : "ul", ...ancestors];
+      for (const item of node.children) {
+        const prefix = readingListPrefix(
+          source,
+          item.position?.start.offset,
+          parent
+        );
+        if (!prefix) continue;
+        for (const child of item.children)
+          collect(child, block, id, prefix, path);
+      }
       return;
     }
     if (node?.type !== "code") return;
     const from = node.position?.start.offset;
     if (from === undefined) return;
-    const pre = depth
+    const pre = container
       ? nestedReadingBody(node)
       : block.firstElementChild?.querySelector("pre");
-    if (!pre || (!depth && !isOwnedReadingCodeFoldBody(pre))) return;
+    if (!pre || (!container && !isOwnedReadingCodeFoldBody(pre))) return;
     const text = pre.firstElementChild?.firstChild;
     if (text?.nodeType !== 3) return;
-    const body = readerFenceText(node, source, depth);
+    const body = readerFenceText(node, source, container);
     if (!body) return;
     candidates.set(pre, {
       id,
       from,
       block,
-      quote: depth ? { node, depth } : undefined,
+      nested: container ? { node, ancestors } : undefined,
       pre,
       text: text as Text,
       ...body,
@@ -205,7 +229,7 @@ export function bindReaderFences(
   for (const block of article.children) {
     const entry = registry.get(block as HTMLElement);
     if (entry?.kind === "block")
-      collect(tree.children[entry.id], block as HTMLElement, entry.id, 0);
+      collect(tree.children[entry.id], block as HTMLElement, entry.id, 0, []);
   }
   if (!candidates.size) return;
   let batch: Candidate[] = [];

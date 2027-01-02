@@ -250,7 +250,7 @@ function renderReadingContent(root: Root, source: typeof fixture, label: string,
     const content = commonmarkContent(result.tree, source.text, undefined, current,
       searchRegistry, snapshotImages, headingProjection, folds);
     const hasTopFences = headingProjection?.blocks.some(block => block.codeFoldable);
-    const hasQuotes = result.tree.children.some(node => node.type === "blockquote");
+    const hasContainers = result.tree.children.some(node => node.type === "blockquote" || node.type === "list");
     root.render(
       <Reader
         content={content}
@@ -259,7 +259,7 @@ function renderReadingContent(root: Root, source: typeof fixture, label: string,
         retainVerifiedArticle={retainVerifiedArticle}
         searchRegistry={searchRegistry}
         current={current}
-        bindFences={current && searchRegistry && (hasTopFences || hasQuotes)
+        bindFences={current && searchRegistry && (hasTopFences || hasContainers)
           ? element => {
             const colors = bindReaderFences(element, source.text, result.tree, searchRegistry, folds, current);
             if (!folds || !hasTopFences) return colors;

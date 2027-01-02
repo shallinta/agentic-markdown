@@ -233,6 +233,24 @@ export function captureFormatTarget(): FormatCapture | undefined {
 export function releaseFormatTarget(token?: string) {
   if (captured?.token === token) captured = undefined;
 }
+
+export function canOpenFenceControl(view: EditorView) {
+  const owner = targets.get(view);
+  return !!owner && view.hasFocus && ready(owner) && owner.ordinary();
+}
+
+/** A click must still belong to the editor snapshot that drew the button. */
+export function openFenceControl(view: EditorView, expected: EditorState) {
+  if (view.state !== expected || !canOpenFenceControl(view)) return;
+  const owner = targets.get(view)!;
+  const args = captureFormatTarget();
+  if (!args) return;
+  try {
+    owner.execute({ type: "editFenceLanguage", args });
+  } finally {
+    releaseFormatTarget(args.token);
+  }
+}
 function resolve(documentId?: string, token?: string) {
   const target = current;
   if (

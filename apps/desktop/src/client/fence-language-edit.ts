@@ -98,6 +98,7 @@ export function fenceLanguageTarget(state: EditorState, openingFrom: number) {
   const hasMetadata = /[^ \t]/.test(raw.slice(language.length));
 
   return {
+    closingTo: last.to,
     language,
     hasMetadata,
     transaction(current: EditorState | undefined, next: string) {

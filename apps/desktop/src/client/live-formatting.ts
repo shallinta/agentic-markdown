@@ -31,6 +31,7 @@ import { GuardedParser, editorFaultSession } from "./editor-fault";
 import { foldEntry, exactLiveFold } from "./editor-fold-state";
 import { emojiCompletion } from "./emoji-completion";
 import { emojiBudget, emojiPresentation } from "./emoji-presentation";
+import { fenceLanguageControl } from "./fence-language-control";
 import { fenceBodyRows, fenceLineNumbers } from "./fence-line-numbers";
 import {
   longLineProtection,
@@ -1090,6 +1091,7 @@ const liveTheme = EditorView.baseTheme({
 
 // Direct language, rather than markdown(), avoids adding paste/Enter/HTML behavior.
 export const livePresentation = [
+  fenceLanguageControl,
   emojiCompletion,
   editingImages,
   liveFormattingPlugin,

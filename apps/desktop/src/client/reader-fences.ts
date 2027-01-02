@@ -13,11 +13,12 @@ import { fenceSelection } from "./fence-selection";
 import {
   isOwnedReadingCode,
   originalFenceText,
-  quotedReadingBody,
+  nestedReadingBody,
 } from "./reading-code-ownership";
 import {
   checkedIndentedFence,
-  quotedReadingFence,
+  nestedReadingFence,
+  type ReadingListPrefix,
 } from "./reading-fence-lines";
 import {
   isOwnedReadingCodeFoldBody,
@@ -55,7 +56,7 @@ const maxAttempts = 3;
 export function readerFenceText(
   node: Tree["children"][number],
   source: string,
-  quoteDepth = 0
+  container: number | ReadingListPrefix = 0
 ) {
   if (
     node?.type !== "code" ||
@@ -65,10 +66,10 @@ export function readerFenceText(
     return;
   const language = fenceLanguageId(node.lang ?? "");
   if (!language) return;
-  if (quoteDepth !== 0) {
-    const quoted = quotedReadingFence(node, source, quoteDepth);
-    if (quoted?.value && fenceLanguageId(quoted.info) === language)
-      return { value: quoted.value, language };
+  if (container !== 0) {
+    const nested = nestedReadingFence(node, source, container);
+    if (nested?.value && fenceLanguageId(nested.info) === language)
+      return { value: nested.value, language };
     return;
   }
   if (!node.value.length) return;
@@ -149,7 +150,7 @@ export function bindReaderFences(
     const entry = registry.get(block);
     let parent = owner?.parentElement;
     if (quote) {
-      if (quotedReadingBody(quote.node) !== pre) return false;
+      if (nestedReadingBody(quote.node) !== pre) return false;
       for (let level = 0; level < quote.depth; level++) {
         if (parent?.localName !== "blockquote" || parent.hidden) return false;
         parent = parent.parentElement;
@@ -184,7 +185,7 @@ export function bindReaderFences(
     const from = node.position?.start.offset;
     if (from === undefined) return;
     const pre = depth
-      ? quotedReadingBody(node)
+      ? nestedReadingBody(node)
       : block.firstElementChild?.querySelector("pre");
     if (!pre || (!depth && !isOwnedReadingCodeFoldBody(pre))) return;
     const text = pre.firstElementChild?.firstChild;

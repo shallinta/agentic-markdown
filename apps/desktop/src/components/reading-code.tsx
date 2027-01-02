@@ -5,7 +5,7 @@ import {
   writeCodeClipboard,
   type CodeCopyStatus,
 } from "../client/reading-code-copy";
-import { displayFenceText, retainFenceText, retainQuotedBody, retainReadingCode } from "../client/reading-code-ownership";
+import { displayFenceText, retainFenceText, retainNestedBody, retainReadingCode } from "../client/reading-code-ownership";
 import type { ReadingHeadingFolds } from "../client/reading-heading-folds";
 
 export function ReadingCode({
@@ -13,12 +13,12 @@ export function ReadingCode({
   language,
   current,
   fold,
-  quotedFence,
+  nestedFence,
 }: {
   value: string;
   language?: string | null;
   current?: () => boolean;
-  quotedFence?: object;
+  nestedFence?: object;
   fold?: {
     id: number;
     lines: number;
@@ -29,7 +29,7 @@ export function ReadingCode({
   const [status, setStatus] = useState<CodeCopyStatus>("idle");
   const foldId = fold?.id;
   const foldController = fold?.controller;
-  const display = useMemo(() => foldController || quotedFence ? displayFenceText(value) : value, [foldController, quotedFence, value]);
+  const display = useMemo(() => foldController || nestedFence ? displayFenceText(value) : value, [foldController, nestedFence, value]);
   const registerText = useCallback((element: HTMLElement | null) => {
     const text = element?.firstChild;
     if (text?.nodeType === 3) return retainFenceText(text as Text, value, display);
@@ -41,8 +41,8 @@ export function ReadingCode({
   const registerBody = useCallback((element: HTMLPreElement | null) => {
     if (!element) return;
     if (foldId !== undefined) return foldController?.registerCodeBody(foldId, element);
-    if (quotedFence) return retainQuotedBody(quotedFence, element);
-  }, [foldController, foldId, quotedFence]);
+    if (nestedFence) return retainNestedBody(nestedFence, element);
+  }, [foldController, foldId, nestedFence]);
   const copy = useMemo(
     () =>
       createReadingCodeCopy(
@@ -89,7 +89,7 @@ export function ReadingCode({
           ›
         </button>
       )}
-      <pre className="reading-code-body" ref={fold || quotedFence ? registerBody : undefined}>
+      <pre className="reading-code-body" ref={fold || nestedFence ? registerBody : undefined}>
         <code ref={display !== value ? registerText : undefined}>{display}</code>
       </pre>
       <p className="reading-code-status" role="status" aria-live="polite">

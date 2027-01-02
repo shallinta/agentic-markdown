@@ -17,7 +17,7 @@ import type { FenceWorker } from "./fence-worker-client";
 import { goGrammar } from "./go-grammar";
 import { javaGrammar } from "./java-grammar";
 import { bindReaderFences, readerFenceText } from "./reader-fences";
-import { retainQuotedBody, retainReadingCode } from "./reading-code-ownership";
+import { retainNestedBody, retainReadingCode } from "./reading-code-ownership";
 import { createReadingHeadingFolds } from "./reading-heading-folds";
 import { createReadingSearchRegistry } from "./reading-search-registry";
 import { rustGrammar } from "./rust-grammar";
@@ -275,7 +275,7 @@ function harness(
     }
     const unmount = retainReadingCode(owner as unknown as Element);
     const release = quote
-      ? retainQuotedBody(quote.node, pre as unknown as HTMLPreElement)
+      ? retainNestedBody(quote.node, pre as unknown as HTMLPreElement)
       : folds.registerCodeBody(id, pre as unknown as HTMLElement);
     return { pre, text, block, release, unmount };
   });

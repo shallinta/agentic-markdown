@@ -5,7 +5,7 @@ import type { parseCanonicalMarkdown } from "../client/canonical-parser";
 import type { LocalImages } from "../client/local-images";
 import type { ReaderImageReceiver } from "../client/reader-image-receiver";
 import { isOwnedReadingCode } from "../client/reading-code-ownership";
-import { quotedReadingFence, readingFenceLines, readingFenceValue } from "../client/reading-fence-lines";
+import { nestedReadingFence, readingFenceLines, readingFenceValue, readingListPrefix, rootListPrefix, type ReadingListPrefix } from "../client/reading-fence-lines";
 import { isOwnedReadingFoldBlock, isOwnedReadingFoldButton, isOwnedReadingCodeFoldButton, isOwnedReadingCodeFoldBody, type ReadingHeadingFolds } from "../client/reading-heading-folds";
 import { isReadingFence, readingHeadingSections, type ReadingHeadingProjection, type ReadingRootBlock } from "../client/reading-heading-structure";
 import type { ReadingSearchRegistry } from "../client/reading-search-registry";
@@ -80,10 +80,11 @@ export function commonmarkContent(
     depth: number,
     key: number,
     flow = false,
-    quoteDepth = 0
+    quoteDepth = 0,
+    list?: ReadingListPrefix
   ): ReactNode => {
     if (++work > 100000 || depth > 128) throw Error("Presentation budget");
-    const children = () =>
+    const children = (prefix?: ReadingListPrefix) =>
       "children" in node
         ? node.children.map((child, index) =>
             render(
@@ -93,7 +94,8 @@ export function commonmarkContent(
               node.type === "root" ||
                 node.type === "blockquote" ||
                 node.type === "listItem",
-              node.type === "blockquote" && quoteDepth === depth ? depth + 1 : 0
+              node.type === "blockquote" && quoteDepth === depth ? depth + 1 : 0,
+              prefix
             )
           )
         : [];
@@ -221,20 +223,22 @@ export function commonmarkContent(
           </blockquote>
         );
       }
-      case "list":
+      case "list": {
+        const parent = depth === 0 ? rootListPrefix : list;
         return node.ordered ? (
           <ol
             key={key}
             start={Number.isSafeInteger(node.start) ? node.start! : 1}
             className="my-3 list-decimal pl-7"
           >
-            {children()}
+            {children(parent)}
           </ol>
         ) : (
           <ul key={key} className="my-3 list-disc pl-7">
-            {children()}
+            {children(parent)}
           </ul>
         );
+      }
       case "listItem":
         return (
           <li key={key}>
@@ -243,7 +247,7 @@ export function commonmarkContent(
                 {node.checked ? "☑ 已完成：" : "☐ 未完成："}
               </span>
             ) : null}
-            {children()}
+            {children(list && readingListPrefix(source, node.position?.start.offset, list))}
           </li>
         );
       case "emphasis":
@@ -342,12 +346,13 @@ export function commonmarkContent(
         work += fold ? 6 : 5;
         if (work > 100000 || depth + 2 > 128)
           throw Error("Presentation budget");
-        const quoted = quoteDepth ? quotedReadingFence(node, source, quoteDepth) : undefined;
+        const container = list ?? quoteDepth;
+        const nested = container ? nestedReadingFence(node, source, container) : undefined;
         return (
           <ReadingCode
             key={key}
-            value={fold ? readingFenceValue(node, source, fold.lines) : quoted?.value ?? node.value}
-            quotedFence={quoted ? node : undefined}
+            value={fold ? readingFenceValue(node, source, fold.lines) : nested?.value ?? node.value}
+            nestedFence={nested ? node : undefined}
             language={node.lang}
             current={codeCurrent}
             fold={fold}

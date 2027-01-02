@@ -70,15 +70,71 @@ function quotePrefix(row: string, depth: number) {
   return mark + (row[mark] === " " ? 1 : 0);
 }
 
-/** The caller supplies the number of enclosing blockquotes, with no lists.
- * Validate physical rows before using decoded text for display or offsets. */
-export function quotedReadingFence(node: Code, source: string, depth: number) {
+export interface ReadingListPrefix {
+  line: number;
+  width: number;
+}
+
+export const rootListPrefix: ReadingListPrefix = { line: -1, width: 0 };
+
+function lineStart(source: string, from: number) {
+  const first = source.startsWith("\uFEFF") ? 1 : 0;
+  let at = from;
+  while (at > first && !/[\r\n]/.test(source[at - 1])) {
+    at--;
+    if (from - at > maxPrefix) return;
+  }
+  return at;
+}
+
+// Measure the item's marker once. Another marker on that line must start
+// immediately after its parent prefix. Later lines need spaces instead.
+export function readingListPrefix(
+  source: string,
+  offset: number | undefined,
+  parent: ReadingListPrefix
+): ReadingListPrefix | undefined {
+  if (offset === undefined || offset < 0 || offset >= source.length) return;
+  const line = lineStart(source, offset);
+  if (line === undefined) return;
+  const column = offset - line;
   if (
-    !node.position ||
-    !Number.isInteger(depth) ||
-    depth < 1 ||
-    depth > maxPrefix
+    line === parent.line
+      ? column !== parent.width
+      : line < parent.line ||
+        column < parent.width ||
+        column > parent.width + 3 ||
+        !/^ *$/.test(source.slice(line, offset))
   )
+    return;
+  const head = source.slice(offset, offset + maxPrefix + 1);
+  const marker = /^(?:[-+*]|[0-9]{1,9}[.)])/.exec(head)?.[0];
+  if (!marker) return;
+  const after = head.slice(marker.length);
+  // A marker on a line by itself has a one-space continuation, regardless
+  // of trailing spaces. Reject tabs and ambiguous over-indented first rows.
+  const padding =
+    /^ {1,4}(?=[^ \t\r\n])/.exec(after)?.[0].length ??
+    (/^ *[\r\n]/.test(after) ? 1 : 0);
+  const width = column + marker.length + padding;
+  if (padding && width <= maxPrefix) return { line, width };
+}
+
+// An empty physical row can have less indentation than its list item.
+function listPadding(row: string, width: number) {
+  const end = Math.min(width, row.length);
+  if (/^ *$/.test(row.slice(0, end))) return end;
+}
+
+/** Number for pure blockquotes, measured prefix for pure lists. Validate
+ * physical rows before using decoded text for display or offsets. */
+export function nestedReadingFence(
+  node: Code,
+  source: string,
+  container: number | ReadingListPrefix
+) {
+  const size = typeof container === "number" ? container : container.width;
+  if (!node.position || !Number.isInteger(size) || size < 1 || size > maxPrefix)
     return;
   const { start, end } = node.position;
   const from = start.offset,
@@ -87,7 +143,7 @@ export function quotedReadingFence(node: Code, source: string, depth: number) {
   if (
     from === undefined ||
     to === undefined ||
-    from < depth ||
+    from < size ||
     to > source.length ||
     from >= to ||
     lines < 1 ||
@@ -96,14 +152,21 @@ export function quotedReadingFence(node: Code, source: string, depth: number) {
     (to < source.length && !/[\r\n]/.test(source[to]))
   )
     return;
-  let at = from;
-  const first = source.startsWith("\uFEFF") ? 1 : 0;
-  while (at > first && !/[\r\n]/.test(source[at - 1])) {
-    at--;
-    if (from - at > maxPrefix) return;
-  }
+  const at = lineStart(source, from);
+  if (at === undefined) return;
   const prefix = source.slice(at, from);
-  const width = quotePrefix(prefix, depth);
+  let width: number | undefined;
+  if (typeof container === "number") width = quotePrefix(prefix, container);
+  else {
+    if (
+      at < container.line ||
+      (at === container.line
+        ? prefix.length !== size
+        : prefix.length < size || listPadding(prefix, size) !== size)
+    )
+      return;
+    width = size;
+  }
   if (!width || !/^ {0,3}$/.test(prefix.slice(width))) return;
   const raw = source.slice(from, to);
   const open = /^(~{3,}|\x60{3,})([^\r\n]*)(?:\r\n?|\n)/.exec(raw);
@@ -113,11 +176,14 @@ export function quotedReadingFence(node: Code, source: string, depth: number) {
     prefix.length - width,
     lines,
     node.value,
-    depth
+    container
   );
   if (!body?.closingOffset || body.value.length > FENCE_LIMIT.single) return;
   const last = raw.slice(body.closingOffset);
-  const closeAt = quotePrefix(last, depth);
+  const closeAt =
+    typeof container === "number"
+      ? quotePrefix(last, container)
+      : listPadding(last, size);
   if (!closeAt) return;
   const close = /^( {0,3})(~+|\x60+)[ \t]*$/.exec(last.slice(closeAt));
   if (
@@ -136,7 +202,7 @@ export function checkedIndentedFence(
   indent: number,
   lines: number,
   value: string,
-  depth = 0
+  container?: number | ReadingListPrefix
 ) {
   const breaks = /\r\n?|\n/g;
   const opening = breaks.exec(raw);
@@ -150,14 +216,19 @@ export function checkedIndentedFence(
     const last = row === lines - 1;
     if (!match && !last) return;
     const end = match?.index ?? raw.length;
-    const width = depth ? quotePrefix(raw.slice(rowStart, end), depth) : 0;
+    const width =
+      container === undefined
+        ? 0
+        : typeof container === "number"
+          ? quotePrefix(raw.slice(rowStart, end), container)
+          : listPadding(raw.slice(rowStart, end), container.width);
     if (width === undefined) return;
     const start = rowStart + width;
     let at = start;
     while (at < start + indent && raw[at] === " ") at++;
     // A tab crossing the removed prefix leaves spaces up to column four.
     const tab = at < start + indent && raw[at] === "\t";
-    if (depth && (tab || at - rowStart > maxPrefix)) return;
+    if (container && (tab || at - rowStart > maxPrefix)) return;
     const payload =
       (tab ? " ".repeat(4 - indent) : "") +
       raw.slice(tab ? at + 1 : at, end).replace(/\0/g, "\uFFFD");

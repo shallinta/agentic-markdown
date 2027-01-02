@@ -2,15 +2,15 @@
 const roots = new WeakSet<Element>();
 export const isOwnedReadingCode = (element: Element) => roots.has(element);
 
-// The canonical node identifies this exact fence, even when a quote contains
+// The canonical node identifies this exact fence, even when a block contains
 // identical snippets in different languages. Never infer this from DOM order.
-const quotedBodies = new WeakMap<object, HTMLPreElement>();
-export const quotedReadingBody = (node: object) => quotedBodies.get(node);
+const nestedBodies = new WeakMap<object, HTMLPreElement>();
+export const nestedReadingBody = (node: object) => nestedBodies.get(node);
 
-export function retainQuotedBody(node: object, pre: HTMLPreElement) {
-  quotedBodies.set(node, pre);
+export function retainNestedBody(node: object, pre: HTMLPreElement) {
+  nestedBodies.set(node, pre);
   return () => {
-    if (quotedBodies.get(node) === pre) quotedBodies.delete(node);
+    if (nestedBodies.get(node) === pre) nestedBodies.delete(node);
   };
 }
 

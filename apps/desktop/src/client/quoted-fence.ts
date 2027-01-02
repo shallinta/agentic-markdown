@@ -1,30 +1,10 @@
 import type { Text } from "@codemirror/state";
 import type { SyntaxNode } from "@lezer/common";
 
+import { maxPrefix, quoteEnd } from "./fence-prefix";
 import { FENCE_LIMIT } from "./fence-protocol";
 import { listPrefix } from "./list-fence";
 import type { MappedFence } from "./mapped-fence";
-
-// Keep the same worst-case source scan as a 9-digit indented list fence.
-const maxPrefix = 20;
-
-// Read exactly the enclosing depth. A further ">" is part of the code.
-// Between marks allow one optional separator plus three indent spaces.
-function quoteEnd(
-  prefix: string,
-  depth: number,
-  listWidth: number,
-  check?: (offset: number) => boolean
-) {
-  let at = listWidth;
-  for (let level = 0; level < depth; level++) {
-    const limit = at + (level ? 4 : 3);
-    while (at < limit && prefix[at] === " ") at++;
-    if (prefix[at] !== ">" || (check && !check(at))) return;
-    at++;
-  }
-  return at;
-}
 
 // Explicit blockquotes at the top level or inside a list. Check the nodes as well
 // as the original line boundaries. A partial tree can end with CodeText.
@@ -42,9 +22,9 @@ export function quotedFence(
   if (!depth) return;
   const list =
     parent?.name === "Document"
-      ? { width: 0, line: -1 }
+      ? { width: 0, line: -1, quotes: 0 }
       : listPrefix(doc, parent);
-  if (!list || list.width + depth > maxPrefix) return;
+  if (!list || list.quotes || list.width + depth > maxPrefix) return;
   const pad = " ".repeat(list.width);
   const width = Math.min(maxPrefix, list.width + 3 + depth * 5);
   const open = doc.lineAt(fence.from);

@@ -340,6 +340,90 @@ test("nested lists preserve wide source offsets within the prefix budget", () =>
   ).toBeUndefined();
 });
 
+test("quoted list columns are relative to each quote, not the document", () => {
+  for (const depth of [1, 2, 3]) {
+    const dense = ">".repeat(depth);
+    const spaced = Array(depth).fill(">").join(" ") + " ";
+    for (const [item, width] of [
+      ["- ", 2],
+      ["10. ", 4],
+      ["1. - ", 5],
+      ["- 说明\n" + dense + "   - ", 4],
+      ["- 外层\n" + dense + "   1. b\n" + dense + "   2. ", 5],
+    ] as const) {
+      const pad = " ".repeat(width);
+      for (const extra of [-1, 0, 1, 2, 3]) {
+        const intro =
+          extra < 0
+            ? ""
+            : "说明\n" + dense + "\n" + spaced + pad + " ".repeat(extra);
+        const source = [
+          spaced + item + intro + "~~~js",
+          "  " + dense + " " + pad + "/* 茶🙂",
+          dense,
+          spaced + pad + "> x",
+          dense + " " + pad + "    */",
+          spaced + pad + "42",
+          " " + dense + " " + pad + "~~~",
+        ].join("\r\n");
+        const { text, doc, body } = project(source)!;
+        let node = parseReadingMarkdown(source).children[0];
+        while (
+          node.type === "blockquote" ||
+          node.type === "list" ||
+          node.type === "listItem"
+        )
+          node = node.children[node.children.length - 1];
+        expect(node.type === "code" && node.value.replace(/\r\n/g, "\n")).toBe(
+          text
+        );
+        const row = mappedSpans(body, encodeFenceSpans([text], parser)[0]!);
+        const parts = [];
+        for (let i = 0; i < row.length; i += 3)
+          parts.push(
+            doc.sliceString(body.from + row[i], body.from + row[i + 1])
+          );
+        expect(parts).toEqual(text.split("\n").filter(Boolean));
+      }
+    }
+  }
+  expect(project(">- ~~~js\n>   42\n>\n>   ~~~")?.text).toBe("42\n");
+  expect(project("> - ~~~js\n>       ~~~\n>   42\n>   ~~~")?.text).toBe(
+    "    ~~~\n42"
+  );
+});
+
+test("ordered starts respect paragraphs outside newly opened quotes", () => {
+  for (const lead of ["a\n> ", "> a\n>> ", "[a]: /root\n>> "]) {
+    const pad = lead.slice(lead.indexOf("\n") + 1) + "   ";
+    const block = "2. ~~~js\n" + pad + "42\n" + pad + "~~~";
+    expect(project(lead + block)).toBeUndefined();
+    expect(project(lead + block.replace("2.", "1."))?.text).toBe("42");
+  }
+  expect(project("> a\n>\n>> 2. ~~~js\n>>    42\n>>    ~~~")?.text).toBe("42");
+});
+
+test("quoted list body offsets widen independently of the opening line", () => {
+  const dense = ">".repeat(4);
+  const pad = " >    >    >    >   ";
+  expect(pad.length).toBe(20);
+  const source =
+    dense +
+    " - ~~~js\n" +
+    (pad + "\n").repeat(4094) +
+    pad +
+    "42\n" +
+    dense +
+    "   ~~~";
+  const { body, text } = project(source)!;
+  expect(text).toBe("\n".repeat(4094) + "42");
+  const row = mappedSpans(body, encodeFenceSpans([text], parser)[0]!);
+  expect(row).toBeInstanceOf(Uint32Array);
+  expect(body.from + row[0]).toBe(source.indexOf("42"));
+  expect(project(source.replace("42", "420"))).toBeUndefined();
+  expect(project(source.replace(pad + "42", " " + pad + "42"))).toBeUndefined();
+});
+
 test("skip incomplete, misaligned and ambiguous list prefixes", () => {
   for (const source of [
     "- ~~~js\n  x",
@@ -355,7 +439,13 @@ test("skip incomplete, misaligned and ambiguous list prefixes", () => {
     "-\tfirst\n\n    ~~~js\n    x\n    ~~~",
     "-     first\n\n  ~~~js\n  x\n  ~~~",
     "- first\n\n~~~js\nx\n~~~",
-    "> - ~~~js\n>   x\n>   ~~~",
+    "> - ~~~js\n>  x\n>   ~~~",
+    "> - ~~~js\n    >   x\n>   ~~~",
+    "> - ~~~js\n>   x\n    >   ~~~",
+    "> - ~~~js\n>   a\n\n>   b\n>   ~~~",
+    "> - ~~~js\n> \tx\n>   ~~~",
+    "> - a\n>   1. b\n>      2. ~~~js\n>         42\n>         ~~~",
+    "- > - ~~~js\n  >   42\n  >   ~~~",
     "- ~~~js\n  \n  ~~~",
     "- ~~~js\n  " + "x".repeat(4097) + "\n  ~~~",
   ])

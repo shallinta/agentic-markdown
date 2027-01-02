@@ -1075,6 +1075,11 @@ for (const [kind, block, marker] of [
     "     >>> */",
   ],
   [
+    "nested lists in explicit quotes",
+    "> > 1. - ~~~js\n>>      /* 茶🙂\n> >\n  >>      > */\n> >      12\n>>      ~~~",
+    "  >>      > */",
+  ],
+  [
     "list continuation",
     "10. 说明\n\n    ~~~js\n    /* 茶🙂\n\n    > */\n    12\n    ~~~\n11. 后文",
     "    > */",

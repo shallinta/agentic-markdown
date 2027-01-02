@@ -18,6 +18,7 @@ import {
 import {
   checkedIndentedFence,
   nestedReadingFence,
+  quoteInList,
   readingListPrefix,
   rootListPrefix,
   type ReadingListPrefix,
@@ -183,10 +184,11 @@ export function bindReaderFences(
     // Follow only the container chains checked by the renderer. Keep the
     // expected DOM path from the code wrapper out to its registered block.
     if (node?.type === "blockquote") {
-      if (typeof container !== "number" || container >= maxPrefix) return;
+      const next =
+        typeof container === "number" ? container + 1 : quoteInList(container);
+      if (!next || (typeof next === "number" && next > maxPrefix)) return;
       const path = ["blockquote", ...ancestors];
-      for (const child of node.children)
-        collect(child, block, id, container + 1, path);
+      for (const child of node.children) collect(child, block, id, next, path);
       return;
     }
     if (node?.type === "list") {

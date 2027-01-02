@@ -64,8 +64,8 @@ export function readingFenceValue(node: Code, source: string, lines: number) {
 
 // Count the optional space following the last quote separately from the
 // fence's indentation. A further ">" belongs to the code, even on blank rows.
-function quotePrefix(row: string, depth: number) {
-  const mark = quoteEnd(row, depth, 0);
+function quotePrefix(row: string, depth: number, start = 0) {
+  const mark = quoteEnd(row, depth, start);
   if (!mark || row[mark] === "\t") return;
   return mark + (row[mark] === " " ? 1 : 0);
 }
@@ -73,9 +73,15 @@ function quotePrefix(row: string, depth: number) {
 export interface ReadingListPrefix {
   line: number;
   width: number;
+  quoteDepth?: number;
 }
 
 export const rootListPrefix: ReadingListPrefix = { line: -1, width: 0 };
+
+export function quoteInList(parent: ReadingListPrefix) {
+  const quoteDepth = (parent.quoteDepth ?? 0) + 1;
+  if (parent.width + quoteDepth <= maxPrefix) return { ...parent, quoteDepth };
+}
 
 function lineStart(source: string, from: number) {
   const first = source.startsWith("\uFEFF") ? 1 : 0;
@@ -94,7 +100,13 @@ export function readingListPrefix(
   offset: number | undefined,
   parent: ReadingListPrefix
 ): ReadingListPrefix | undefined {
-  if (offset === undefined || offset < 0 || offset >= source.length) return;
+  if (
+    parent.quoteDepth ||
+    offset === undefined ||
+    offset < 0 ||
+    offset >= source.length
+  )
+    return;
   const line = lineStart(source, offset);
   if (line === undefined) return;
   const column = offset - line;
@@ -126,7 +138,18 @@ function listPadding(row: string, width: number) {
   if (/^ *$/.test(row.slice(0, end))) return end;
 }
 
-/** Number for pure blockquotes, measured prefix for pure lists. Validate
+function continuationPrefix(
+  row: string,
+  container: number | ReadingListPrefix
+) {
+  if (typeof container === "number") return quotePrefix(row, container);
+  const padding = listPadding(row, container.width);
+  if (!container.quoteDepth) return padding;
+  if (padding === container.width)
+    return quotePrefix(row, container.quoteDepth, padding);
+}
+
+/** Number for pure blockquotes, measured prefix for lists with optional quotes. Validate
  * physical rows before using decoded text for display or offsets. */
 export function nestedReadingFence(
   node: Code,
@@ -157,15 +180,13 @@ export function nestedReadingFence(
   const prefix = source.slice(at, from);
   let width: number | undefined;
   if (typeof container === "number") width = quotePrefix(prefix, container);
-  else {
-    if (
-      at < container.line ||
-      (at === container.line
-        ? prefix.length !== size
-        : prefix.length < size || listPadding(prefix, size) !== size)
-    )
-      return;
-    width = size;
+  else if (at === container.line) {
+    // Only the marker line can contain non-space list padding.
+    if (container.quoteDepth)
+      width = quotePrefix(prefix, container.quoteDepth, size);
+    else if (prefix.length === size) width = size;
+  } else if (at > container.line && prefix.length >= size) {
+    width = continuationPrefix(prefix, container);
   }
   if (!width || !/^ {0,3}$/.test(prefix.slice(width))) return;
   const raw = source.slice(from, to);
@@ -180,10 +201,7 @@ export function nestedReadingFence(
   );
   if (!body?.closingOffset || body.value.length > FENCE_LIMIT.single) return;
   const last = raw.slice(body.closingOffset);
-  const closeAt =
-    typeof container === "number"
-      ? quotePrefix(last, container)
-      : listPadding(last, size);
+  const closeAt = continuationPrefix(last, container);
   if (!closeAt) return;
   const close = /^( {0,3})(~+|\x60+)[ \t]*$/.exec(last.slice(closeAt));
   if (
@@ -219,9 +237,7 @@ export function checkedIndentedFence(
     const width =
       container === undefined
         ? 0
-        : typeof container === "number"
-          ? quotePrefix(raw.slice(rowStart, end), container)
-          : listPadding(raw.slice(rowStart, end), container.width);
+        : continuationPrefix(raw.slice(rowStart, end), container);
     if (width === undefined) return;
     const start = rowStart + width;
     let at = start;

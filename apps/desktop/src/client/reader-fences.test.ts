@@ -231,9 +231,13 @@ function harness(
     },
   };
   const article = { ownerDocument: doc, children: [] as object[] };
-  const nested: { node: object; path: string[] }[] = [];
-  function inside(node: (typeof tree.children)[number], path: string[]) {
-    if (node.type === "code") nested.push({ node, path });
+  const entries: { node: object; path: string[]; root: number }[] = [];
+  function inside(
+    node: (typeof tree.children)[number],
+    path: string[],
+    root: number
+  ) {
+    if (node.type === "code") entries.push({ node, path, root });
     else if ("children" in node) {
       const tag =
         node.type === "list"
@@ -243,28 +247,22 @@ function harness(
           : node.type === "listItem"
             ? "li"
             : node.type;
-      for (const child of node.children) inside(child, [...path, tag]);
+      for (const child of node.children) inside(child, [...path, tag], root);
     }
   }
-  const rootContainer = ["blockquote", "list"].includes(tree.children[0]?.type);
-  if (rootContainer) inside(tree.children[0], []);
-  const shared = { parentElement: article, hidden: false };
-  if (rootContainer) {
-    article.children.push(shared);
-    registry.mount(shared as unknown as HTMLElement, { kind: "block", id: 0 });
-  }
+  const blocks = tree.children.map((node, id) => {
+    inside(node, [], id);
+    const block = { parentElement: article, hidden: false };
+    article.children.push(block);
+    registry.mount(block as unknown as HTMLElement, { kind: "block", id });
+    return block;
+  });
   const samples = values.map((data, id) => {
     const text = { nodeType: 3, data };
-    const block = rootContainer
-      ? shared
-      : {
-          parentElement: article,
-          firstElementChild: { querySelector: () => pre },
-          hidden: false,
-        };
+    const entry = entries[id];
+    const block = blocks[entry.root];
     const owner = { parentElement: block as object };
-    const entry = nested[id];
-    for (const localName of entry?.path ?? [])
+    for (const localName of entry.path)
       owner.parentElement = {
         localName,
         parentElement: owner.parentElement,
@@ -278,14 +276,12 @@ function harness(
         firstChild: text,
       },
     };
-    if (!rootContainer) {
-      article.children.push(block);
-      registry.mount(block as unknown as HTMLElement, { kind: "block", id });
-    }
+    if (!entry.path.length)
+      Object.assign(block, { firstElementChild: { querySelector: () => pre } });
     const unmount = retainReadingCode(owner as unknown as Element);
-    const release = entry
+    const release = entry.path.length
       ? retainNestedBody(entry.node, pre as unknown as HTMLPreElement)
-      : folds.registerCodeBody(id, pre as unknown as HTMLElement);
+      : folds.registerCodeBody(entry.root, pre as unknown as HTMLElement);
     return { pre, text, block, release, unmount };
   });
   const dispose = bindReaderFences(
@@ -476,14 +472,81 @@ test("list reader validates nested parents and ownership before painting", async
   }
 });
 
-test("list reader skips mixed quotes, entity aliases and missing closers", async () => {
+test("list reader admits quotes but skips entity aliases and missing closers", async () => {
   const source =
     "- ~~~j&#115;\n  11\n  ~~~\n- > ~~~js\n  > 22\n  > ~~~\n- ~~~js\n  33\n  ~~~\n- ~~~js\n  44";
   const h = harness(["11", "22", "33", "44"], false, [], source);
   h.see();
   await Promise.resolve();
-  expect(h.requests).toEqual([["33"]]);
+  expect(h.requests).toEqual([["22", "33"]]);
   h.dispose();
+});
+
+test("list quotes share one viewport budget with root, list and quote fences", async () => {
+  const source = [
+    fence("11"),
+    "- > ~~~js\n  > 22\n  > ~~~\n- ~~~js\n  33\n  ~~~",
+    quotedJs(["44"]),
+    fence("55"),
+  ].join("\n\n");
+  const h = harness(["11", "22", "33", "44", "55"], false, [], source);
+  h.see();
+  await Promise.resolve();
+  expect(h.requests).toEqual([["11", "22", "33", "44"]]);
+  h.pending.shift()!();
+  h.samples[1].block.hidden = true;
+  h.toggle();
+  await Promise.resolve();
+  expect(h.requests[1]).toEqual(["55"]);
+  h.pending.shift()!();
+  expect(h.ranges("value").map((r) => r.value)).toEqual(["11", "44", "55"]);
+  h.dispose();
+});
+
+test("list quotes enforce combined prefix and body limits and raw language", async () => {
+  const values = ["1".repeat(4097), "22", "33", "44"];
+  const source = [
+    "- > ~~~js\n  > " + values[0] + "\n  > ~~~",
+    "- > ~~~j&#115;\n  > 22\n  > ~~~",
+    ...[18, 17].map((n, i) => {
+      const prefix = ">".repeat(n) + " ";
+      return (
+        "- " +
+        prefix +
+        "~~~js\n  " +
+        prefix +
+        values[i + 2] +
+        "\n  " +
+        prefix +
+        "~~~"
+      );
+    }),
+  ].join("\n");
+  const h = harness(values, false, [], source);
+  h.see();
+  await Promise.resolve();
+  expect(h.requests).toEqual([["44"]]);
+  h.dispose();
+});
+
+test("nested list quote checks quote ancestry and repaired offsets", async () => {
+  const source =
+    "\uFEFF3. - >> ~~~js\r     >> // 甲🙂\r     >>\n     >>   const n = 42;\n     >> ~~~";
+  for (const reason of ["valid", "hidden", "wrong"]) {
+    const value = "// 甲🙂\n\n  const n = 42;";
+    const h = harness([value], false, [], source);
+    h.see();
+    await Promise.resolve();
+    expect(h.requests).toEqual([[value]]);
+    const inner = h.samples[0].pre.parentElement.parentElement as HTMLElement;
+    if (reason === "hidden") inner.parentElement!.hidden = true;
+    if (reason === "wrong") Object.assign(inner, { localName: "li" });
+    h.pending.shift()!();
+    expect(h.ranges("value").map((r) => r.value)).toEqual(
+      reason === "valid" ? ["42"] : []
+    );
+    h.dispose();
+  }
 });
 
 function quotedJs(values: string[]) {

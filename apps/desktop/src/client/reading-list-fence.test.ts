@@ -90,8 +90,26 @@ test("list candidates reject ambiguous indentation, entity aliases and incomplet
   }
 });
 
-test("list and quote mixtures still use the existing plain rendering", () => {
+test("list quotes retain indentation, embedded markers and separate blank rows", () => {
   expect(render("- > ~~~js\r  > a\r  >\n  > b\n  > ~~~")).toContain(
+    "<code>a\n\nb</code>"
+  );
+  for (const [source, expected] of [
+    ["\uFEFF3. - >> ~~~js\r     >> > a\r     >>  2\r     >> ~~~", "&gt; a\n 2"],
+    ["- note\n\n  >   ~~~js\r  >  1\r  >    2\r  > ~~~", "1\n 2"],
+    ["- [x] task\n  > ~~~js\r  > a\r  >\n  > b\n  > ~~~", "a\n\nb"],
+    ["- > ~~~js\r  > 1\r  > 2\r  > ~~~", "1\n2"],
+  ])
+    expect(render(source)).toContain("<code>" + expected + "</code>");
+});
+
+test("invalid or reversed list quotes retain the original rendering", () => {
+  for (const ending of [" ~~~", "  ~~~", " > ~~~", "  > ~~~x", "  >     ~~~"]) {
+    expect(render("- > ~~~js\r  > a\r  >\n  > b\n" + ending)).toContain(
+      "<code>a\r\nb"
+    );
+  }
+  expect(render("- > - ~~~js\r  >   a\r  >\n  >   b\n  >   ~~~")).toContain(
     "<code>a\r\nb</code>"
   );
   expect(render("> - ~~~js\r>   a\r>\n>   b\n>   ~~~")).toContain(

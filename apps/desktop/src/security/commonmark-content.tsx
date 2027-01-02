@@ -5,7 +5,7 @@ import type { parseCanonicalMarkdown } from "../client/canonical-parser";
 import type { LocalImages } from "../client/local-images";
 import type { ReaderImageReceiver } from "../client/reader-image-receiver";
 import { isOwnedReadingCode } from "../client/reading-code-ownership";
-import { nestedReadingFence, readingFenceLines, readingFenceValue, readingListPrefix, rootListPrefix, type ReadingListPrefix } from "../client/reading-fence-lines";
+import { nestedReadingFence, quoteInList, readingFenceLines, readingFenceValue, readingListPrefix, rootListPrefix, type ReadingListPrefix } from "../client/reading-fence-lines";
 import { isOwnedReadingFoldBlock, isOwnedReadingFoldButton, isOwnedReadingCodeFoldButton, isOwnedReadingCodeFoldBody, type ReadingHeadingFolds } from "../client/reading-heading-folds";
 import { isReadingFence, readingHeadingSections, type ReadingHeadingProjection, type ReadingRootBlock } from "../client/reading-heading-structure";
 import type { ReadingSearchRegistry } from "../client/reading-search-registry";
@@ -219,7 +219,7 @@ export function commonmarkContent(
             key={key}
             className="bg-muted/50 text-muted-foreground my-4 border-l-4 px-4 py-1"
           >
-            {children()}
+            {children(list && quoteInList(list))}
           </blockquote>
         );
       }

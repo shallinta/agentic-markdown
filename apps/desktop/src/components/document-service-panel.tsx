@@ -62,6 +62,7 @@ import { ContentSearchPanel } from "./content-search-panel";
 import { CreateMarkdownDialog } from "./create-markdown-dialog";
 import { DocumentDiscardDialog } from "./document-discard-dialog";
 import { EditorCacheProbe } from "./editor-cache-probe";
+import { FenceLanguageDialog } from "./fence-language-dialog";
 import { FocusTraceLab } from "./focus-trace-lab";
 import { MemoryEditor } from "./memory-editor";
 import { canClearPendingWorkspaceRoots, PendingWorkspaceRoots } from "./pending-workspace-roots";
@@ -1351,6 +1352,7 @@ export function DocumentServicePanel({ workspace }: { workspace: Workspace }) {
       <CreateMarkdownDialog controller={workspace.duplication} state={workspace.duplicationState} folders={workspace.folderState} />
       <CreateMarkdownDialog controller={workspace.folderCreation} state={workspace.folderCreationState} folders={workspace.folderState} />
       <QuickOpenDialog controller={workspace.quickOpen} />
+      <FenceLanguageDialog />
       <Dialog open={!!workspace.trashDialog} onOpenChange={open => { if (!open) workspace.trashDialog?.respond("cancel"); }}>
         <DialogContent>
           <DialogTitle>{workspace.trashDialog?.stage === "dirty" ? "确认未保存内容" : "移入系统废纸篓"}</DialogTitle>

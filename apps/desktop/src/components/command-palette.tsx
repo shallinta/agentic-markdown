@@ -18,6 +18,7 @@ import {
   canFormat,
   captureFormatTarget,
   isFormatCommand,
+  prepareFenceLanguage,
   releaseFormatTarget,
   type FormatCapture,
 } from "@/client/inline-format-input";
@@ -50,6 +51,8 @@ export function CommandPalette({
   const { executeCommand, isCommandEnabled } = useCommands();
   const previousFocus = useRef<HTMLElement | null>(null);
   const pendingCommand = useRef<CommandType | null>(null);
+  // The close callback can outlive the render that captured the editor.
+  const openedTarget = useRef<FormatCapture | undefined>(undefined);
   const [formatTarget, setFormatTarget] = useState<FormatCapture | undefined>();
   const [historyTarget, setHistoryTarget] = useState<string | undefined>(
     undefined
@@ -77,6 +80,7 @@ export function CommandPalette({
       type === "openReadingSnapshot" ||
       type === "toggleHeadingFold" ||
       type === "toggleCodeFold" ||
+      type === "editFenceLanguage" ||
       type === "toggleFrontmatterFold" ||
       type === "selectDocument" ||
       type === "selectFolder" ||
@@ -150,7 +154,8 @@ export function CommandPalette({
               : null;
           pendingCommand.current = null;
           setHistoryTarget(captureHistoryTarget());
-          setFormatTarget(captureFormatTarget());
+          openedTarget.current = captureFormatTarget();
+          setFormatTarget(openedTarget.current);
         },
         onCloseAutoFocus: (event) => {
           event.preventDefault();
@@ -158,9 +163,10 @@ export function CommandPalette({
           restorePaletteFocus(previous);
           const type = pendingCommand.current;
           pendingCommand.current = null;
+          const target = openedTarget.current;
+          openedTarget.current = undefined;
           // Close focus restoration finishes before a command opens a new UI.
-          if (type && isFormatCommand(type)) {
-            const target = formatTarget;
+          if (type && (isFormatCommand(type) || type === "editFenceLanguage")) {
             queueMicrotask(() => {
               if (target) executeCommand({ type, args: target });
               releaseFormatTarget(target?.token);
@@ -175,8 +181,8 @@ export function CommandPalette({
             queueMicrotask(() =>
               executeCommand({ type, args: {} } as AppCommand)
             );
-          if (!type || !isFormatCommand(type))
-            releaseFormatTarget(formatTarget?.token);
+          if (!type || (!isFormatCommand(type) && type !== "editFenceLanguage"))
+            releaseFormatTarget(target?.token);
         },
       }}
     >
@@ -190,6 +196,8 @@ export function CommandPalette({
               value={label(type)}
               disabled={
                 !isCommandEnabled(type) ||
+                (type === "editFenceLanguage" &&
+                  (!formatTarget || !prepareFenceLanguage(formatTarget))) ||
                 (isFormatCommand(type) &&
                   (!formatTarget || !canFormat(type, formatTarget))) ||
                 ((type === "undoDocument" || type === "redoDocument") &&

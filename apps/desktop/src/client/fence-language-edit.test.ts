@@ -11,10 +11,34 @@ import { parseReadingMarkdown } from "./canonical-parser";
 import { createDocumentController } from "./documents";
 import { editorFaultSession } from "./editor-fault";
 import { switchEditorMode } from "./editor-mode";
-import { fenceLanguageTarget } from "./fence-language-edit";
+import {
+  currentFenceLanguage,
+  fenceLanguageTarget,
+} from "./fence-language-edit";
 import { LONG_LINE_UNITS } from "./long-line-protection";
 import { createRawEditorState, rawText, writePermission } from "./raw-buffer";
 import { requestText, savedReply } from "./save-test-helper";
+
+test("single caret owns only its top-level closed fence, including the final line edge", () => {
+  const state = createRawEditorState("a\n\n~~~\nx\n~~~\n\nb");
+  for (let anchor = 0; anchor <= state.doc.length; anchor++) {
+    const at = state.update({ selection: { anchor } }).state;
+    expect(currentFenceLanguage(at)?.language).toBe(
+      anchor >= 3 && anchor <= 12 ? "" : undefined
+    );
+  }
+  expect(
+    currentFenceLanguage(
+      state.update({ selection: { anchor: 3, head: 5 } }).state
+    )
+  ).toBeUndefined();
+  const eof = createRawEditorState("~~~ts\nx\n~~~");
+  expect(
+    currentFenceLanguage(
+      eof.update({ selection: { anchor: eof.doc.length } }).state
+    )?.language
+  ).toBe("ts");
+});
 
 test("language edits keep the raw delimiter, suffix, body and mixed line endings", () => {
   for (const mark of ["~~~", "\x60".repeat(5)])

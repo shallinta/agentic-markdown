@@ -12,8 +12,18 @@ import {
 
 // Accept literal names independently of which grammars have been installed.
 // Never derive an edit from a decoded language or a shortened display label.
-function literalName(name: string) {
+export function literalName(name: string) {
   return name.length <= 64 && /^[a-zA-Z0-9][a-zA-Z0-9_+.#-]*$/.test(name);
+}
+
+export function currentFenceLanguage(state: EditorState) {
+  const { main, ranges } = state.selection;
+  if (!main.empty || ranges.length !== 1) return;
+  // Include the end of the closing line, never the following paragraph.
+  const root = syntaxTree(state).topNode;
+  const fence = root.childBefore(main.head + 1);
+  if (fence?.name === "FencedCode" && main.head <= fence.to)
+    return fenceLanguageTarget(state, fence.from);
 }
 
 /** Internal proposal tied to the precise editor snapshot that owns the opener.

@@ -100,6 +100,8 @@ test("main window palette omits inline reading and retains normal document comma
   expect(markup).not.toContain("readingTheme");
   expect(markup).toContain("选择 Markdown 文件");
   expect(markup).toContain("切换全屏");
+  expect(markup).toContain("修改代码块语言");
+  expect(markup).not.toContain("editFenceLanguage");
   expect(markup).not.toContain("toggleMainWindowFullScreen");
 });
 

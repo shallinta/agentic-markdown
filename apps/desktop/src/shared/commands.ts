@@ -28,6 +28,7 @@ export interface CheckForUpdatesCommand extends GenericCommand<"checkForUpdates"
 export interface ApplyUpdateAndRestartCommand extends GenericCommand<"applyUpdateAndRestart"> {}
 
 export type Command =
+  | GenericCommand<"editFenceLanguage", { documentId: string; token: string }>
   | GenericCommand<
       "toggleFrontmatterFold",
       { heading?: number; unfoldFrom?: number; unfoldTo?: number }
@@ -138,6 +139,12 @@ export function isCommand(value: unknown): value is Command {
   const args = input.args as Record<string, unknown>;
   const keys = Object.keys(args);
   if (
+    input.type === "editFenceLanguage" &&
+    (keys.length !== 2 || !keys.includes("token"))
+  )
+    return false;
+  if (
+    input.type === "editFenceLanguage" ||
     input.type === "formatBold" ||
     input.type === "formatItalic" ||
     input.type === "formatCode"
@@ -240,6 +247,7 @@ export const COMMAND_META: Record<
 > = {
   toggleHeadingFold: { target: "webview" },
   toggleCodeFold: { target: "webview" },
+  editFenceLanguage: { target: "webview" },
   toggleFrontmatterFold: { target: "webview" },
   openSourceSearch: { target: "webview", palette: false },
   closeSourceSearch: { target: "webview", palette: false },
@@ -318,6 +326,7 @@ export const PRODUCT_COMMANDS: Partial<
   toggleMainWindowFullScreen: { label: "切换全屏" },
   toggleHeadingFold: { label: "折叠/展开当前标题章节", shortcut: "⌘⌥F" },
   toggleCodeFold: { label: "折叠/展开当前代码块" },
+  editFenceLanguage: { label: "修改代码块语言" },
   toggleFrontmatterFold: { label: "折叠/展开 YAML Frontmatter" },
   formatBold: { label: "切换粗体", shortcut: "⌘⇧B" },
   formatItalic: { label: "切换斜体", shortcut: "⌘⇧I" },

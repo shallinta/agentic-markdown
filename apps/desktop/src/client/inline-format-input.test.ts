@@ -9,11 +9,12 @@ import {
   canFormat,
   captureFormatTarget,
   handleFormatKey,
+  prepareFenceLanguage,
   registerFormatView,
   releaseFormatTarget,
   runInlineFormat,
 } from "./inline-format-input";
-import { createRawEditorState } from "./raw-buffer";
+import { createRawEditorState, rawText } from "./raw-buffer";
 
 function fixture() {
   const fake = {
@@ -58,6 +59,130 @@ function fixture() {
     },
   };
 }
+function languageFixture() {
+  const f = fixture();
+  const raw = "~~~js  title=甲\r\n1\n~~~\n\n~~~js  title=甲\r\n2\n~~~";
+  const loaded = createRawEditorState(raw);
+  f.fake.state = loaded.update({
+    selection: { anchor: loaded.doc.length - 5 },
+  }).state;
+  const capture = captureFormatTarget()!;
+  f.fake.hasFocus = false;
+  const edit = prepareFenceLanguage(capture)!;
+  expect(edit.language).toBe("js");
+  return { ...f, raw, edit, capture };
+}
+
+test("palette language command requires both current document and single capture token", () => {
+  const f = languageFixture();
+  const type = "editFenceLanguage";
+  expect(isCommand({ type, args: f.capture })).toBe(true);
+  for (const args of [
+    {},
+    { documentId: f.id },
+    { token: f.capture.token },
+    { ...f.capture, language: "js" },
+    { documentId: f.id, nativeToken: f.capture.token },
+  ])
+    expect(isCommand({ type, args })).toBe(false);
+  expect(
+    prepareFenceLanguage({ ...f.capture, documentId: crypto.randomUUID() })
+  ).toBeUndefined();
+  releaseFormatTarget(f.capture.token);
+  expect(prepareFenceLanguage(f.capture)).toBeUndefined();
+  expect(f.edit.apply("")).toBe(false);
+  expect(f.edit.apply("x y")).toBe(false);
+  expect(f.edit.apply("other-lang")).toBe(true);
+  expect(f.edit.apply("js")).toBe(false);
+  f.fake.state = f.fake.state.update({}).state;
+  f.edit.restoreFocus();
+  f.edit.restoreFocus();
+  expect(f.fake.focusCount).toBe(1);
+  expect(f.fake.state.field(rawText)).toBe(
+    f.raw.replace("js  title=甲\r\n2", "other-lang  title=甲\r\n2")
+  );
+  f.remove();
+});
+
+test("language dialog never retargets on cancellation, permission loss, composition or tab change", () => {
+  for (const reason of [
+    "cancel",
+    "permission",
+    "composition",
+    "selection",
+    "edit",
+    "tab",
+    "release",
+  ]) {
+    const f = languageFixture();
+    releaseFormatTarget(f.capture.token);
+    if (reason === "cancel") f.edit.cancel();
+    if (reason === "permission") f.permission(false);
+    if (reason === "composition") f.fake.compositionStarted = true;
+    if (reason === "selection")
+      f.fake.state = f.fake.state.update({ selection: { anchor: 1 } }).state;
+    if (reason === "edit")
+      f.fake.state = f.fake.state.update({
+        changes: { from: 0, insert: "\n" },
+      }).state;
+    if (reason === "release") f.remove();
+    const other = reason === "tab" ? languageFixture() : undefined;
+    const before = f.fake.state;
+    expect(f.edit.apply("ts")).toBe(false);
+    f.edit.cancel();
+    f.edit.restoreFocus();
+    expect(f.fake.focusCount).toBe(reason === "cancel" ? 1 : 0);
+    expect(f.fake.state).toBe(before);
+    if (other) expect(other.fake.state.field(rawText)).toBe(other.raw);
+    other?.remove();
+    f.remove();
+  }
+});
+
+test("palette focus updates can refresh a language plan but never an existing dialog", () => {
+  const f = languageFixture();
+  f.fake.state = f.fake.state.update({}).state;
+  expect(f.edit.apply("ts")).toBe(false);
+  expect(canFormat("formatBold", f.capture)).toBe(false);
+  const refreshed = prepareFenceLanguage(f.capture)!;
+  releaseFormatTarget(f.capture.token);
+  expect(refreshed.language).toBe("js");
+  expect(refreshed.apply("go")).toBe(true);
+  expect(f.fake.state.field(rawText)).toBe(
+    f.raw.replace("js  title=甲\r\n2", "go  title=甲\r\n2")
+  );
+  f.remove();
+});
+
+test("palette handoff cannot rebind a language plan to another fence or changed text", () => {
+  const f = languageFixture();
+  const original = f.fake.state;
+  f.fake.state = original.update({ selection: { anchor: 4 } }).state;
+  expect(prepareFenceLanguage(f.capture)).toBeUndefined();
+  f.fake.state = original.update({
+    changes: { from: 3, to: 5, insert: "ts" },
+  }).state;
+  expect(prepareFenceLanguage(f.capture)).toBeUndefined();
+  f.fake.state = original.update({}).state;
+  f.permission(false);
+  expect(prepareFenceLanguage(f.capture)).toBeUndefined();
+  f.permission(true);
+  f.fake.composing = true;
+  expect(prepareFenceLanguage(f.capture)).toBeUndefined();
+  f.remove();
+});
+
+test("a presentation update may restore focus but never authorize a stale language edit", () => {
+  const f = languageFixture();
+  releaseFormatTarget(f.capture.token);
+  f.fake.state = f.fake.state.update({}).state;
+  expect(f.edit.apply("ts")).toBe(false);
+  f.edit.cancel();
+  f.edit.restoreFocus();
+  expect(f.fake.focusCount).toBe(1);
+  f.remove();
+});
+
 test("palette captured editor survives its focus loss but rejects changed state and released view", () => {
   const f = fixture();
   const capture = captureFormatTarget()!;

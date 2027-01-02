@@ -4,6 +4,8 @@ import { EditorView } from "@codemirror/view";
 import type { Command, NativeFormatMenu } from "../shared/commands";
 
 import { editorFaultSession } from "./editor-fault";
+import { getEditorMode, isSafeSource } from "./editor-mode-state";
+import { currentFenceLanguage } from "./fence-language-edit";
 import {
   inlineFormatTransaction,
   planInlineFormat,
@@ -252,6 +254,73 @@ function resolve(documentId?: string, token?: string) {
 export function canFormat(type: FormatCommand, capture?: FormatCapture) {
   const target = resolve(capture?.documentId, capture?.token);
   return !!target && !!planInlineFormat(target.view.state, formatKinds[type]);
+}
+
+function sameLanguageContext(expected: EditorState, state: EditorState) {
+  const session = expected.field(editorFaultSession, false);
+  return (
+    session &&
+    !session.fault &&
+    state.field(editorFaultSession, false) === session &&
+    state.doc === expected.doc &&
+    state.selection.eq(expected.selection, true) &&
+    getEditorMode(expected) === "editing" &&
+    !isSafeSource(expected) &&
+    getEditorMode(state) === "editing" &&
+    !isSafeSource(state)
+  );
+}
+
+// Focus changes and highlighting may replace EditorState while the palette
+// closes. Plan afresh on the same content, then pin the exact state for apply.
+export function prepareFenceLanguage(capture: FormatCapture) {
+  if (
+    !capture.token ||
+    !capture.documentId ||
+    captured?.token !== capture.token
+  )
+    return;
+  const { target, state: original } = captured;
+  if (target.documentId !== capture.documentId || !ready(target)) return;
+  const { view } = target;
+  const state = view.state;
+  if (!sameLanguageContext(original, state)) return;
+  const edit = currentFenceLanguage(state);
+  if (!edit) return;
+  let closed = false;
+  let returnState: EditorState | undefined = state;
+  const valid = () =>
+    !closed &&
+    ready(target) &&
+    view.state === state &&
+    !state.field(editorFaultSession).fault;
+  return {
+    language: edit.language,
+    hasMetadata: edit.hasMetadata,
+    cancel() {
+      closed = true;
+    },
+    restoreFocus() {
+      const expected = returnState;
+      returnState = undefined;
+      if (
+        closed &&
+        expected &&
+        ready(target) &&
+        sameLanguageContext(expected, view.state)
+      )
+        view.focus();
+    },
+    apply(name: string) {
+      if (!valid()) return false;
+      const tx = edit.transaction(view.state, name);
+      if (!tx || !valid()) return false;
+      closed = true;
+      returnState = tx.state;
+      view.dispatch(tx);
+      return view.state === tx.state;
+    },
+  };
 }
 export function runInlineFormat(
   type: FormatCommand,

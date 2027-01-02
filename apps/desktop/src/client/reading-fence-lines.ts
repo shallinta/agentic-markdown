@@ -1,4 +1,6 @@
 import type { parseReadingMarkdown } from "./canonical-parser";
+import { maxPrefix, quoteEnd } from "./fence-prefix";
+import { FENCE_LIMIT } from "./fence-protocol";
 
 type Code = Extract<
   ReturnType<typeof parseReadingMarkdown>["children"][number],
@@ -60,13 +62,81 @@ export function readingFenceValue(node: Code, source: string, lines: number) {
   );
 }
 
+// Count the optional space following the last quote separately from the
+// fence's indentation. A further ">" belongs to the code, even on blank rows.
+function quotePrefix(row: string, depth: number) {
+  const mark = quoteEnd(row, depth, 0);
+  if (!mark || row[mark] === "\t") return;
+  return mark + (row[mark] === " " ? 1 : 0);
+}
+
+/** The caller supplies the number of enclosing blockquotes, with no lists.
+ * Validate physical rows before using decoded text for display or offsets. */
+export function quotedReadingFence(node: Code, source: string, depth: number) {
+  if (
+    !node.position ||
+    !Number.isInteger(depth) ||
+    depth < 1 ||
+    depth > maxPrefix
+  )
+    return;
+  const { start, end } = node.position;
+  const from = start.offset,
+    to = end.offset;
+  const lines = end.line - start.line - 1;
+  if (
+    from === undefined ||
+    to === undefined ||
+    from < depth ||
+    to > source.length ||
+    from >= to ||
+    lines < 1 ||
+    lines > FENCE_LIMIT.single + 1 ||
+    node.value.length > FENCE_LIMIT.single ||
+    (to < source.length && !/[\r\n]/.test(source[to]))
+  )
+    return;
+  let at = from;
+  const first = source.startsWith("\uFEFF") ? 1 : 0;
+  while (at > first && !/[\r\n]/.test(source[at - 1])) {
+    at--;
+    if (from - at > maxPrefix) return;
+  }
+  const prefix = source.slice(at, from);
+  const width = quotePrefix(prefix, depth);
+  if (!width || !/^ {0,3}$/.test(prefix.slice(width))) return;
+  const raw = source.slice(from, to);
+  const open = /^(~{3,}|\x60{3,})([^\r\n]*)(?:\r\n?|\n)/.exec(raw);
+  if (!open || (open[1].startsWith("`") && open[2].includes("`"))) return;
+  const body = checkedIndentedFence(
+    raw,
+    prefix.length - width,
+    lines,
+    node.value,
+    depth
+  );
+  if (!body?.closingOffset || body.value.length > FENCE_LIMIT.single) return;
+  const last = raw.slice(body.closingOffset);
+  const closeAt = quotePrefix(last, depth);
+  if (!closeAt) return;
+  const close = /^( {0,3})(~+|\x60+)[ \t]*$/.exec(last.slice(closeAt));
+  if (
+    !close ||
+    closeAt + close[1].length > maxPrefix ||
+    !close[2].startsWith(open[1])
+  )
+    return;
+  return { value: body.value, info: open[2].replace(/^[ \t]+/, "") };
+}
+
 // Decode only the body rows. Highlighting also needs the exact position
 // after their last line ending to verify the original closing delimiter.
 export function checkedIndentedFence(
   raw: string,
   indent: number,
   lines: number,
-  value: string
+  value: string,
+  depth = 0
 ) {
   const breaks = /\r\n?|\n/g;
   const opening = breaks.exec(raw);
@@ -75,15 +145,19 @@ export function checkedIndentedFence(
   let repaired = "";
   let pendingCR = 0;
   for (let row = 0; row < lines; row++) {
-    const start = breaks.lastIndex;
+    const rowStart = breaks.lastIndex;
     const match = breaks.exec(raw);
     const last = row === lines - 1;
     if (!match && !last) return;
     const end = match?.index ?? raw.length;
+    const width = depth ? quotePrefix(raw.slice(rowStart, end), depth) : 0;
+    if (width === undefined) return;
+    const start = rowStart + width;
     let at = start;
     while (at < start + indent && raw[at] === " ") at++;
     // A tab crossing the removed prefix leaves spaces up to column four.
     const tab = at < start + indent && raw[at] === "\t";
+    if (depth && (tab || at - rowStart > maxPrefix)) return;
     const payload =
       (tab ? " ".repeat(4 - indent) : "") +
       raw.slice(tab ? at + 1 : at, end).replace(/\0/g, "\uFFFD");

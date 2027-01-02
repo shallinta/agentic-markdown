@@ -13,10 +13,12 @@ export function ReadingCode({
   language,
   current,
   fold,
+  quotedFence,
 }: {
   value: string;
   language?: string | null;
   current?: () => boolean;
+  quotedFence?: boolean;
   fold?: {
     id: number;
     lines: number;
@@ -27,7 +29,7 @@ export function ReadingCode({
   const [status, setStatus] = useState<CodeCopyStatus>("idle");
   const foldId = fold?.id;
   const foldController = fold?.controller;
-  const display = useMemo(() => foldController ? displayFenceText(value) : value, [foldController, value]);
+  const display = useMemo(() => foldController || quotedFence ? displayFenceText(value) : value, [foldController, quotedFence, value]);
   const registerText = useCallback((element: HTMLElement | null) => {
     const text = element?.firstChild;
     if (text?.nodeType === 3) return retainFenceText(text as Text, value, display);

@@ -13,7 +13,10 @@ import {
   isOwnedReadingCode,
   originalFenceText,
 } from "./reading-code-ownership";
-import { checkedIndentedFence } from "./reading-fence-lines";
+import {
+  checkedIndentedFence,
+  quotedReadingFence,
+} from "./reading-fence-lines";
 import {
   isOwnedReadingCodeFoldBody,
   type ReadingHeadingFolds,
@@ -47,17 +50,24 @@ const maxAttempts = 3;
 // cannot grant eligibility (e.g. j&#115;). Keep the original CR/LF offsets.
 export function readerFenceText(
   node: Tree["children"][number],
-  source: string
+  source: string,
+  quoteDepth = 0
 ) {
   if (
     node?.type !== "code" ||
     !node.position ||
-    !node.value.length ||
     node.value.length > FENCE_LIMIT.single
   )
     return;
   const language = fenceLanguageId(node.lang ?? "");
   if (!language) return;
+  if (quoteDepth !== 0) {
+    const quoted = quotedReadingFence(node, source, quoteDepth);
+    if (quoted?.value && fenceLanguageId(quoted.info) === language)
+      return { value: quoted.value, language };
+    return;
+  }
+  if (!node.value.length) return;
   const { start, end } = node.position;
   const from = start.offset,
     to = end.offset;

@@ -5,7 +5,7 @@ import type { parseCanonicalMarkdown } from "../client/canonical-parser";
 import type { LocalImages } from "../client/local-images";
 import type { ReaderImageReceiver } from "../client/reader-image-receiver";
 import { isOwnedReadingCode } from "../client/reading-code-ownership";
-import { readingFenceLines, readingFenceValue } from "../client/reading-fence-lines";
+import { quotedReadingFence, readingFenceLines, readingFenceValue } from "../client/reading-fence-lines";
 import { isOwnedReadingFoldBlock, isOwnedReadingFoldButton, isOwnedReadingCodeFoldButton, isOwnedReadingCodeFoldBody, type ReadingHeadingFolds } from "../client/reading-heading-folds";
 import { isReadingFence, readingHeadingSections, type ReadingHeadingProjection, type ReadingRootBlock } from "../client/reading-heading-structure";
 import type { ReadingSearchRegistry } from "../client/reading-search-registry";
@@ -79,7 +79,8 @@ export function commonmarkContent(
     node: Node,
     depth: number,
     key: number,
-    flow = false
+    flow = false,
+    quoteDepth = 0
   ): ReactNode => {
     if (++work > 100000 || depth > 128) throw Error("Presentation budget");
     const children = () =>
@@ -91,7 +92,8 @@ export function commonmarkContent(
               index,
               node.type === "root" ||
                 node.type === "blockquote" ||
-                node.type === "listItem"
+                node.type === "listItem",
+              node.type === "blockquote" && quoteDepth === depth ? depth + 1 : 0
             )
           )
         : [];
@@ -184,7 +186,7 @@ export function commonmarkContent(
               </p>
               {node.children.map((child, index) => {
                 if (index !== 0 || child.type !== "paragraph")
-                  return render(child, depth + 1, index, true);
+                  return render(child, depth + 1, index, true, 1);
                 const first = child.children[0];
                 if (first?.type !== "text") throw Error("Callout prefix");
                 // Presentation only: do not clone/rewrite AST nodes or their positions.
@@ -340,10 +342,12 @@ export function commonmarkContent(
         work += fold ? 6 : 5;
         if (work > 100000 || depth + 2 > 128)
           throw Error("Presentation budget");
+        const quoted = quoteDepth ? quotedReadingFence(node, source, quoteDepth) : undefined;
         return (
           <ReadingCode
             key={key}
-            value={fold ? readingFenceValue(node, source, fold.lines) : node.value}
+            value={fold ? readingFenceValue(node, source, fold.lines) : quoted?.value ?? node.value}
+            quotedFence={!!quoted}
             language={node.lang}
             current={codeCurrent}
             fold={fold}

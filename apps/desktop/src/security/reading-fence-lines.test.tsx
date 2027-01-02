@@ -62,7 +62,8 @@ test("quoted reader preserves real CRLF and separates colliding empty rows", () 
     expect(renderQuote(source)).toContain("<code>" + displayFenceText(value) + "</code>");
   }
   expect(renderQuote("> > ~~~\r>> 甲\r>>\n>> 乙\n>> ~~~")).toContain("<code>甲\n\n乙</code>");
-  expect(renderQuote("> - ~~~js\r>   x\r>\n>   y\n>   ~~~")).toContain("<code>x\r\ny</code>");
+  expect(renderQuote("> - ~~~js\r>   x\r>\n>   y\n>   ~~~")).toContain("<code>x\n\ny</code>");
+  expect(renderQuote("> - ~~~js\r\n>   x\r\n>   y\r\n>   ~~~")).toContain("<code>x\r\ny</code>");
 });
 
 test("a quote-only document restores blank lines without a heading or fold controller", () => {

@@ -599,13 +599,47 @@ test("a quoted block rejects stale ownership, wrong ancestry and replaced text",
   }
 });
 
-test("quoted highlights skip entity aliases, list descendants and missing closers", async () => {
+test("quoted highlights include lists but skip entity aliases and missing closers", async () => {
   const source =
     "> ~~~j&#115;\n> 11\n> ~~~\n> - ~~~js\n>   22\n>   ~~~\n>\n> ~~~js\n> 33\n> ~~~\n> ~~~js\n> 44";
   const h = harness(["11", "22", "33", "44"], false, [], source);
   h.see();
   await Promise.resolve();
-  expect(h.requests).toEqual([["33"]]);
+  expect(h.requests).toEqual([["22", "33"]]);
+  h.dispose();
+});
+
+test("quoted lists respect the registered quote and list path on delivery", async () => {
+  const source =
+    ">> 3. - ~~~js\r> >      // 中文🙂\r>>\n>>        const n = 42;\n>>      ~~~";
+  const body = "// 中文🙂\n\n  const n = 42;";
+  for (const reason of ["valid", "hidden", "wrong", "released"]) {
+    const h = harness([body], false, [], source, true);
+    h.see();
+    await Promise.resolve();
+    expect(h.requests).toEqual([[body]]);
+    const sample = h.samples[0];
+    const li = sample.pre.parentElement.parentElement as HTMLElement;
+    const quote =
+      li.parentElement!.parentElement!.parentElement!.parentElement!;
+    if (reason === "hidden") quote.hidden = true;
+    if (reason === "wrong") Object.assign(quote, { localName: "ul" });
+    if (reason === "released") sample.release();
+    h.pending.shift()!();
+    expect(h.ranges("value").map((r) => r.value)).toEqual(
+      reason === "valid" ? ["42"] : []
+    );
+    h.dispose();
+  }
+});
+
+test("alternating quotes and lists do not displace eligible neighbours", async () => {
+  const source =
+    "> - > ~~~js\n>   > 11\n>   > ~~~\n> - ~~~js\n>   22\n>   ~~~\n\n- > - ~~~js\n  >   33\n  >   ~~~\n- > ~~~js\n  > 44\n  > ~~~";
+  const h = harness(["11", "22", "33", "44"], false, [], source);
+  h.see();
+  await Promise.resolve();
+  expect(h.requests).toEqual([["22", "44"]]);
   h.dispose();
 });
 

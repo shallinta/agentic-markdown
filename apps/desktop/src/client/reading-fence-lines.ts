@@ -72,15 +72,28 @@ function quotePrefix(row: string, depth: number, start = 0) {
 
 export interface ReadingListPrefix {
   line: number;
+  // Relative to the end of the outer quote prefix on each physical row.
   width: number;
-  quoteDepth?: number;
+  outerQuotes?: number;
+  innerQuotes?: number;
 }
 
-export const rootListPrefix: ReadingListPrefix = { line: -1, width: 0 };
+const rootListPrefix: ReadingListPrefix = { line: -1, width: 0 };
+
+function listStart(row: string, outerQuotes?: number) {
+  return outerQuotes ? quotePrefix(row, outerQuotes) : 0;
+}
+
+export function listInQuote(depth: number): ReadingListPrefix | undefined {
+  if (!depth) return rootListPrefix;
+  if (depth + 2 <= maxPrefix) return { ...rootListPrefix, outerQuotes: depth };
+}
 
 export function quoteInList(parent: ReadingListPrefix) {
-  const quoteDepth = (parent.quoteDepth ?? 0) + 1;
-  if (parent.width + quoteDepth <= maxPrefix) return { ...parent, quoteDepth };
+  if (parent.outerQuotes) return;
+  const innerQuotes = (parent.innerQuotes ?? 0) + 1;
+  if (parent.width + innerQuotes <= maxPrefix)
+    return { ...parent, innerQuotes };
 }
 
 function lineStart(source: string, from: number) {
@@ -101,7 +114,7 @@ export function readingListPrefix(
   parent: ReadingListPrefix
 ): ReadingListPrefix | undefined {
   if (
-    parent.quoteDepth ||
+    parent.innerQuotes ||
     offset === undefined ||
     offset < 0 ||
     offset >= source.length
@@ -109,14 +122,17 @@ export function readingListPrefix(
     return;
   const line = lineStart(source, offset);
   if (line === undefined) return;
-  const column = offset - line;
+  const { outerQuotes } = parent;
+  const start = listStart(source.slice(line, offset), outerQuotes);
+  if (start === undefined) return;
+  const column = offset - line - start;
   if (
     line === parent.line
       ? column !== parent.width
       : line < parent.line ||
         column < parent.width ||
         column > parent.width + 3 ||
-        !/^ *$/.test(source.slice(line, offset))
+        !/^ *$/.test(source.slice(line + start, offset))
   )
     return;
   const head = source.slice(offset, offset + maxPrefix + 1);
@@ -129,13 +145,14 @@ export function readingListPrefix(
     /^ {1,4}(?=[^ \t\r\n])/.exec(after)?.[0].length ??
     (/^ *[\r\n]/.test(after) ? 1 : 0);
   const width = column + marker.length + padding;
-  if (padding && width <= maxPrefix) return { line, width };
+  if (padding && start + width <= maxPrefix)
+    return { line, width, outerQuotes };
 }
 
 // An empty physical row can have less indentation than its list item.
-function listPadding(row: string, width: number) {
-  const end = Math.min(width, row.length);
-  if (/^ *$/.test(row.slice(0, end))) return end;
+function listPadding(row: string, width: number, start: number) {
+  const end = Math.min(start + width, row.length);
+  if (/^ *$/.test(row.slice(start, end))) return end;
 }
 
 function continuationPrefix(
@@ -143,10 +160,12 @@ function continuationPrefix(
   container: number | ReadingListPrefix
 ) {
   if (typeof container === "number") return quotePrefix(row, container);
-  const padding = listPadding(row, container.width);
-  if (!container.quoteDepth) return padding;
+  const start = listStart(row, container.outerQuotes);
+  if (start === undefined) return;
+  const padding = listPadding(row, container.width, start);
+  if (!container.innerQuotes) return padding;
   if (padding === container.width)
-    return quotePrefix(row, container.quoteDepth, padding);
+    return quotePrefix(row, container.innerQuotes, padding);
 }
 
 /** Number for pure blockquotes, measured prefix for lists with optional quotes. Validate
@@ -182,11 +201,17 @@ export function nestedReadingFence(
   if (typeof container === "number") width = quotePrefix(prefix, container);
   else if (at === container.line) {
     // Only the marker line can contain non-space list padding.
-    if (container.quoteDepth)
-      width = quotePrefix(prefix, container.quoteDepth, size);
-    else if (prefix.length === size) width = size;
-  } else if (at > container.line && prefix.length >= size) {
-    width = continuationPrefix(prefix, container);
+    if (container.innerQuotes)
+      width = quotePrefix(prefix, container.innerQuotes, size);
+    else {
+      const start = listStart(prefix, container.outerQuotes);
+      if (start !== undefined && prefix.length === start + size)
+        width = prefix.length;
+    }
+  } else if (at > container.line) {
+    // Include the first fence character: a short blank prefix is valid
+    // only in the body, never before the opening delimiter.
+    width = continuationPrefix(source.slice(at, from + 1), container);
   }
   if (!width || !/^ {0,3}$/.test(prefix.slice(width))) return;
   const raw = source.slice(from, to);

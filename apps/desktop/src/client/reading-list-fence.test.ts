@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 
+import type { ListItem } from "mdast";
 import { renderToStaticMarkup } from "react-dom/server";
 
 import { commonmarkContent } from "../security/commonmark-content";
@@ -7,17 +8,23 @@ import { commonmarkContent } from "../security/commonmark-content";
 import { parseReadingMarkdown } from "./canonical-parser";
 import { readerFenceText } from "./reader-fences";
 import {
+  listInQuote,
   readingListPrefix,
-  rootListPrefix,
   type ReadingListPrefix,
 } from "./reading-fence-lines";
 
 function first(source: string) {
   const tree = parseReadingMarkdown(source);
   let list = tree.children[0];
-  let parent: ReadingListPrefix | undefined = rootListPrefix;
+  let depth = 0;
+  while (list.type === "blockquote") {
+    depth++;
+    list = list.children[0];
+  }
+  let parent: ReadingListPrefix | undefined = listInQuote(depth);
+  if (!parent) return;
   while (list.type === "list") {
-    const item = list.children[0];
+    const item: ListItem = list.children[0];
     parent = readingListPrefix(source, item.position?.start.offset, parent);
     if (!parent) return;
     const child = item.children.find(
@@ -103,7 +110,7 @@ test("list quotes retain indentation, embedded markers and separate blank rows",
     expect(render(source)).toContain("<code>" + expected + "</code>");
 });
 
-test("invalid or reversed list quotes retain the original rendering", () => {
+test("invalid or alternating list quotes retain the original rendering", () => {
   for (const ending of [" ~~~", "  ~~~", " > ~~~", "  > ~~~x", "  >     ~~~"]) {
     expect(render("- > ~~~js\r  > a\r  >\n  > b\n" + ending)).toContain(
       "<code>a\r\nb"
@@ -112,7 +119,50 @@ test("invalid or reversed list quotes retain the original rendering", () => {
   expect(render("- > - ~~~js\r  >   a\r  >\n  >   b\n  >   ~~~")).toContain(
     "<code>a\r\nb</code>"
   );
-  expect(render("> - ~~~js\r>   a\r>\n>   b\n>   ~~~")).toContain(
+  expect(render("> - > ~~~js\r>   > a\r>   >\n>   > b\n>   > ~~~")).toContain(
     "<code>a\r\nb</code>"
   );
+});
+
+test("quoted lists measure padding after the quote on each row", () => {
+  for (const [source, value] of [
+    ["> - ~~~js\r>   a\r>\n>     b\n>   ~~~", "a\n\n  b"],
+    [
+      "\uFEFF>> 3. - ~~~js\r> >      > a\r >>       2\r  > >      ~~~",
+      "> a\r 2",
+    ],
+    [">- ~~~js\r\n  >   1\r\n>\r\n >    2\r\n>   ~~~", "1\r\n\r\n 2"],
+    ["> - note\n>\n>     ~~~js\r>   1\r>      2\r>   ~~~", "1\r 2"],
+    [
+      "> - [x] task\n>   ~~~js\r>   // 中文🙂\r>\n>   1\n>   ~~~",
+      "// 中文🙂\n\n1",
+    ],
+    ["> 1. item\n  >    - ~~~js\r>      a\r>      b\r>      ~~~", "a\rb"],
+  ]) {
+    expect(first(source)).toEqual({ value, language: "javascript" });
+    expect(render(source)).toContain(
+      "<code>" +
+        value.replace(/\r(?!\n)/g, "\n").replaceAll(">", "&gt;") +
+        "</code>"
+    );
+  }
+});
+
+test("quoted lists reject missing prefixes, partial tabs and overlong rows", () => {
+  for (const source of [
+    "> - ~~~js\n>   a\n> ~~~",
+    "> - ~~~js\n>   a\n  ~~~",
+    "> - ~~~js\n>  a\n>   ~~~",
+    "> - ~~~js\n>\ta\n>   ~~~",
+    "> - ~~~js\n>   a\n>   ~~~x",
+    "> - ~~~j&#115;\n>   a\n>   ~~~",
+    "> - ~~~js\n>   " + "x".repeat(4097) + "\n>   ~~~",
+  ])
+    expect(first(source)).toBeUndefined();
+  for (const depth of [17, 18]) {
+    const q = ">".repeat(depth) + " ";
+    expect(first(q + "- ~~~js\n" + q + "  1\n" + q + "  ~~~")?.value).toBe(
+      depth === 17 ? "1" : undefined
+    );
+  }
 });

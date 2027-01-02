@@ -17,10 +17,10 @@ import {
 } from "./reading-code-ownership";
 import {
   checkedIndentedFence,
+  listInQuote,
   nestedReadingFence,
   quoteInList,
   readingListPrefix,
-  rootListPrefix,
   type ReadingListPrefix,
 } from "./reading-fence-lines";
 import {
@@ -192,8 +192,9 @@ export function bindReaderFences(
       return;
     }
     if (node?.type === "list") {
-      if (typeof container === "number" && container !== 0) return;
-      const parent = typeof container === "number" ? rootListPrefix : container;
+      const parent =
+        typeof container === "number" ? listInQuote(container) : container;
+      if (!parent || parent.innerQuotes) return;
       const path = ["li", node.ordered ? "ol" : "ul", ...ancestors];
       for (const item of node.children) {
         const prefix = readingListPrefix(

@@ -5,7 +5,7 @@ import {
   writeCodeClipboard,
   type CodeCopyStatus,
 } from "../client/reading-code-copy";
-import { displayFenceText, retainFenceText, retainReadingCode } from "../client/reading-code-ownership";
+import { displayFenceText, retainFenceText, retainQuotedBody, retainReadingCode } from "../client/reading-code-ownership";
 import type { ReadingHeadingFolds } from "../client/reading-heading-folds";
 
 export function ReadingCode({
@@ -18,7 +18,7 @@ export function ReadingCode({
   value: string;
   language?: string | null;
   current?: () => boolean;
-  quotedFence?: boolean;
+  quotedFence?: object;
   fold?: {
     id: number;
     lines: number;
@@ -38,9 +38,11 @@ export function ReadingCode({
   const registerFoldButton = useCallback((element: HTMLButtonElement | null) => {
     if (element && foldId !== undefined) return foldController?.registerCodeButton(foldId, element, lines);
   }, [foldController, foldId, lines]);
-  const registerFoldBody = useCallback((element: HTMLPreElement | null) => {
-    if (element && foldId !== undefined) return foldController?.registerCodeBody(foldId, element);
-  }, [foldController, foldId]);
+  const registerBody = useCallback((element: HTMLPreElement | null) => {
+    if (!element) return;
+    if (foldId !== undefined) return foldController?.registerCodeBody(foldId, element);
+    if (quotedFence) return retainQuotedBody(quotedFence, element);
+  }, [foldController, foldId, quotedFence]);
   const copy = useMemo(
     () =>
       createReadingCodeCopy(
@@ -87,7 +89,7 @@ export function ReadingCode({
           ›
         </button>
       )}
-      <pre className="reading-code-body" ref={fold ? registerFoldBody : undefined}>
+      <pre className="reading-code-body" ref={fold || quotedFence ? registerBody : undefined}>
         <code ref={display !== value ? registerText : undefined}>{display}</code>
       </pre>
       <p className="reading-code-status" role="status" aria-live="polite">

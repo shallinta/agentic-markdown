@@ -249,6 +249,8 @@ function renderReadingContent(root: Root, source: typeof fixture, label: string,
       : undefined;
     const content = commonmarkContent(result.tree, source.text, undefined, current,
       searchRegistry, snapshotImages, headingProjection, folds);
+    const hasTopFences = headingProjection?.blocks.some(block => block.codeFoldable);
+    const hasQuotes = result.tree.children.some(node => node.type === "blockquote");
     root.render(
       <Reader
         content={content}
@@ -257,16 +259,17 @@ function renderReadingContent(root: Root, source: typeof fixture, label: string,
         retainVerifiedArticle={retainVerifiedArticle}
         searchRegistry={searchRegistry}
         current={current}
-        bindFences={current && searchRegistry && folds && headingProjection?.blocks.some(block => block.codeFoldable)
+        bindFences={current && searchRegistry && (hasTopFences || hasQuotes)
           ? element => {
             const colors = bindReaderFences(element, source.text, result.tree, searchRegistry, folds, current);
+            if (!folds || !hasTopFences) return colors;
             const release = followFenceNumbers(() =>
               bindReaderFenceNumbers(element, source.text, result.tree, searchRegistry, folds, current)
             );
             return () => { release(); colors?.(); };
           }
           : undefined}
-        folds={headingProjection?.sections.length || headingProjection?.blocks.some((block) => block.codeFoldable) ? folds : undefined}
+        folds={headingProjection?.sections.length || hasTopFences ? folds : undefined}
       />
     );
   });

@@ -347,7 +347,7 @@ export function commonmarkContent(
           <ReadingCode
             key={key}
             value={fold ? readingFenceValue(node, source, fold.lines) : quoted?.value ?? node.value}
-            quotedFence={!!quoted}
+            quotedFence={quoted ? node : undefined}
             language={node.lang}
             current={codeCurrent}
             fold={fold}

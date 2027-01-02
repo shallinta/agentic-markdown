@@ -1,6 +1,7 @@
 import type { parseReadingMarkdown } from "./canonical-parser";
 import { createFenceModules, type FenceWorkerLoader } from "./fence-batches";
 import { fenceLanguageId } from "./fence-language";
+import { maxPrefix } from "./fence-prefix";
 import { boundedFenceRows, fenceTokens } from "./fence-presentation";
 import {
   FENCE_LIMIT,
@@ -12,6 +13,7 @@ import { fenceSelection } from "./fence-selection";
 import {
   isOwnedReadingCode,
   originalFenceText,
+  quotedReadingBody,
 } from "./reading-code-ownership";
 import {
   checkedIndentedFence,
@@ -26,6 +28,8 @@ import type { ReadingSearchRegistry } from "./reading-search-registry";
 type Tree = ReturnType<typeof parseReadingMarkdown>;
 interface Candidate {
   id: number;
+  from: number;
+  quote?: { node: object; depth: number };
   block: HTMLElement;
   pre: HTMLElement;
   text: Text;
@@ -122,7 +126,7 @@ export function bindReaderFences(
   source: string,
   tree: Tree,
   registry: Pick<ReadingSearchRegistry, "get">,
-  folds: Pick<ReadingHeadingFolds, "subscribe">,
+  folds: Pick<ReadingHeadingFolds, "subscribe"> | undefined,
   current: () => boolean,
   load?: FenceWorkerLoader
 ) {
@@ -139,41 +143,68 @@ export function bindReaderFences(
   const Mark = win.Highlight;
   const candidates = new Map<Element, Candidate>();
   const visible = new Set<Candidate>();
-  const valid = ({ id, block, pre, text, value }: Candidate) => {
+  const valid = ({ id, block, pre, text, value, quote }: Candidate) => {
     const owner = pre.parentElement,
       code = pre.firstElementChild;
     const entry = registry.get(block);
+    let parent = owner?.parentElement;
+    if (quote) {
+      if (quotedReadingBody(quote.node) !== pre) return false;
+      for (let level = 0; level < quote.depth; level++) {
+        if (parent?.localName !== "blockquote" || parent.hidden) return false;
+        parent = parent.parentElement;
+      }
+    } else if (!isOwnedReadingCodeFoldBody(pre)) return false;
     return (
       entry?.kind === "block" &&
       entry.id === id &&
       block.parentElement === article &&
       !block.hidden &&
       !pre.hidden &&
-      owner?.parentElement === block &&
+      parent === block &&
+      !!owner &&
       isOwnedReadingCode(owner) &&
-      isOwnedReadingCodeFoldBody(pre) &&
       code?.localName === "code" &&
       code.childNodes.length === 1 &&
       code.firstChild === text &&
       (originalFenceText(text) ?? text.data) === value
     );
   };
-  for (const block of article.children) {
-    const entry = registry.get(block as HTMLElement);
-    if (entry?.kind !== "block") continue;
-    const body = readerFenceText(tree.children[entry.id], source);
-    if (!body) continue;
-    const pre = block.firstElementChild?.querySelector("pre");
-    const text = pre?.firstElementChild?.firstChild;
-    if (!pre || !isOwnedReadingCodeFoldBody(pre) || text?.nodeType !== 3)
-      continue;
+  function collect(
+    node: Tree["children"][number],
+    block: HTMLElement,
+    id: number,
+    depth: number
+  ) {
+    if (node?.type === "blockquote" && depth < maxPrefix) {
+      for (const child of node.children) collect(child, block, id, depth + 1);
+      return;
+    }
+    if (node?.type !== "code") return;
+    const from = node.position?.start.offset;
+    if (from === undefined) return;
+    const pre = depth
+      ? quotedReadingBody(node)
+      : block.firstElementChild?.querySelector("pre");
+    if (!pre || (!depth && !isOwnedReadingCodeFoldBody(pre))) return;
+    const text = pre.firstElementChild?.firstChild;
+    if (text?.nodeType !== 3) return;
+    const body = readerFenceText(node, source, depth);
+    if (!body) return;
     candidates.set(pre, {
-      id: entry.id,
-      block: block as HTMLElement,
+      id,
+      from,
+      block,
+      quote: depth ? { node, depth } : undefined,
       pre,
       text: text as Text,
       ...body,
     });
+  }
+  for (const block of article.children) {
+    const entry = registry.get(block as HTMLElement);
+    if (entry?.kind === "block")
+      collect(tree.children[entry.id], block as HTMLElement, entry.id, 0);
   }
   if (!candidates.size) return;
   let batch: Candidate[] = [];
@@ -287,7 +318,7 @@ export function bindReaderFences(
     const next: Candidate[] = [];
     const selection = fenceSelection(next);
     if (current())
-      for (const item of [...visible].sort((a, b) => a.id - b.id)) {
+      for (const item of [...visible].sort((a, b) => a.from - b.from)) {
         if (!valid(item)) continue;
         selection.add(item, item.value.length);
         if (selection.full()) break;
@@ -347,7 +378,7 @@ export function bindReaderFences(
       },
       {
         document: tree,
-        positions: next.map((item) => item.id),
+        positions: next.map((item) => item.from),
         completed: next.map((item) => painted.has(item) || !!item.unavailable),
       }
     );
@@ -363,14 +394,14 @@ export function bindReaderFences(
     refresh();
   });
   for (const pre of candidates.keys()) observer.observe(pre);
-  const unsubscribe = folds.subscribe(() => {
+  const unsubscribe = folds?.subscribe(() => {
     refresh();
   });
   const dispose = () => {
     if (disposed) return;
     disposed = true;
     observer.disconnect();
-    unsubscribe();
+    unsubscribe?.();
     client.cancel();
     retain([]);
     batch = [];

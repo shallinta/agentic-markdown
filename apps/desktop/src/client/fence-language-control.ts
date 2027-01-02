@@ -86,10 +86,18 @@ const control = ViewPlugin.fromClass(
       if (!end) return;
       const box = line.getBoundingClientRect();
       const { scaleX, scaleY, scrollDOM } = view;
+      // A quote's final line has extra space below its text. This is not
+      // a wrapped delimiter and the control belongs above that space.
+      const padding = line.classList.contains("cm-live-quote-last")
+        ? parseFloat(
+            line.ownerDocument.defaultView?.getComputedStyle(line)
+              .paddingBottom ?? "0"
+          )
+        : 0;
       const offset = controlOffset(
         box.width / scaleX,
         (end.right - box.left) / scaleX,
-        box.height / scaleY,
+        box.height / scaleY - padding,
         view.defaultLineHeight
       );
       if (!offset) return;

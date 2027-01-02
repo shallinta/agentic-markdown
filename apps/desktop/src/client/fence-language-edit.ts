@@ -1,9 +1,16 @@
 import { isolateHistory } from "@codemirror/commands";
 import { syntaxTree, syntaxTreeAvailable } from "@codemirror/language";
-import { Transaction, type EditorState } from "@codemirror/state";
+import {
+  Transaction,
+  type EditorState,
+  type Line,
+  type Text,
+} from "@codemirror/state";
 
 import { editorFaultSession } from "./editor-fault";
 import { getEditorMode, isSafeSource } from "./editor-mode-state";
+import { maxPrefix, quoteEnd } from "./fence-prefix";
+import { FENCE_LIMIT } from "./fence-protocol";
 import {
   LONG_LINE_UNITS,
   longLineProtection,
@@ -16,14 +23,58 @@ export function literalName(name: string) {
   return name.length <= 64 && /^[a-zA-Z0-9][a-zA-Z0-9_+.#-]*$/.test(name);
 }
 
+// Descend only through explicit quote containers, never through a list or
+// a fenced block's individual CodeText and QuoteMark children.
+function fenceAt(state: EditorState, pos: number) {
+  let node = syntaxTree(state).topNode.childBefore(pos + 1);
+  let depth = 0;
+  while (node?.name === "Blockquote" && pos <= node.to) {
+    if (++depth > maxPrefix) return;
+    node = node.childBefore(pos + 1);
+  }
+  if (node?.name === "FencedCode" && pos >= node.from && pos <= node.to)
+    return { node, depth };
+}
+
+// A valid Lezer closer alone is insufficient: five spaces between two
+// quote markers can split the canonical block part way through its body.
+function quotedBoundaries(
+  doc: Text,
+  first: Line,
+  last: Line,
+  opening: string,
+  closing: string,
+  depth: number
+) {
+  for (const prefix of [opening, closing]) {
+    const after = quoteEnd(prefix, depth, 0);
+    if (
+      !after ||
+      prefix.length > maxPrefix ||
+      !/^ {0,4}$/.test(prefix.slice(after))
+    )
+      return false;
+  }
+  if (last.from - first.to - 1 > FENCE_LIMIT.single) return false;
+  if (last.number === first.number + 1) return true;
+  const rows = doc.iterLines(first.number + 1, last.number);
+  while (!rows.next().done) {
+    const after = quoteEnd(rows.value, depth, 0);
+    if (
+      !after ||
+      after > maxPrefix ||
+      /^ {0,4}\t/.test(rows.value.slice(after, after + 5))
+    )
+      return false;
+  }
+  return true;
+}
+
 export function currentFenceLanguage(state: EditorState) {
   const { main, ranges } = state.selection;
   if (!main.empty || ranges.length !== 1) return;
-  // Include the end of the closing line, never the following paragraph.
-  const root = syntaxTree(state).topNode;
-  const fence = root.childBefore(main.head + 1);
-  if (fence?.name === "FencedCode" && main.head <= fence.to)
-    return fenceLanguageTarget(state, fence.from);
+  const fence = fenceAt(state, main.head);
+  if (fence) return fenceLanguageTarget(state, fence.node.from);
 }
 
 /** Internal proposal tied to the precise editor snapshot that owns the opener.
@@ -42,13 +93,13 @@ export function fenceLanguageTarget(state: EditorState, openingFrom: number) {
   )
     return;
 
-  const node = syntaxTree(state).topNode.childAfter(openingFrom);
+  const fence = fenceAt(state, openingFrom);
   if (
-    node?.name !== "FencedCode" ||
-    node.from !== openingFrom ||
-    !syntaxTreeAvailable(state, node.to)
+    fence?.node.from !== openingFrom ||
+    !syntaxTreeAvailable(state, fence.node.to)
   )
     return;
+  const { node, depth } = fence;
   const mark = node.firstChild,
     end = node.lastChild;
   if (
@@ -70,10 +121,20 @@ export function fenceLanguageTarget(state: EditorState, openingFrom: number) {
   )
     return;
   const prefix = first.text.slice(0, mark.from - first.from);
-  if (
-    !/^ {0,3}$/.test(first.from === 0 ? prefix.replace(/^\ufeff/, "") : prefix)
-  )
-    return;
+  const opening = first.from === 0 ? prefix.replace(/^\ufeff/, "") : prefix;
+  if (depth) {
+    if (
+      !quotedBoundaries(
+        state.doc,
+        first,
+        last,
+        opening,
+        last.text.slice(0, end.from - last.from),
+        depth
+      )
+    )
+      return;
+  } else if (!/^ {0,3}$/.test(opening)) return;
 
   const info = mark.nextSibling;
   const from = info?.name === "CodeInfo" ? info.from : first.to;

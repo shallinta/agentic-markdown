@@ -61,6 +61,30 @@ test("control belongs to the active closing line and is absent outside the visib
     expect(visible(createRawEditorState(text))).toBeUndefined();
 });
 
+test("quoted code uses the closing line of its own block only", () => {
+  const state = createRawEditorState(
+    "> ~~~js\n> a\n> ~~~\n>\n> > ~~~js\n> > b\n> > ~~~\n\n后文"
+  );
+  for (const line of [2, 6]) {
+    const current = state.update({
+      selection: { anchor: state.doc.line(line).to },
+    }).state;
+    expect(visible(current)).toEqual({
+      language: "js",
+      end: state.doc.line(line + 1).to,
+    });
+    expect(
+      visibleFenceControl(current, [{ from: 0, to: state.doc.line(line).to }])
+    ).toBeUndefined();
+  }
+  for (const line of [1, 4, 8, 9])
+    expect(
+      visible(
+        state.update({ selection: { anchor: state.doc.line(line).from } }).state
+      )
+    ).toBeUndefined();
+});
+
 test("narrow, wrapped or occupied closing lines keep space for the caret", () => {
   expect(controlOffset(160, 40, 22, 22)).toEqual({ left: 76, top: 2 });
   expect(controlOffset(122, 40, 22, 22)).toBeUndefined();

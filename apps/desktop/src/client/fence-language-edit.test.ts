@@ -15,6 +15,7 @@ import {
   currentFenceLanguage,
   fenceLanguageTarget,
 } from "./fence-language-edit";
+import { FENCE_LIMIT } from "./fence-protocol";
 import { LONG_LINE_UNITS } from "./long-line-protection";
 import { createRawEditorState, rawText, writePermission } from "./raw-buffer";
 import { requestText, savedReply } from "./save-test-helper";
@@ -151,14 +152,93 @@ test("stale, unavailable, source, read-only or faulted editors refuse the edit",
   expect(fenceLanguageTarget(state, 0)).toBeUndefined();
 });
 
-test("reject non-opening coordinates, unclosed, nested and protected blocks", () => {
+test("explicit quote levels keep the same canonical code, metadata and raw bytes outside the token", () => {
+  for (const mark of ["~~~", "\x60".repeat(4)]) {
+    for (const [open, body, close, token, suffix, next] of [
+      [">", "", ">", "", "", "js"],
+      ["\ufeff> ", "> a🙂\n>\r> > literal\r\n", " >   ", "xyz", "", ""],
+      ["> > ", ">    > x\n>> y\r", ">>", "JS", "  {1,3} title=乙", "python"],
+      ["   >>> ", ">> > x\n", "> > > ", "", "", "C++"],
+    ]) {
+      const raw = (name: string) =>
+        open +
+        mark +
+        "  " +
+        name +
+        suffix +
+        "\r\n" +
+        body +
+        close +
+        mark +
+        mark[0] +
+        "  ";
+      const code = (text: string) => {
+        let nodes = parseReadingMarkdown(text).children;
+        for (let depth = open.split(">").length - 1; depth > 0; depth--) {
+          const quote = nodes[0];
+          if (nodes.length !== 1 || quote.type !== "blockquote")
+            throw Error("expected one quote");
+          nodes = quote.children;
+        }
+        const block = nodes[0];
+        if (nodes.length !== 1 || block.type !== "code")
+          throw Error("expected one code block");
+        return [block.lang, block.value, block.meta];
+      };
+      const initial = createRawEditorState(raw(token));
+      const at = (anchor: number) =>
+        currentFenceLanguage(initial.update({ selection: { anchor } }).state);
+      expect(at(open.length - 1)).toBeUndefined();
+      for (const pos of [
+        open.length,
+        initial.doc.line(2).from,
+        initial.doc.length,
+      ])
+        expect(at(pos)?.language).toBe(token);
+      const target = fenceLanguageTarget(initial, open.length)!;
+      expect(target.transaction(initial, token)).toBeUndefined();
+      const updated = target.transaction(initial, next)!.state.field(rawText);
+      expect(updated).toBe(raw(next));
+      const [lang, value, meta] = code(raw(token));
+      expect(lang).toBe(token || null);
+      expect(code(updated)).toEqual([next || null, value, meta]);
+    }
+  }
+});
+
+test("quote prefix scans stop at the body budget, without restricting top-level blocks", () => {
+  const body = "x".repeat(FENCE_LIMIT.single - 3);
+  function loaded(raw: string) {
+    const state = createRawEditorState(raw);
+    expect(ensureSyntaxTree(state, state.doc.length, 2000)).not.toBeNull();
+    return state.update({}).state;
+  }
+  for (const extra of ["", "x"]) {
+    const quoted = loaded("> ~~~js\n> " + body + extra + "\n> ~~~");
+    expect(fenceLanguageTarget(quoted, 2)?.language).toBe(
+      extra ? undefined : "js"
+    );
+  }
+  expect(
+    fenceLanguageTarget(loaded("~~~js\n" + body + "more\n~~~"), 0)?.language
+  ).toBe("js");
+});
+
+test("reject non-opening coordinates, unclosed, ambiguous, mixed and protected blocks", () => {
   for (const raw of [
     "~~~js\n",
     "~~~js\nx\n~~",
     "~~~js\nx\n\x60\x60\x60",
     "~~~js\nx\n~~~tail",
     "    ~~~js\n    ~~~",
-    "> ~~~js\n> x\n> ~~~",
+    "> - ~~~js\n>   x\n>   ~~~",
+    "- > ~~~js\n  > x\n  > ~~~",
+    ">> ~~~js\n>     > x\n>> ~~~",
+    ">> ~~~js\n> x\n>> ~~~",
+    ">> ~~~js\n>> x\n>     > ~~~",
+    "> ~~~js\n>\tx\n> ~~~",
+    "> ~~~js\n> x\n~~~",
+    "> ~~~js\n> x\n>     ~~~",
     "- ~~~js\n  x\n  ~~~",
     "~~~js\n" + "a".repeat(LONG_LINE_UNITS) + "\n~~~",
     "~~~js\n" + "~".repeat(LONG_LINE_UNITS),
@@ -180,49 +260,66 @@ test("reject non-opening coordinates, unclosed, nested and protected blocks", ()
   expect(target.transaction(near, "js")).toBeUndefined();
 });
 
-test("only the selected opener changes through the controller and save transport", async () => {
-  const text =
-    "\ufeff甲\r\n\r\n~~~js  title=乙\nx\r~~~\n\n~~~js  title=乙\r\nx\n~~~";
-  const snapshot: DocumentSnapshot = {
-    documentId: crypto.randomUUID(),
-    handle: crypto.randomUUID(),
-    fileName: "lang.md",
-    revision: 1,
-    hash: "a".repeat(64),
-    text,
-    byteLength: new TextEncoder().encode(text).length,
-    fidelity: analyzeTextFidelity(text),
-    writeCapability: { writable: true, reason: "writable" },
-  };
-  let sent = "";
-  const c = createDocumentController({
-    selectDocument: (req) => Promise.resolve({ ...req, ok: true, snapshot }),
-    readDocument: (req) => Promise.resolve({ ...req, ok: true, snapshot }),
-    cancelDocument: () => Promise.resolve(),
-    releaseDocument: () => Promise.resolve(),
-    saveDocument: (req) => {
-      sent = requestText(req, snapshot);
-      return Promise.resolve(savedReply(req, snapshot));
-    },
-  });
-  try {
-    await c.select();
-    const id = snapshot.documentId;
-    const state = c.getEditor(id)!.state;
-    const target = fenceLanguageTarget(
-      state,
-      state.sliceDoc().lastIndexOf("~~~js")
-    )!;
-    expect(c.updateEditor(id, target.transaction(state, "python")!)).toBe(true);
-    const expected = text.replace("js  title=乙\r\n", "python  title=乙\r\n");
-    expect(c.getEditor(id)!.state.field(rawText)).toBe(expected);
-    expect(c.runHistory("undo")).toBe(true);
-    expect(c.isDirty(id)).toBe(false);
-    expect(c.runHistory("redo")).toBe(true);
-    await c.save();
-    expect(sent).toBe(expected);
-    expect(c.isDirty(id)).toBe(false);
-  } finally {
-    c.dispose();
-  }
-});
+for (const prefix of ["", "> > "])
+  test(
+    "save only the selected opener through the controller: " +
+      (prefix || "top-level"),
+    async () => {
+      const text =
+        "\ufeff甲\r\n\r\n~~~js  title=乙\nx\r~~~\n\n" +
+        prefix +
+        "~~~js  title=乙\r\n" +
+        prefix +
+        "x\n" +
+        prefix +
+        "~~~";
+      const snapshot: DocumentSnapshot = {
+        documentId: crypto.randomUUID(),
+        handle: crypto.randomUUID(),
+        fileName: "lang.md",
+        revision: 1,
+        hash: "a".repeat(64),
+        text,
+        byteLength: new TextEncoder().encode(text).length,
+        fidelity: analyzeTextFidelity(text),
+        writeCapability: { writable: true, reason: "writable" },
+      };
+      let sent = "";
+      const c = createDocumentController({
+        selectDocument: (req) =>
+          Promise.resolve({ ...req, ok: true, snapshot }),
+        readDocument: (req) => Promise.resolve({ ...req, ok: true, snapshot }),
+        cancelDocument: () => Promise.resolve(),
+        releaseDocument: () => Promise.resolve(),
+        saveDocument: (req) => {
+          sent = requestText(req, snapshot);
+          return Promise.resolve(savedReply(req, snapshot));
+        },
+      });
+      try {
+        await c.select();
+        const id = snapshot.documentId;
+        const state = c.getEditor(id)!.state;
+        const target = fenceLanguageTarget(
+          state,
+          state.sliceDoc().lastIndexOf("~~~js")
+        )!;
+        expect(c.updateEditor(id, target.transaction(state, "python")!)).toBe(
+          true
+        );
+        const expected = text.replace(
+          "js  title=乙\r\n",
+          "python  title=乙\r\n"
+        );
+        expect(c.getEditor(id)!.state.field(rawText)).toBe(expected);
+        expect(c.runHistory("undo")).toBe(true);
+        expect(c.isDirty(id)).toBe(false);
+        expect(c.runHistory("redo")).toBe(true);
+        await c.save();
+        expect(sent).toBe(expected);
+        expect(c.isDirty(id)).toBe(false);
+      } finally {
+        c.dispose();
+      }
+    }
+  );

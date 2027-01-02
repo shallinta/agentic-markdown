@@ -11,6 +11,7 @@ import { editorFaultSession } from "./editor-fault";
 import { getEditorMode, isSafeSource } from "./editor-mode-state";
 import { maxPrefix, quoteEnd } from "./fence-prefix";
 import { FENCE_LIMIT } from "./fence-protocol";
+import { editableListFence } from "./list-fence";
 import {
   LONG_LINE_UNITS,
   longLineProtection,
@@ -23,8 +24,8 @@ export function literalName(name: string) {
   return name.length <= 64 && /^[a-zA-Z0-9][a-zA-Z0-9_+.#-]*$/.test(name);
 }
 
-// Descend only through explicit quote containers, never through a list or
-// a fenced block's individual CodeText and QuoteMark children.
+// Follow only the caret's container chain. Do not cross between lists
+// and quotes, or descend into the fenced block's CodeText children.
 function fenceAt(state: EditorState, pos: number) {
   let node = syntaxTree(state).topNode.childBefore(pos + 1);
   let depth = 0;
@@ -32,8 +33,19 @@ function fenceAt(state: EditorState, pos: number) {
     if (++depth > maxPrefix) return;
     node = node.childBefore(pos + 1);
   }
+  let lists = 0;
+  while (
+    !depth &&
+    (node?.name === "BulletList" || node?.name === "OrderedList") &&
+    pos <= node.to
+  ) {
+    if (++lists > maxPrefix / 2) return;
+    const item = node.childBefore(pos + 1);
+    if (item?.name !== "ListItem" || pos > item.to) return;
+    node = item.childBefore(pos + 1);
+  }
   if (node?.name === "FencedCode" && pos >= node.from && pos <= node.to)
-    return { node, depth };
+    return { node, depth, lists };
 }
 
 // A valid Lezer closer alone is insufficient: five spaces between two
@@ -99,7 +111,7 @@ export function fenceLanguageTarget(state: EditorState, openingFrom: number) {
     !syntaxTreeAvailable(state, fence.node.to)
   )
     return;
-  const { node, depth } = fence;
+  const { node, depth, lists } = fence;
   const mark = node.firstChild,
     end = node.lastChild;
   if (
@@ -122,7 +134,9 @@ export function fenceLanguageTarget(state: EditorState, openingFrom: number) {
     return;
   const prefix = first.text.slice(0, mark.from - first.from);
   const opening = first.from === 0 ? prefix.replace(/^\ufeff/, "") : prefix;
-  if (depth) {
+  if (lists) {
+    if (!editableListFence(state.doc, node)) return;
+  } else if (depth) {
     if (
       !quotedBoundaries(
         state.doc,

@@ -26,6 +26,26 @@ function project(source: string) {
   if (body) return { doc, body, text: mappedText(doc, body) };
 }
 
+test("BOM before nested markers does not shift continuation columns or highlight offsets", () => {
+  const text = "\ufeff1. - ~~~js\n     42\n     ~~~";
+  const result = project(text)!;
+  expect(result.text).toBe("42");
+  expect(result.body.from + result.body.lines[0]).toBe(text.indexOf("42"));
+  for (const space of ["", " "]) {
+    const pad = space + " ".repeat(20);
+    const raw =
+      "\ufeff" +
+      space +
+      "- ".repeat(10) +
+      "~~~js\n" +
+      pad +
+      "42\n" +
+      pad +
+      "~~~";
+    expect(project(raw)?.text).toBe(space ? undefined : "42");
+  }
+});
+
 test("top-level list continuations match reading code, including partially indented blank lines", () => {
   for (const marker of ["-", "+", "*", "1)", "10.", "123456789."]) {
     const pad = " ".repeat(marker.length + 1);
@@ -276,6 +296,23 @@ test("nested lists keep code aligned across item boundaries and ordered starts",
     expect(code?.type === "code" && code.value).toBe(text);
     const spans = mappedSpans(body, encodeFenceSpans([text], parser)[0]!);
     expect(body.from + spans[spans.length - 3]).toBe(source.indexOf("42"));
+  }
+});
+
+test("indented code cannot grant a following paragraph a language editor or highlighting", () => {
+  for (const gap of ["\n", "\n\n", "\n".repeat(6)]) {
+    for (const marker of ["2) ", "- 2. ", "1. 2) "]) {
+      const pad = " ".repeat(marker.length);
+      const raw =
+        "    foo" + gap + marker + "~~~js\n" + pad + "42\n" + pad + "~~~";
+      expect(JSON.stringify(parseReadingMarkdown(raw))).not.toContain(
+        '"lang":"js"'
+      );
+      expect(project(raw)).toBeUndefined();
+    }
+    expect(project("    foo" + gap + "1. ~~~js\n   42\n   ~~~")?.text).toBe(
+      "42"
+    );
   }
 });
 

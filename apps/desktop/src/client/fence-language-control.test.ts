@@ -85,6 +85,27 @@ test("quoted code uses the closing line of its own block only", () => {
     ).toBeUndefined();
 });
 
+test("adjacent list items with identical languages target their own closer", () => {
+  const state = createRawEditorState(
+    "- ~~~js\n  a\n  ~~~\n- ~~~js\n  b\n  ~~~"
+  );
+  for (const line of [2, 5]) {
+    const current = state.update({
+      selection: { anchor: state.doc.line(line).to },
+    }).state;
+    expect(visible(current)).toEqual({
+      language: "js",
+      end: state.doc.line(line + 1).to,
+    });
+    expect(
+      visible(
+        state.update({ selection: { anchor: state.doc.line(line - 1).from } })
+          .state
+      )
+    ).toBeUndefined();
+  }
+});
+
 test("narrow, wrapped or occupied closing lines keep space for the caret", () => {
   expect(controlOffset(160, 40, 22, 22)).toEqual({ left: 76, top: 2 });
   expect(controlOffset(122, 40, 22, 22)).toBeUndefined();

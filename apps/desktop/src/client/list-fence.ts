@@ -71,6 +71,9 @@ export function listPrefix(
   }
   const interrupts =
     outer.interruptLine === startLine ||
+    // The reading parser still applies interruption rules after indented
+    // code, including across blank lines and to same-line child markers.
+    before?.name === "CodeBlock" ||
     ((before?.name === "Paragraph" || before?.name === "LinkReference") &&
       startLine === doc.lineAt(before.to).number + 1);
   if (
@@ -84,8 +87,8 @@ export function listPrefix(
     return;
 
   const first = doc.lineAt(mark.from);
-  if (mark.from - first.from > maxPrefix - 2) return;
-  const head = doc.sliceString(first.from, mark.from);
+  const head = listHead(doc, first.from, mark.from, maxPrefix - 2);
+  if (head === undefined) return;
   const base = origin(head, quotes);
   if (base === undefined) return;
   const column = head.length - base;
@@ -111,17 +114,24 @@ export function listPrefix(
     };
 }
 
-export function listFence(
-  doc: Text,
-  fence: SyntaxNode
-): MappedFence | undefined {
+// The optional file BOM has a source offset but no indentation column.
+function listHead(doc: Text, from: number, to: number, limit: number) {
+  if (to - from > limit + (from === 0 ? 1 : 0)) return;
+  const head = doc.sliceString(from, to);
+  const prefix = from === 0 ? head.replace(/^\ufeff/, "") : head;
+  if (prefix.length <= limit) return prefix;
+}
+
+// Shared by highlighting and editing. Empty blocks and missing language
+// names can still have valid boundaries, even when there is nothing to paint.
+function listBounds(doc: Text, fence: SyntaxNode) {
   if (fence.name !== "FencedCode") return;
   const prefix = listPrefix(doc, fence.parent);
   if (!prefix) return;
   const { width, line, quotes } = prefix;
   const open = doc.lineAt(fence.from);
-  if (fence.from - open.from > maxPrefix) return;
-  const opener = doc.sliceString(open.from, fence.from);
+  const opener = listHead(doc, open.from, fence.from, maxPrefix);
+  if (opener === undefined) return;
   const base = origin(opener, quotes);
   if (base === undefined) return;
   const openWidth = opener.length - base;
@@ -139,6 +149,43 @@ export function listFence(
   const end = doc.lineAt(close.from);
   if (close.from - end.from > maxPrefix) return;
   const closer = doc.sliceString(end.from, close.from);
+  const closeBase = origin(closer, quotes);
+  if (closeBase === undefined) return;
+  const closeWidth = closer.length - closeBase;
+  if (
+    closeWidth < width ||
+    closeWidth > width + 3 ||
+    closer.slice(closeBase) !== " ".repeat(closeWidth)
+  )
+    return;
+  return { width, quotes, open, openWidth, close, end, closer };
+}
+
+export function editableListFence(doc: Text, fence: SyntaxNode) {
+  const bounds = listBounds(doc, fence);
+  if (!bounds || bounds.quotes) return false;
+  const { width, open, end } = bounds;
+  if (end.from - open.to - 1 > FENCE_LIMIT.single) return false;
+  if (end.number === open.number + 1) return true;
+  const rows = doc.iterLines(open.number + 1, end.number);
+  while (!rows.next().done) {
+    // Blank lines can omit padding. Never guess a tab's column at a
+    // potential closing delimiter or on a continuation of the list.
+    const prefix = rows.value.slice(0, width + 4);
+    const content = prefix.search(/[^ ]/);
+    if (content >= 0 && (content < width || prefix[content] === "\t"))
+      return false;
+  }
+  return true;
+}
+
+export function listFence(
+  doc: Text,
+  fence: SyntaxNode
+): MappedFence | undefined {
+  const bounds = listBounds(doc, fence);
+  if (!bounds) return;
+  const { width, quotes, open, openWidth, close, end, closer } = bounds;
   const budget = quotes ? maxPrefix : openWidth;
   const from = open.to + 1;
   const to = end.from - 1;
@@ -193,13 +240,8 @@ export function listFence(
     lines.push(code - from, line.to - from);
     at = line.to + 1;
   }
-  const closeBase = origin(closer, quotes, checkMark);
-  if (closeBase === undefined) return;
-  const closeWidth = closer.length - closeBase;
   if (
-    closeWidth < width ||
-    closeWidth > width + 3 ||
-    closer.slice(closeBase) !== " ".repeat(closeWidth) ||
+    (quotes && origin(closer, quotes, checkMark) === undefined) ||
     !units ||
     covered > to ||
     !advance("CodeMark") ||

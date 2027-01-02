@@ -206,7 +206,70 @@ test("explicit quote levels keep the same canonical code, metadata and raw bytes
   }
 });
 
-test("quote prefix scans stop at the body budget, without restricting top-level blocks", () => {
+test("list edits preserve marker columns, metadata, blank lines and canonical body", () => {
+  for (const mark of ["~~~", "\x60".repeat(4)]) {
+    for (const [intro, width, token, suffix, next] of [
+      ["- ", 2, "", "", "js"],
+      ["\ufeff1. - ", 5, "JS", "  {1,3} title=乙", "python"],
+      ["10)  说明\n\n       ", 5, "unknown", "", ""],
+      ["- a\n  1. b\n  2. ", 5, "", "", "C++"],
+      ["1. 外层\n   - 内层\n\n      ", 5, "ts", "   meta", "js"],
+      ["- ".repeat(10), 20, "js", "", "py"],
+      ["\ufeff" + "- ".repeat(10), 20, "js", "", "py"],
+    ] as const) {
+      const pad = " ".repeat(width);
+      const raw = (lang: string) =>
+        intro +
+        mark +
+        "  " +
+        lang +
+        suffix +
+        "\r\n" +
+        pad +
+        "  a🙂\r\n\n" +
+        pad +
+        "b\r" +
+        pad +
+        mark +
+        mark[0] +
+        "  ";
+      const state = createRawEditorState(raw(token));
+      const at = (anchor: number) =>
+        currentFenceLanguage(state.update({ selection: { anchor } }).state);
+      expect(at(intro.length - 1)).toBeUndefined();
+      for (const pos of [
+        intro.length,
+        state.sliceDoc().indexOf("a🙂"),
+        state.doc.length,
+      ])
+        expect(at(pos)?.language).toBe(token);
+      const target = fenceLanguageTarget(state, intro.length)!;
+      const changed = target.transaction(state, next)!.state.field(rawText);
+      expect(changed).toBe(raw(next));
+      const canonical = (text: string) => {
+        let node = parseReadingMarkdown(text).children[0];
+        while (node.type === "list" || node.type === "listItem")
+          node = node.children[node.children.length - 1];
+        if (node.type !== "code") throw Error("expected list code");
+        return [node.lang, node.value, node.meta];
+      };
+      const [lang, value, meta] = canonical(raw(token));
+      expect(lang).toBe(token || null);
+      expect(canonical(changed)).toEqual([next || null, value, meta]);
+    }
+  }
+});
+
+test("a language can be added to an empty list fence without touching either marker", () => {
+  const state = createRawEditorState("- ~~~\n  ~~~");
+  expect(
+    fenceLanguageTarget(state, 2)
+      ?.transaction(state, "js")
+      ?.state.field(rawText)
+  ).toBe("- ~~~js\n  ~~~");
+});
+
+test("container prefix scans stop at the body budget, without restricting top-level blocks", () => {
   const body = "x".repeat(FENCE_LIMIT.single - 3);
   function loaded(raw: string) {
     const state = createRawEditorState(raw);
@@ -216,6 +279,10 @@ test("quote prefix scans stop at the body budget, without restricting top-level 
   for (const extra of ["", "x"]) {
     const quoted = loaded("> ~~~js\n> " + body + extra + "\n> ~~~");
     expect(fenceLanguageTarget(quoted, 2)?.language).toBe(
+      extra ? undefined : "js"
+    );
+    const list = loaded("- ~~~js\n  " + body + extra + "\n  ~~~");
+    expect(fenceLanguageTarget(list, 2)?.language).toBe(
       extra ? undefined : "js"
     );
   }
@@ -239,7 +306,17 @@ test("reject non-opening coordinates, unclosed, ambiguous, mixed and protected b
     "> ~~~js\n>\tx\n> ~~~",
     "> ~~~js\n> x\n~~~",
     "> ~~~js\n> x\n>     ~~~",
-    "- ~~~js\n  x\n  ~~~",
+    "- ~~~js\n x\n  ~~~",
+    "- ~~~js\n  x\n~~~",
+    "- ~~~js\n  x\n      ~~~",
+    "- ~~~js\n  \tx\n  ~~~",
+    "-     a\n\n  ~~~js\n  x\n  ~~~",
+    "- a\n  1. b\n     2. ~~~js\n        x\n        ~~~",
+    "    foo\n2) ~~~js title=乙\n   x\n   ~~~",
+    "    foo\n\n\n- 2. ~~~js\n     x\n     ~~~",
+    "    foo\n\n1. 2) ~~~js\n      x\n      ~~~",
+    "- ".repeat(11) + "~~~js\n" + " ".repeat(22) + "~~~",
+    "\ufeff " + "- ".repeat(10) + "~~~js\n" + " ".repeat(21) + "~~~",
     "~~~js\n" + "a".repeat(LONG_LINE_UNITS) + "\n~~~",
     "~~~js\n" + "~".repeat(LONG_LINE_UNITS),
     "~~~js " + "x".repeat(LONG_LINE_UNITS) + "\n~~~",
@@ -260,7 +337,11 @@ test("reject non-opening coordinates, unclosed, ambiguous, mixed and protected b
   expect(target.transaction(near, "js")).toBeUndefined();
 });
 
-for (const prefix of ["", "> > "])
+for (const [prefix, continuation] of [
+  ["", ""],
+  ["> > ", "> > "],
+  ["1. - ", "     "],
+])
   test(
     "save only the selected opener through the controller: " +
       (prefix || "top-level"),
@@ -269,9 +350,9 @@ for (const prefix of ["", "> > "])
         "\ufeff甲\r\n\r\n~~~js  title=乙\nx\r~~~\n\n" +
         prefix +
         "~~~js  title=乙\r\n" +
-        prefix +
+        continuation +
         "x\n" +
-        prefix +
+        continuation +
         "~~~";
       const snapshot: DocumentSnapshot = {
         documentId: crypto.randomUUID(),

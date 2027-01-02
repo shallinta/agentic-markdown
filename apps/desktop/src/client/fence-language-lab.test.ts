@@ -1070,6 +1070,11 @@ for (const [kind, block, marker] of [
     "     > */",
   ],
   [
+    "nested quotes in nested lists",
+    "1. - > > ~~~js\n     >> /* 茶🙂\n     > >\n     >>> */\n     >> 12\n     > > ~~~",
+    "     >>> */",
+  ],
+  [
     "list continuation",
     "10. 说明\n\n    ~~~js\n    /* 茶🙂\n\n    > */\n    12\n    ~~~\n11. 后文",
     "    > */",
@@ -1164,7 +1169,7 @@ test("ordinary highlighting loads only for visible eligible bodies and rejects l
     "> > ~~~js\n>     > 42\n> > ~~~",
     "    ~~~js\n    42\n    ~~~",
     "  ~~~js\n42\n    ~~~",
-    "- > ~~~js\n  > 42\n  > ~~~",
+    "- > ~~~js\n      > 42\n  > ~~~",
     "   " + fence("   " + "1".repeat(4094)),
     fence("1".repeat(4097)),
   ])

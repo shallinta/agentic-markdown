@@ -2,6 +2,7 @@ import type { Text } from "@codemirror/state";
 import type { SyntaxNode } from "@lezer/common";
 
 import { FENCE_LIMIT } from "./fence-protocol";
+import { listPrefix } from "./list-fence";
 import type { MappedFence } from "./mapped-fence";
 
 // Keep the same worst-case source scan as a 9-digit indented list fence.
@@ -12,9 +13,10 @@ const maxPrefix = 20;
 function quoteEnd(
   prefix: string,
   depth: number,
+  listWidth: number,
   check?: (offset: number) => boolean
 ) {
-  let at = 0;
+  let at = listWidth;
   for (let level = 0; level < depth; level++) {
     const limit = at + (level ? 4 : 3);
     while (at < limit && prefix[at] === " ") at++;
@@ -24,7 +26,7 @@ function quoteEnd(
   return at;
 }
 
-// Only direct, explicit blockquotes. Check the actual parser nodes as well
+// Explicit blockquotes at the top level or inside a list. Check the nodes as well
 // as the original line boundaries. A partial tree can end with CodeText.
 export function quotedFence(
   doc: Text,
@@ -37,8 +39,14 @@ export function quotedFence(
     if (++depth > maxPrefix) return;
     parent = parent.parent;
   }
-  if (!depth || parent?.name !== "Document") return;
-  const width = Math.min(maxPrefix, 3 + depth * 5);
+  if (!depth) return;
+  const list =
+    parent?.name === "Document"
+      ? { width: 0, line: -1 }
+      : listPrefix(doc, parent);
+  if (!list || list.width + depth > maxPrefix) return;
+  const pad = " ".repeat(list.width);
+  const width = Math.min(maxPrefix, list.width + 3 + depth * 5);
   const open = doc.lineAt(fence.from);
   const close = fence.lastChild;
   if (
@@ -48,7 +56,10 @@ export function quotedFence(
   )
     return;
   const opener = doc.sliceString(open.from, fence.from);
-  const openingEnd = quoteEnd(opener, depth);
+  // Only the opening line can contain the item's markers. Continuations
+  // must reach the list's content column before any quote indentation.
+  if (open.from !== list.line && !opener.startsWith(pad)) return;
+  const openingEnd = quoteEnd(opener, depth, list.width);
   if (!openingEnd || !/^ {0,4}$/.test(opener.slice(openingEnd))) return;
   const indent = Math.max(0, opener.length - openingEnd - 1);
   const from = open.to + 1;
@@ -80,7 +91,8 @@ export function quotedFence(
   while (at <= to) {
     const line = doc.lineAt(at);
     const head = doc.sliceString(at, Math.min(line.to, at + width + 1));
-    const marks = quoteEnd(head, depth, checkMark);
+    if (!head.startsWith(pad)) return;
+    const marks = quoteEnd(head, depth, list.width, checkMark);
     if (!marks || marks > width) return;
     // Lezer skips only one optional space. Strip up to the opener's
     // additional indentation for highlighting, leaving literal ">" intact.
@@ -107,7 +119,8 @@ export function quotedFence(
     at = line.to + 1;
   }
   const closer = doc.sliceString(end.from, close.from);
-  const closingEnd = quoteEnd(closer, depth, checkMark);
+  if (!closer.startsWith(pad)) return;
+  const closingEnd = quoteEnd(closer, depth, list.width, checkMark);
   if (
     !units ||
     !closingEnd ||

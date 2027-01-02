@@ -176,6 +176,76 @@ test("nested quote source offsets widen locally and the prefix scan stays bounde
   }
 });
 
+test("quotes inside lists keep only code and literal > after each list prefix", () => {
+  for (const [opening, width] of [
+    ["- ", 2],
+    ["- 外层\n  ", 2],
+    ["- 说明\n\n     ", 2],
+    ["1. - ", 5],
+    ["10. 说明\n    - 子项\n      ", 6],
+    ["- a\n  1. b\n  2. ", 5],
+    ["  -    ", 7],
+  ] as const) {
+    const pad = " ".repeat(width);
+    for (const depth of [1, 2, 3]) {
+      const marks = ">".repeat(depth);
+      const spaced = Array(depth).fill(">").join(" ");
+      for (const indent of [0, 2, 4]) {
+        const source = [
+          opening + spaced + " ".repeat(indent) + "~~~js",
+          pad + marks + "/* 茶🙂",
+          pad + "   " + marks,
+          pad + marks + "> x",
+          pad + spaced + "    */",
+          pad + marks + " 42",
+          pad + " " + spaced + "~~~",
+        ].join("\r\n");
+        const { doc, body, text } = project(source)!;
+        const root = parseReadingMarkdown(source);
+        let node = root.children[root.children.length - 1];
+        while (
+          node.type === "list" ||
+          node.type === "listItem" ||
+          node.type === "blockquote"
+        )
+          node = node.children[node.children.length - 1];
+        expect(node.type === "code" && node.value.replace(/\r\n/g, "\n")).toBe(
+          text
+        );
+        const spans = mappedSpans(body, encodeFenceSpans([text], parser)[0]!);
+        const parts = [];
+        for (let i = 0; i < spans.length; i += 3)
+          parts.push(
+            doc.sliceString(body.from + spans[i], body.from + spans[i + 1])
+          );
+        expect(parts).toEqual(text.split("\n").filter(Boolean));
+      }
+    }
+  }
+});
+
+test("list and quote markers share one prefix budget even across long blocks", () => {
+  const marks = ">".repeat(18);
+  const pad = "  " + marks;
+  const source =
+    "- " +
+    marks +
+    "~~~js\n" +
+    (pad + "\n").repeat(4094) +
+    pad +
+    "42\n" +
+    pad +
+    "~~~";
+  const { body, text } = project(source)!;
+  expect(text).toBe("\n".repeat(4094) + "42");
+  const row = mappedSpans(body, encodeFenceSpans([text], parser)[0]!);
+  expect(row).toBeInstanceOf(Uint32Array);
+  expect(body.from + row[0]).toBe(source.indexOf("42"));
+  expect(project(source.replace("42", "420"))).toBeUndefined();
+  expect(project(source.replace("42", " 42"))).toBeUndefined();
+  expect(project(source.replaceAll(marks, marks + ">"))).toBeUndefined();
+});
+
 test("only complete supported fences within the decoded limit are mapped", () => {
   for (const sample of [
     "> ~~~js\n> x",
@@ -191,7 +261,14 @@ test("only complete supported fences within the decoded limit are mapped", () =>
     "> > ~~~js\n> x\n> > ~~~",
     "> > ~~~js\n> > x\n> ~~~",
     "> > ~~~js\n>\t> x\n> > ~~~",
-    "- > ~~~js\n  > x\n  > ~~~",
+    "- > ~~~js\n > x\n  > ~~~",
+    "- > ~~~js\n      > x\n  > ~~~",
+    "- > ~~~js\n  > x\n      > ~~~",
+    "- > ~~~js\n  > x\n\n  > y\n  > ~~~",
+    "- > ~~~js\n  >\tx\n  > ~~~",
+    "- > ~~~js\n\t> x\n  > ~~~",
+    "- a\n  1. b\n     2. > ~~~js\n        > 42\n        > ~~~",
+    "> - > ~~~js\n>   > x\n>   > ~~~",
     "> - ~~~js\n>   x\n>   ~~~",
     "- ~~~js\n  x\n  ~~~",
     "10. ~~~js\n    x\n    ~~~",

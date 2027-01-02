@@ -8,7 +8,7 @@ const maxPrefix = 20;
 
 // Walk only the owning items. Each nested marker needs at least two
 // characters, even when several markers share the opening line.
-function listPrefix(
+export function listPrefix(
   doc: Text,
   item: SyntaxNode | null,
   depth = 1
